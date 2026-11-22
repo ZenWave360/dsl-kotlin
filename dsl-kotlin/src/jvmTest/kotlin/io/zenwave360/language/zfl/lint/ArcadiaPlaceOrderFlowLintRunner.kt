@@ -1,6 +1,7 @@
 package io.zenwave360.language.zfl.lint
 
 import io.zenwave360.language.zdl.ZdlParser
+import io.zenwave360.language.zdl.statemachine.ZdlStateMachines
 import io.zenwave360.language.zfl.semantic.Severity
 import java.io.File
 import kotlin.test.Test
@@ -42,7 +43,8 @@ class ArcadiaPlaceOrderFlowLintRunner {
         println("== ZDLs: ${zdlFiles.values.map { it.relativeTo(root).path }}")
 
         val single = ZflLinter().lint(flowFile.readText(), flowFile.name)
-        val cross = ZflZdlLinter().lint(single.model, zdls)
+        val checked = ZflZdlLinter().check(single.model, zdls)
+        val cross = checked.diagnostics
         val flow = single.model.flows.single()
         println("== view ${flow.view?.name} by ${flow.view?.keyAggregate}.${flow.view?.keyPath?.joinToString(".")}: " +
             flow.view?.members?.joinToString { it.aggregate + (if (it.many) "[]" else "") + it.path.joinToString("") { ".$it" } })
@@ -52,6 +54,21 @@ class ArcadiaPlaceOrderFlowLintRunner {
         single.diagnostics.forEach { println("${it.severity} ${it.sourceRef}: ${it.message}") }
         println("== cross-file linter (${cross.size})")
         cross.forEach { println("${it.severity} ${it.sourceRef}: ${it.message}") }
+        println("== ZDL state machines (spec:dsl-kotlin/state-machines#fv-r3)")
+        zdls.values.flatMap { ZdlStateMachines.of(it) }.forEach { machine ->
+            println("${machine.entity}: ${machine.states} initial ${machine.initial}, ${machine.transitions.size} transitions")
+            machine.findings.forEach { println("  ${it.severity} ${it.message}") }
+        }
+        println("== walks (spec:dsl-kotlin/state-machines#fv-r4)")
+        checked.walks.forEach { flowWalk ->
+            flowWalk.variants.forEach { variant ->
+                println("${if (variant.failing) "x" else "v"} ${variant.title}: ${variant.walks.size} walks${if (variant.boundReached) ", bound reached" else ""}; " +
+                    variant.members.joinToString { "${it.member} ${it.atRest}" + (it.expected?.let { e -> " expected $e" } ?: "") })
+            }
+            flowWalk.endLines.forEach { line ->
+                println("end ${line.outcome} ${line.events}: " + line.members.joinToString { "${it.member} expected ${it.expected} reaches ${it.reached}, ${it.failingVariants.size} failing" })
+            }
+        }
 
         assertEquals(emptyList(), single.diagnostics.filter { it.severity == Severity.ERROR }.map { it.message })
     }

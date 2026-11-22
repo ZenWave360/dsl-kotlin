@@ -172,7 +172,7 @@ class ZflZdlLinterTest {
     """
 
     @Test
-    fun aConsistentFlowHasNoWarnings() {
+    fun aConsistentFlowWarnsOnlyOfItsTimerFiringEarly() {
         val actual = lint(
             flow(
                 goodView,
@@ -180,7 +180,28 @@ class ZflZdlLinterTest {
                 end = "completed: OrderConfirmed { Order: CONFIRMED, Payment: AUTHORIZED, Notification: none }",
             ).replace("couponCode String", "")
         )
-        assertEquals(listOf("INFO: System 'Shipping' has no ZDL: its aggregates, events and commands are not checked."), actual)
+        // spec:dsl-kotlin/state-machines#fv-r5: the timer is armed once the Order exists, and nothing disarms it
+        assertEquals(
+            listOf(
+                "INFO: System 'Shipping' has no ZDL: its aggregates, events and commands are not checked.",
+                "WARNING: confirmOrder runs on Order in CANCELLED; it leaves only CREATED (in 'from PlaceOrder → PaymentAuthorized to completed', cancelOrder firing before authorizePayment).",
+                "WARNING: At rest Order is CANCELLED, but 'completed' expects CONFIRMED (in 'from PlaceOrder → PaymentAuthorized to completed', cancelOrder firing before authorizePayment).",
+                "WARNING: cancelOrder runs on Order in CANCELLED; it leaves only CREATED, CONFIRMED (in 'from PlaceOrder → PaymentDeclined to cancelled', cancelOrder firing before authorizePayment).",
+            ),
+            actual,
+        )
+    }
+
+    @Test
+    fun checkReturnsTheWalksWithTheirFindingsAmongTheDiagnostics() {
+        val zdls = mapOf("Orders" to ZdlParser().parseModel(ordersZdl), "Payments" to ZdlParser().parseModel(paymentsZdl))
+        val model = ZflLinter().lint(flow(goodView, end = "completed: OrderConfirmed { Order: CANCELLED }"), "flow.zfl").model
+        val result = ZflZdlLinter().check(model, zdls)
+        val walk = result.walks.single()
+        assertEquals("OrderView", walk.view)
+        val finding = walk.findings.single()
+        assertEquals("At rest Order is CONFIRMED, but 'completed' expects CANCELLED (in 'from PlaceOrder → PaymentAuthorized to completed').", finding.message)
+        assertTrue(result.diagnostics.any { it.message == finding.message && it.severity == Severity.WARNING && it.sourceRef == finding.sourceRef })
     }
 
     @Test
