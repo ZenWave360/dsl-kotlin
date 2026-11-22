@@ -7,6 +7,13 @@ Arcadia Editions - Payments Processing
 
 Source: `payments-processing-domain-model.zdl`
 
+> **Problems** (this section may be incomplete):
+> - line 25:0: State AUTHORIZED of Payment cannot be reached from AUTHORIZATION_REQUESTED.
+> - line 25:0: State DECLINED of Payment cannot be reached from AUTHORIZATION_REQUESTED.
+> - line 25:0: State FAILED of Payment cannot be reached from AUTHORIZATION_REQUESTED.
+> - line 25:0: State RETRY_EXHAUSTED of Payment cannot be reached from AUTHORIZATION_REQUESTED.
+> - line 25:0: State CAPTURED of Payment cannot be reached from AUTHORIZATION_REQUESTED.
+
 Back to the [architecture](../architecture.md).
 
 ## Contents

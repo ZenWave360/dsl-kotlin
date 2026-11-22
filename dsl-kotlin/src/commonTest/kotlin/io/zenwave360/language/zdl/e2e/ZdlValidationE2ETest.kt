@@ -33,7 +33,17 @@ class ZdlValidationE2ETest {
     fun validServiceLifecyclePassesEndToEnd() {
         val model = ZdlParser().parseModel(readTestFile("service-lifecycle.zdl"))
 
-        assertTrue(model.getProblems().isEmpty(), "Expected a valid lifecycle model: ${model.getProblems()}")
+        val errors = model.getProblems().filter { it["severity"] != "WARNING" }
+        assertTrue(errors.isEmpty(), "Expected a valid lifecycle model: $errors")
+        // spec:dsl-kotlin/state-machines#fv-r3: valid, but no transition reaches these states
+        assertEquals(
+            listOf(
+                "State PAID of Order cannot be reached from DRAFT.",
+                "State SHIPPED of Order cannot be reached from DRAFT.",
+                "State CANCELLED of Invoice cannot be reached from OPEN.",
+            ),
+            model.getProblems().filter { it["severity"] == "WARNING" }.map { it["message"] },
+        )
     }
 
     @Test
@@ -67,7 +77,8 @@ class ZdlValidationE2ETest {
             """.trimIndent()
         )
 
-        assertTrue(model.getProblems().isEmpty(), "Expected valid transitions to be accepted: ${model.getProblems()}")
+        val errors = model.getProblems().filter { it["severity"] != "WARNING" }
+        assertTrue(errors.isEmpty(), "Expected valid transitions to be accepted: $errors")
     }
 
     @Test
@@ -130,7 +141,7 @@ class ZdlValidationE2ETest {
             """.trimIndent()
         )
 
-        val messages = model.getProblems().map { it["message"] as String }
+        val messages = model.getProblems().filter { it["severity"] != "WARNING" }.map { it["message"] as String }
         assertEquals(
             listOf(
                 "GONE is not a valid state value",
