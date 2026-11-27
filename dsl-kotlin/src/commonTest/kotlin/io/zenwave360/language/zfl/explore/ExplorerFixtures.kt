@@ -129,8 +129,8 @@ internal object ExplorerFixtures {
         return result.model.flows.single()
     }
 
-    fun explore(zfl: String, semantics: Semantics = Semantics(), zdl: String = shopZdl, checks: List<ZflExplorationCheck> = emptyList()): ZflExploration =
-        ZflFlowExplorer(semantics, checks).explore(parse(zfl), mapOf("Shop" to ZdlParser().parseModel(zdl)))
+    fun explore(zfl: String, semantics: Semantics = Semantics(), zdl: String = shopZdl, checks: List<ZflExplorationCheck> = emptyList(), enabled: Set<String> = emptySet()): ZflExploration =
+        ZflFlowExplorer(semantics, checks, enabled).explore(parse(zfl), mapOf("Shop" to ZdlParser().parseModel(zdl)))
 
     fun lineOf(text: String, fragment: String) = text.lines().indexOfFirst { fragment in it } + 1
 }

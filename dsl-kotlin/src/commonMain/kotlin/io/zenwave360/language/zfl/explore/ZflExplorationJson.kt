@@ -24,8 +24,11 @@ internal object ZflExplorationJson {
             exploration.view?.let { put("view", it) }
             putJsonArray("members") { exploration.members.forEach { add(it) } }
             put("semantics", strings(exploration.semantics))
+            put("result", exploration.result.label)
             if (exploration.notes.isNotEmpty()) putJsonArray("notes") { exploration.notes.forEach { add(it) } }
             putJsonArray("starts") { exploration.starts.forEach { add(start(it)) } }
+            // findings about the flow as a whole (E6), which no trace shows
+            if (exploration.findings.isNotEmpty()) putJsonArray("findings") { exploration.findings.forEach { add(finding(it)) } }
         },
         pretty,
     )
@@ -69,16 +72,7 @@ internal object ZflExplorationJson {
             if (!start.checksRun) put("good", JsonNull) else put("good", start.atRest.count { it.verdict == "good" })
             if (!start.checksRun) put("bad", JsonNull) else put("bad", start.atRest.count { it.verdict == "bad" })
         }
-        putJsonArray("findings") {
-            start.findings.forEach { finding ->
-                add(buildJsonObject {
-                    put("check", finding.check)
-                    put("message", finding.message)
-                    finding.line?.let { putJsonObject("range") { put("line", it) } }
-                    putJsonArray("trace") { finding.trace.forEach { add(trace(it)) } }
-                })
-            }
-        }
+        putJsonArray("findings") { start.findings.forEach { add(finding(it)) } }
         putJsonArray("atRest") {
             start.atRest.forEach { state ->
                 add(buildJsonObject {
@@ -89,6 +83,14 @@ internal object ZflExplorationJson {
                 })
             }
         }
+    }
+
+    private fun finding(finding: ZflExplorationFinding): JsonObject = buildJsonObject {
+        put("check", finding.check)
+        put("message", finding.message)
+        finding.subject?.let { put("subject", it) }
+        finding.line?.let { putJsonObject("range") { put("line", it) } }
+        if (finding.trace.isNotEmpty()) putJsonArray("trace") { finding.trace.forEach { add(trace(it)) } }
     }
 
     private fun trace(trace: ZflTraceStep): JsonObject = buildJsonObject {

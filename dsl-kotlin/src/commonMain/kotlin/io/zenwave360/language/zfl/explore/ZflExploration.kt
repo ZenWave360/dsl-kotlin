@@ -16,7 +16,17 @@ data class ZflExploration(
     val starts: List<ZflStartExploration>,
     /** What the explorer says about its own run: members inferred, view members it does not track. */
     val notes: List<String> = emptyList(),
+    /** Findings about the flow as a whole, not about one trace: E6 looks at what no start reached. */
+    val findings: List<ZflExplorationFinding> = emptyList(),
 ) {
+    /** The answer for the flow: incomplete if any start is, else violations if anything was found, else ok (or explored without checks). */
+    val result: ZflExplorationResult get() = when {
+        starts.any { it.result == ZflExplorationResult.INCOMPLETE } -> ZflExplorationResult.INCOMPLETE
+        starts.any { it.result == ZflExplorationResult.VIOLATIONS } || findings.isNotEmpty() -> ZflExplorationResult.VIOLATIONS
+        starts.all { it.result == ZflExplorationResult.OK } -> ZflExplorationResult.OK
+        else -> ZflExplorationResult.EXPLORED
+    }
+
     fun toJson(pretty: Boolean = false): String = ZflExplorationJson.result(this, pretty)
 }
 
@@ -63,6 +73,8 @@ data class ZflExploredState(
     val atRest: Boolean,
     /** False for a state whose successors were not all generated before the state cap. */
     val expanded: Boolean,
+    /** The raw states of each member: one for a single member, one per instance for a `[]` member. */
+    val memberStates: Map<String, List<String>> = emptyMap(),
     /** For a state at rest once checks ran: `good` or `bad`; null otherwise, which is unknown. */
     val verdict: String? = null,
 )
@@ -89,19 +101,34 @@ data class ZflExploredStep(
     val flowEdges: List<String>,
     /** The timer a [ZflStepKind.TIMER] step fires: the command of a `timer` block, or the `start` that is read as a timer. */
     val timer: String? = null,
+    /** What the step itself found: E5, E7 and E8 are evaluated on the step where they happen (spec:dsl-kotlin/flow-explorer#fx-r6). */
+    val found: List<ZflStepFinding> = emptyList(),
 )
+
+/** A finding of one step: the check, its message, the line it is anchored on and the member or event it is about. */
+data class ZflStepFinding(val check: String, val message: String, val line: Int?, val subject: String? = null)
 
 /** One step of a trace, with the state it reaches (spec:dsl-kotlin/flow-explorer#fx-r7). */
 data class ZflTraceStep(val state: String, val step: ZflExploredStep)
 
 /** What a check reports on a state: [state] is where the trace ends (spec:dsl-kotlin/flow-explorer#fx-r6). */
-data class ZflCheckFinding(val check: String, val message: String, val line: Int?, val state: String)
+data class ZflCheckFinding(
+    val check: String,
+    val message: String,
+    val line: Int?,
+    val state: String,
+    /** The member or event the finding is about: one finding is kept per check, line and subject. */
+    val subject: String? = null,
+    /** Whether the finding is about the state at rest [state]: only those make it a bad state at rest. */
+    val atRest: Boolean = true,
+)
 
 data class ZflExplorationFinding(
     val check: String,
     val message: String,
     val line: Int?,
     val trace: List<ZflTraceStep>,
+    val subject: String? = null,
 )
 
 /** A check over a finished exploration of one start: the extension point of FX/3. */

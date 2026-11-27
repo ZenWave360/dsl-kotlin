@@ -37,6 +37,13 @@ class ArcadiaFlowExplorerRunner {
             println("== start ${start.start}: ${start.result.label}, ${start.states.size} states, ${start.steps.size} steps, ${start.atRest.size} at rest; " +
                 start.incomplete.joinToString { "${it.kind}: ${it.detail} (${it.line})" })
         }
+        val all = exploration.starts.flatMap { it.findings } + exploration.findings
+        println("== result ${exploration.result.label}; findings by check: " + all.groupBy { it.check }.toSortedMap().entries.joinToString { "${it.key} ${it.value.size}" })
+        all.groupBy { it.check }.toSortedMap().forEach { (check, found) ->
+            val example = found.first()
+            println("== $check e.g. line ${example.line}: ${example.message} [trace ${example.trace.map { it.step.command ?: it.step.timer }}]")
+        }
+        exploration.notes.filter { it.startsWith("Information") }.forEach { println("== $it") }
         System.getenv("ARCADIA_EXPLORE_OUT")?.let { File(it).writeText(exploration.toJson(pretty = true)) }
         assertTrue(warm.inWholeMilliseconds < 1000, "explored in $warm")
     }
