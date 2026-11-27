@@ -127,6 +127,7 @@ class ZflSemanticAnalyzer {
                 policies += ZflPolicy(
                     description = whenModel.getString("javadoc"),
                     triggers = whenModel.getList("triggers"),
+                    joinGroups = whenModel.getMapList("triggerGroups").map { it.getList("events") }.takeIf { it.size > 1 }.orEmpty(),
                     condition = whenModel.readSingleAnnotation("if", diagnostics, whenRef),
                     compensates = whenModel.readSingleAnnotation("compensates", diagnostics, whenRef)
                         ?: whenModel.readSingleAnnotation("compensate", diagnostics, whenRef),

@@ -6,16 +6,17 @@ import io.zenwave360.language.eventflow.view.ZflSequencePaths
 import io.zenwave360.language.eventflow.view.zflFlowVariants
 import io.zenwave360.language.source.SourceRef
 import io.zenwave360.language.zdl.ZdlModel
-import io.zenwave360.language.zdl.statemachine.ZdlStateMachine
-import io.zenwave360.language.zdl.statemachine.ZdlStateMachines
 import io.zenwave360.language.zdl.statemachine.ZdlTransition
+import io.zenwave360.language.zfl.explore.Tracked
+import io.zenwave360.language.zfl.explore.ZflLifecycles
+import io.zenwave360.language.zfl.explore.longestMatches
+import io.zenwave360.language.zfl.explore.nameMatches
+import io.zenwave360.language.zfl.explore.normalizedName
 import io.zenwave360.language.zfl.semantic.Severity
 import io.zenwave360.language.zfl.semantic.ZflEndVariant
 import io.zenwave360.language.zfl.semantic.ZflFlow
 import io.zenwave360.language.zfl.semantic.ZflSemanticModel
 import io.zenwave360.language.zfl.semantic.ZflTimer
-import io.zenwave360.language.zfl.semantic.ZflView
-import io.zenwave360.language.zfl.semantic.ZflViewMember
 
 /**
  * Walks every variant of a flow over the lifecycles of its view members (spec:dsl-kotlin/state-machines#fv-r4,
@@ -44,7 +45,7 @@ class ZflLifecycleWalker(
     /** The walks of [flow], or null when it has no view. */
     fun walk(flow: ZflFlow, zdls: Map<String, ZdlModel>): ZflFlowWalk? {
         val view = flow.view ?: return null
-        val lifecycles = Lifecycles(flow, view, zdls)
+        val lifecycles = ZflLifecycles(flow, view.members, zdls)
         val runner = ZflSequencePaths(flow, maxCommandVisits, silentOutcomes = true)
         val walked = zflFlowVariants(flow, maxCommandVisits).map { VariantWalker(flow, lifecycles, runner, it) }
         val variants = walked.map { it.walk() }
@@ -68,41 +69,9 @@ class ZflLifecycleWalker(
             }
         }
 
-    /** A view member with a lifecycle. */
-    private class Tracked(val member: ZflViewMember, val machine: ZdlStateMachine)
-
-    /** The state machines of the view members, and the transitions of each command. */
-    private class Lifecycles(val flow: ZflFlow, view: ZflView, zdls: Map<String, ZdlModel>) {
-        private val machines: Map<String, List<ZdlStateMachine>> = zdls.mapValues { (_, model) -> ZdlStateMachines.of(model) }
-        /** The systems' machines in a stable order, whatever the map's: by system name. */
-        private val ordered: List<List<ZdlStateMachine>> = machines.entries.sortedBy { it.key }.map { it.value }
-        val members: Map<String, Tracked> = view.members.mapNotNull { member ->
-            ordered.firstNotNullOfOrNull { ofZdl -> ofZdl.firstOrNull { it.entity == member.aggregate } }
-                ?.let { member.aggregate to Tracked(member, it) }
-        }.toMap()
-        private val byCommand = mutableMapOf<String, Pair<Tracked, List<ZdlTransition>>?>()
-
-        /** The member [command] changes and its transitions, from the ZDL of the command's system first; null if none. */
-        fun transitions(command: String): Pair<Tracked, List<ZdlTransition>>? = byCommand.getOrPut(command) {
-            val system = flow.commands.firstOrNull { it.name == command }?.system
-            val searched = listOfNotNull(system?.let(machines::get)) + ordered
-            searched.firstNotNullOfOrNull { ofZdl ->
-                ofZdl.firstNotNullOfOrNull { machine ->
-                    machine.transitions.filter { !it.aggregate && it.method == command }.takeIf { it.isNotEmpty() }?.let { machine to it }
-                }
-            }?.let { (machine, transitions) -> members[machine.entity]?.let { it to transitions } }
-        }
-
-        fun creates(command: String, aggregate: String): Boolean =
-            transitions(command)?.let { (tracked, transitions) -> tracked.member.aggregate == aggregate && transitions.any { it.creating } } == true
-
-        /** The members some command of the flow creates; the others exist from the start, at their lifecycle's `initial` (FX-S11). */
-        val created: Set<String> = members.keys.filter { aggregate -> flow.commands.any { creates(it.name, aggregate) } }.toSet()
-    }
-
     private inner class VariantWalker(
         val flow: ZflFlow,
-        val lifecycles: Lifecycles,
+        val lifecycles: ZflLifecycles,
         val runner: ZflSequencePaths,
         variant: ZflFlowVariant,
     ) {
@@ -319,27 +288,19 @@ class ZflLifecycleWalker(
             if (rows.isEmpty()) return null
             val names = names(run)
             val candidates = rows.flatMap { it.to.ifEmpty { listOf(start) } }.distinct()
-            val named = rows.filter { row -> row.to.any { matches(it, names) } }
+            val named = rows.filter { row -> row.to.any { nameMatches(it, names) } }
             val (to, assumption) = when {
                 candidates.size == 1 -> candidates.toSet() to null
-                named.isNotEmpty() -> named.flatMap { row -> longest(row.to, names) }.toSet() to null
-                else -> longest(tracked.machine.states, names).takeIf { it.isNotEmpty() }?.let { it to ZflAssumption.NAMED_BY_EVENT }
+                named.isNotEmpty() -> named.flatMap { row -> longestMatches(row.to, names) }.toSet() to null
+                else -> longestMatches(tracked.machine.states, names).takeIf { it.isNotEmpty() }?.let { it to ZflAssumption.NAMED_BY_EVENT }
                     ?: (candidates.toSet() to ZflAssumption.OPEN)
             }
             to.forEach { taken += ZflTakenTransition(run.command, start, it, assumption) }
             return to
         }
 
-        private fun names(run: SequenceRun) = (listOfNotNull(run.outcome) + run.events + run.responses).map(::normalized)
+        private fun names(run: SequenceRun) = (listOfNotNull(run.outcome) + run.events + run.responses).map(::normalizedName)
 
-        private fun matches(state: String, names: List<String>) = names.any { it.endsWith(normalized(state)) }
-
-        /** The `to` states whose name ends one of [names], the longest ones. */
-        private fun longest(to: List<String>, names: List<String>): Set<String> {
-            val matched = to.filter { matches(it, names) }
-            val length = matched.maxOfOrNull { normalized(it).length } ?: return emptySet()
-            return matched.filter { normalized(it).length == length }.toSet()
-        }
 
         /** The policy or timer that ran [run], else the command's `do`. */
         private fun sourceOf(run: SequenceRun): SourceRef? =
@@ -353,7 +314,5 @@ class ZflLifecycleWalker(
         const val DEFAULT_MAX_WALKS_PER_VARIANT = 64
         const val DEFAULT_MAX_WORK = 20_000
         const val NONE = ZflEndVariant.NONE
-
-        private fun normalized(name: String) = name.lowercase().filter { it.isLetterOrDigit() }
     }
 }

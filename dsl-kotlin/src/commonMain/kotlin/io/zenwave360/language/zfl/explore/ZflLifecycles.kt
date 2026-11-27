@@ -1,0 +1,67 @@
+package io.zenwave360.language.zfl.explore
+
+import io.zenwave360.language.zdl.ZdlModel
+import io.zenwave360.language.zdl.statemachine.ZdlStateMachine
+import io.zenwave360.language.zdl.statemachine.ZdlStateMachines
+import io.zenwave360.language.zdl.statemachine.ZdlTransition
+import io.zenwave360.language.zfl.semantic.ZflFlow
+import io.zenwave360.language.zfl.semantic.ZflViewMember
+
+/** A view member with a lifecycle. */
+internal class Tracked(val member: ZflViewMember, val machine: ZdlStateMachine)
+
+/**
+ * The state machines of the members of a view, and the transitions of each command, shared by the walk
+ * (spec:dsl-kotlin/state-machines#fv-r4) and the explorer (spec:dsl-kotlin/flow-explorer#fx-r2).
+ */
+internal class ZflLifecycles(val flow: ZflFlow, viewMembers: List<ZflViewMember>, zdls: Map<String, ZdlModel>) {
+    private val machines: Map<String, List<ZdlStateMachine>> = zdls.mapValues { (_, model) -> ZdlStateMachines.of(model) }
+    /** The systems' machines in a stable order, whatever the map's: by system name. */
+    private val ordered: List<List<ZdlStateMachine>> = machines.entries.sortedBy { it.key }.map { it.value }
+    val members: Map<String, Tracked> = viewMembers.mapNotNull { member ->
+        ordered.firstNotNullOfOrNull { ofZdl -> ofZdl.firstOrNull { it.entity == member.aggregate } }
+            ?.let { member.aggregate to Tracked(member, it) }
+    }.toMap()
+    private val byCommand = mutableMapOf<String, Pair<Tracked, List<ZdlTransition>>?>()
+
+    /** The member [command] changes and its transitions, from the ZDL of the command's system first; null if none. */
+    fun transitions(command: String): Pair<Tracked, List<ZdlTransition>>? = byCommand.getOrPut(command) {
+        machineOf(command)?.let { (machine, transitions) -> members[machine.entity]?.let { it to transitions } }
+    }
+
+    private fun machineOf(command: String): Pair<ZdlStateMachine, List<ZdlTransition>>? {
+        val system = flow.commands.firstOrNull { it.name == command }?.system
+        val searched = listOfNotNull(system?.let(machines::get)) + ordered
+        return searched.firstNotNullOfOrNull { ofZdl ->
+            ofZdl.firstNotNullOfOrNull { machine ->
+                machine.transitions.filter { !it.aggregate && it.method == command }.takeIf { it.isNotEmpty() }?.let { machine to it }
+            }
+        }
+    }
+
+    /**
+     * The aggregates with a lifecycle that the commands of the flow change, in the order of the commands: the members of a flow
+     * without a `view` (spec:dsl-kotlin/flow-explorer#fx-s12, `implicitView=serviceAggregates`).
+     */
+    fun inferredMembers(): List<ZflViewMember> =
+        flow.commands.mapNotNull { command -> machineOf(command.name)?.let { (machine, _) -> machine.entity to command } }
+            .distinctBy { it.first }.map { (entity, command) -> ZflViewMember(entity, sourceRef = command.sourceRef) }
+
+    fun creates(command: String, aggregate: String): Boolean =
+        transitions(command)?.let { (tracked, transitions) -> tracked.member.aggregate == aggregate && transitions.any { it.creating } } == true
+
+    /** The members some command of the flow creates; the others exist from the start, at their lifecycle's `initial` (FX-S11). */
+    val created: Set<String> = members.keys.filter { aggregate -> flow.commands.any { creates(it.name, aggregate) } }.toSet()
+}
+
+/** A name as the matching of states to events sees it: lower case, letters and digits only (`PaymentVoidFailed` ends `VOID_FAILED`). */
+internal fun normalizedName(name: String) = name.lowercase().filter { it.isLetterOrDigit() }
+
+internal fun nameMatches(state: String, names: List<String>) = names.any { it.endsWith(normalizedName(state)) }
+
+/** The states of [to] whose name ends one of [names], the longest ones. */
+internal fun longestMatches(to: List<String>, names: List<String>): Set<String> {
+    val matched = to.filter { nameMatches(it, names) }
+    val length = matched.maxOfOrNull { normalizedName(it).length } ?: return emptySet()
+    return matched.filter { normalizedName(it).length == length }.toSet()
+}
