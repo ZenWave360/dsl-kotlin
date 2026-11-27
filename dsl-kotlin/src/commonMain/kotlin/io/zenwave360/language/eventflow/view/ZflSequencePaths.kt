@@ -50,7 +50,18 @@ data class SequenceRun(
 )
 
 /** One way a command can run: its run and those of its calls in [runs], and the events and responses it ends with. */
-data class SequenceRunOutcome(val runs: List<SequenceRun>, val events: List<String>)
+data class SequenceRunOutcome(
+    val runs: List<SequenceRun>,
+    val events: List<String>,
+    /** Per run, the index in [runs] of the run that called it, null for the run of the command itself. */
+    val callers: List<Int?> = emptyList(),
+)
+
+/**
+ * An occurrence of a command that an event, or a timer, runs: one `when` or `timer` block (spec:dsl-kotlin/flow-explorer#fx-s2).
+ * [policy] is the `when` or `timer` it comes from, null for a command that has no occurrences of its own.
+ */
+class SequenceConsumer internal constructor(val id: Int, val command: String, val triggers: List<String>, val policy: ZflPolicy?)
 
 /** One way through the flow, from a start to a terminal event of [endOutcome]. */
 data class SequencePath(
@@ -83,8 +94,20 @@ fun sequenceParticipantAlias(value: String): String =
 class ZflSequencePaths(
     private val flow: ZflFlow,
     private val maxVisitsPerPath: Int = 2,
-    private val silentOutcomes: Boolean = false
+    private val silentOutcomes: Boolean = false,
+    /** When set, a command may be called this deep (the stack of calls) instead of this many times per path. */
+    private val maxCallDepth: Int? = null,
+    /** When set, a run has at most this many outcomes; a larger expansion is cut and [outcomesTruncated] says so. */
+    private val maxOutcomes: Int? = null,
+    /** Events written on one `emits A, B` line without `@outcome` are emitted together, not as alternatives (spec:dsl-kotlin/flow-explorer#fx-s4). */
+    private val emitLinesTogether: Boolean = false,
 ) {
+    /** A call was not followed because it was deeper than [maxCallDepth]. */
+    var depthTruncated: Boolean = false
+
+    /** The outcomes of a run were cut at [maxOutcomes]. */
+    var outcomesTruncated: Boolean = false
+
     private class Exec(
         val name: String,
         val triggers: List<String>,
@@ -100,7 +123,9 @@ class ZflSequencePaths(
         val messages: List<SequenceMessage> = emptyList(),
         val choices: List<SequenceChoice> = emptyList(),
         val visits: Map<String, Int> = emptyMap(),
-        val runs: List<SequenceRun> = emptyList()
+        val runs: List<SequenceRun> = emptyList(),
+        val callers: List<Int?> = emptyList(),
+        val stack: List<Int> = emptyList()
     ) {
         fun add(message: SequenceMessage) = copy(messages = messages + message)
         fun choose(choice: SequenceChoice) = copy(choices = choices + choice)
@@ -313,22 +338,54 @@ class ZflSequencePaths(
     fun runOutcomes(command: String, trigger: String?): List<SequenceRunOutcome> {
         val exec = execs.firstOrNull { it.name == command && trigger != null && trigger in it.triggers } ?: calleeFor(command)
             ?: return emptyList()
-        return run(exec, State(), trigger).map { SequenceRunOutcome(it.state.runs, it.events + it.responses) }
+        return runOutcomes(exec, trigger)
     }
+
+    private fun runOutcomes(exec: Exec, trigger: String?): List<SequenceRunOutcome> =
+        run(exec, State(), trigger).map { SequenceRunOutcome(it.state.runs, it.events + it.responses, it.state.callers) }
+
+    private val consumerList: List<SequenceConsumer> = execs.mapIndexed { index, exec -> SequenceConsumer(index, exec.name, exec.triggers, exec.policy) }
+
+    /** The occurrences that run when [event] is emitted, one per `when` or `timer` block that lists it, in the flow order. */
+    fun consumersOf(event: String): List<SequenceConsumer> = consumerList.filter { event in it.triggers }
+
+    /** Every occurrence of [command], in the flow order. */
+    fun consumersOfCommand(command: String): List<SequenceConsumer> = consumerList.filter { it.command == command }
+
+    /** The occurrence a `timer` block runs, by the block it comes from. */
+    fun timerConsumer(timer: io.zenwave360.language.zfl.semantic.ZflTimer): SequenceConsumer? =
+        consumerList.firstOrNull { it.policy?.fromTimerBlock == true && it.policy.sourceRef == timer.sourceRef }
+            ?: consumerList.firstOrNull { it.command == timer.command && (timer.after == null || timer.after in it.triggers) }
+
+    /** Every way [consumer] can run when [trigger] runs it, each with the runs of its calls. */
+    fun runOutcomes(consumer: SequenceConsumer, trigger: String?): List<SequenceRunOutcome> = runOutcomes(execs[consumer.id], trigger)
 
     private fun run(exec: Exec, state: State, trigger: String?): List<Outcome> {
         val visits = state.visits[exec.name] ?: 0
-        if (visits >= maxVisitsPerPath) return emptyList()
+        if (maxCallDepth != null) {
+            if (state.stack.size >= maxCallDepth) {
+                depthTruncated = true
+                return emptyList()
+            }
+        } else if (visits >= maxVisitsPerPath) return emptyList()
         val index = state.runs.size
-        val started = state.copy(visits = state.visits + (exec.name to visits + 1), runs = state.runs + SequenceRun(exec.name, trigger))
+        val started = state.copy(
+            visits = state.visits + (exec.name to visits + 1), runs = state.runs + SequenceRun(exec.name, trigger),
+            callers = state.callers + state.stack.lastOrNull(), stack = state.stack + index,
+        )
         val outcomes = walk(exec.steps, exec.participant, started)
             .ifEmpty { if (silentOutcomes) listOf(Outcome(started, emptyList(), emptyList(), exec.participant)) else emptyList() }
         // a run's result is known once its alternative is, and is recorded on the run
-        return outcomes.map { outcome ->
+        val finished = outcomes.map { outcome ->
             val runs = outcome.state.runs.toMutableList()
             runs[index] = runs[index].copy(events = outcome.events, responses = outcome.responses, outcome = outcome.label)
-            outcome.copy(state = outcome.state.copy(runs = runs))
+            outcome.copy(state = outcome.state.copy(runs = runs, stack = state.stack))
         }
+        if (maxOutcomes != null && finished.size > maxOutcomes) {
+            outcomesTruncated = true
+            return finished.take(maxOutcomes)
+        }
+        return finished
     }
 
     private fun walk(steps: List<ZflActionStep>, owner: SequenceParticipant, state: State): List<Outcome> {
@@ -418,6 +475,7 @@ class ZflSequencePaths(
     private fun altSpecs(steps: List<ZflActionStep>): List<AltSpec> {
         val specs = mutableListOf<AltSpec>()
         val byOutcome = mutableMapOf<String, Int>()
+        var lastLine: Int? = null
         steps.filterIsInstance<ZflSignalStep>().filter { it.emits || it.response }.forEach { step ->
             val outcome = step.options["outcome"]
             val failure = step.options.containsKey("failure")
@@ -431,7 +489,12 @@ class ZflSequencePaths(
                     specs += AltSpec(outcome, listOf(step.endOutcome), emptyList(), failure, outcome)
                 }
             } else if (step.emits) {
-                specs += AltSpec(step.endOutcome, listOf(step.endOutcome), emptyList(), failure)
+                if (emitLinesTogether && step.eventIndex > 0 && lastLine != null) {
+                    specs[lastLine!!] = specs[lastLine!!].copy(events = specs[lastLine!!].events + step.endOutcome, failure = specs[lastLine!!].failure || failure)
+                } else {
+                    lastLine = specs.size
+                    specs += AltSpec(step.endOutcome, listOf(step.endOutcome), emptyList(), failure)
+                }
             } else {
                 specs += AltSpec(outcome ?: step.endOutcome, emptyList(), listOf(step.endOutcome), failure, outcome)
             }

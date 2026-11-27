@@ -33,6 +33,9 @@ data class ZflSignalStep(
     val response: Boolean = false,
     val options: Map<String, String?> = emptyMap(),
     val sourceRef: SourceRef? = null,
+    /** Position of this event on its line, and how many events the line has: `emits A, B` is two steps of one line. */
+    val eventIndex: Int = 0,
+    val eventCount: Int = 1,
 ) : ZflActionStep
 
 @Serializable

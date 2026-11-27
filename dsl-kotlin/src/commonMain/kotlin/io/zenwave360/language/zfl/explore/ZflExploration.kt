@@ -61,8 +61,10 @@ data class ZflExploredState(
     val ends: List<String>,
     /** No action is enabled: nothing pending and no timer armed. */
     val atRest: Boolean,
-    /** False for a state the search did not reach before the state cap. */
+    /** False for a state whose successors were not all generated before the state cap. */
     val expanded: Boolean,
+    /** For a state at rest once checks ran: `good` or `bad`; null otherwise, which is unknown. */
+    val verdict: String? = null,
 )
 
 /** A step between two states (spec:dsl-kotlin/flow-explorer#fx-r5). */
@@ -85,6 +87,8 @@ data class ZflExploredStep(
     val flowNodes: List<String>,
     /** Ids of the EventFlow graph edges the step crosses. */
     val flowEdges: List<String>,
+    /** The timer a [ZflStepKind.TIMER] step fires: the command of a `timer` block, or the `start` that is read as a timer. */
+    val timer: String? = null,
 )
 
 /** One step of a trace, with the state it reaches (spec:dsl-kotlin/flow-explorer#fx-r7). */

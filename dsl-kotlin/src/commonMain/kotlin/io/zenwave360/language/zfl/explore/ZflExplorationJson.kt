@@ -66,8 +66,8 @@ internal object ZflExplorationJson {
             put("atRest", start.atRest.size)
             put("cut", start.cut)
             // good and bad states at rest are the checks' verdict: unknown until they run
-            if (!start.checksRun) put("good", JsonNull) else put("good", start.atRest.size - start.findings.map { it.trace.last().state }.distinct().size)
-            if (!start.checksRun) put("bad", JsonNull) else put("bad", start.findings.map { it.trace.last().state }.distinct().size)
+            if (!start.checksRun) put("good", JsonNull) else put("good", start.atRest.count { it.verdict == "good" })
+            if (!start.checksRun) put("bad", JsonNull) else put("bad", start.atRest.count { it.verdict == "bad" })
         }
         putJsonArray("findings") {
             start.findings.forEach { finding ->
@@ -95,7 +95,7 @@ internal object ZflExplorationJson {
         val step = trace.step
         put("state", trace.state)
         put("kind", step.kind.label)
-        step.command?.let { put(if (step.kind == ZflStepKind.TIMER) "timer" else "command", it) }
+        if (step.kind == ZflStepKind.TIMER) (step.timer ?: step.command)?.let { put("timer", it) } else step.command?.let { put("command", it) }
         step.trigger?.let { put("trigger", it) }
         step.line?.let { put("line", it) }
         putJsonArray("emits") { step.emits.forEach { add(it) } }
@@ -113,15 +113,15 @@ internal object ZflExplorationJson {
         putJsonArray("ends") { state.ends.forEach { add(it) } }
         put("atRest", state.atRest)
         put("expanded", state.expanded)
-        // the verdict of the checks, which have not run
-        if (state.atRest) put("verdict", JsonNull)
+        // the verdict of the checks: unknown (null) until they have run
+        if (state.atRest) put("verdict", state.verdict?.let { JsonPrimitive(it) } ?: JsonNull)
     }
 
     private fun edge(step: ZflExploredStep): JsonObject = buildJsonObject {
         put("from", step.from)
         put("to", step.to)
         put("kind", step.kind.label)
-        step.command?.let { put(if (step.kind == ZflStepKind.TIMER) "timer" else "command", it) }
+        if (step.kind == ZflStepKind.TIMER) (step.timer ?: step.command)?.let { put("timer", it) } else step.command?.let { put("command", it) }
         step.trigger?.let { put("trigger", it) }
         step.line?.let { put("line", it) }
         putJsonArray("emits") { step.emits.forEach { add(it) } }

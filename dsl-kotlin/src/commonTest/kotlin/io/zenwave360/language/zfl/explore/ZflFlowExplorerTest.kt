@@ -179,6 +179,9 @@ class ZflFlowExplorerTest {
         assertEquals("false", graph.getValue("complete").jsonPrimitive.content)
         // a state in the queue when the search stopped has no successors in the graph
         assertEquals(false, start.states.last().expanded)
+        // the state being expanded when the cap was hit is not expanded either: not all its successors were generated
+        assertEquals(false, start.states[1].expanded)
+        assertEquals(true, start.states[0].expanded)
         assertTrue(start.steps.all { start.state(it.to) != null })
     }
 
@@ -233,7 +236,7 @@ class ZflFlowExplorerTest {
         val exploration = explore(flow(happy, happyEnd, view = ""))
         assertNull(exploration.view)
         assertEquals(listOf("Order", "Payment"), exploration.members)
-        assertTrue(exploration.notes.single().startsWith("No view: the members are"))
+        assertTrue(exploration.notes.first().startsWith("No view: the members are"))
         assertEquals(setOf("CANCELLED", "CONFIRMED"), exploration.starts.single().atRest.map { it.members.getValue("Order") }.toSet())
     }
 
@@ -312,12 +315,12 @@ class ZflFlowExplorerTest {
                 end { failed: JobFailed }
             }
         """
+        // no outcome leaves the cycle: past the bound the delivery has no step, and no rest is made up for it
         val start = explore(zfl, zdl = zdl).starts.single()
-        assertEquals(ZflExplorationResult.EXPLORED, start.result)
-        val bounded = start.steps.filter { step -> step.assumed.any { it.startsWith("retryBound: runJob") } }
-        assertEquals(1, bounded.size)
-        assertEquals(emptyList(), bounded.single().emits)
-        assertEquals(1, start.atRest.size)
+        assertEquals(ZflExplorationResult.INCOMPLETE, start.result)
+        assertEquals("retryBound", start.incomplete.single().kind)
+        assertEquals(0, start.atRest.size)
+        assertTrue(start.states.last().pending.isNotEmpty())
         // with a bound of 3 the loop runs one more time
         val three = explore(zfl, Semantics(retryBound = 3), zdl)
         assertEquals(start.states.size + 1, three.starts.single().states.size)
@@ -432,7 +435,7 @@ class ZflFlowExplorerTest {
     }
 
     private companion object {
-        const val PARITY_RESULT = "853a115f"
+        const val PARITY_RESULT = "958548a0"
         const val PARITY_GRAPH = "b9d306c8"
     }
 }

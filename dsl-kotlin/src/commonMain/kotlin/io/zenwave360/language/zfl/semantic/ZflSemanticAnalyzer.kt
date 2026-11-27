@@ -562,6 +562,8 @@ class ZflSemanticAnalyzer {
                         response = response,
                         options = options,
                         sourceRef = sourceRefOf(flowName, "actions.$actionName"),
+                        eventIndex = stepModel.getInt("eventIndex"),
+                        eventCount = stepModel.getInt("eventCount").coerceAtLeast(1),
                     )
                     if (emits) {
                         directEmits += ZflEmission(
