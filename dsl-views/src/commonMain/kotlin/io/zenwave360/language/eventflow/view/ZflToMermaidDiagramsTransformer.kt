@@ -448,11 +448,17 @@ class ZflToMermaidDiagramsTransformer(
     private fun escape(value: String): String = entityCoded(value, flowchartEntities)
 
     /** `:` is allowed after the first one of a message; `#`, `;` and `<`/`>` get entity codes. */
-    private fun escapeSequence(value: String): String = entityCoded(value.replace('\n', ' '), sequenceEntities)
+    private fun escapeSequence(value: String): String = escapeSequenceText(value)
 
     private val flowchartEntities = mapOf('#' to "#35;", '"' to "#quot;", '<' to "#lt;", '>' to "#gt;")
-    private val sequenceEntities = mapOf('#' to "#35;", ';' to "#59;", '<' to "#lt;", '>' to "#gt;")
 
     private fun entityCoded(value: String, entities: Map<Char, String>): String =
         buildString { value.forEach { append(entities[it] ?: it) } }
 }
+
+private const val NL = '\n'
+private val sequenceEntities = mapOf('#' to "#35;", ';' to "#59;", '<' to "#lt;", '>' to "#gt;")
+
+/** Text of a sequence diagram message, note or participant label: one line, with entity codes for what Mermaid reads as syntax. */
+internal fun escapeSequenceText(value: String): String =
+    buildString { value.replace(NL, ' ').forEach { append(sequenceEntities[it] ?: it) } }
