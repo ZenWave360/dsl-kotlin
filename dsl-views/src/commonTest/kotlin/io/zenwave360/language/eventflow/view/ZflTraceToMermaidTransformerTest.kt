@@ -330,4 +330,54 @@ class ZflTraceToMermaidTransformerTest {
         assertEquals(null, transformer.finding(io.zenwave360.language.zfl.explore.ZflExplorationFinding("E6", "never reached", 1, emptyList())))
         assertEquals(transformer.state(exploration.starts.single(), "s1"), ZflTraceToMermaidTransformer(flow).state(exploration.starts.single(), "s1"))
     }
+
+    @Test
+    fun anOccurrenceIsChosenByTheLineOfTheStepNotByCommandAndTrigger() {
+        val zfl = """
+            systems {
+                Shop {
+                    service OrderService { commands: placeOrder }
+                }
+                Audit {
+                    service AuditA { commands: audit }
+                    service AuditB { commands: audit }
+                    service AuditC { commands: audit }
+                }
+            }
+
+            flow AuditFlow {
+                start PlaceOrder {
+                    orderId String
+                }
+                when PlaceOrder do placeOrder {
+                    service Shop.OrderService
+                    emits OrderPlaced
+                }
+                when OrderPlaced do audit {
+                    service Audit.AuditA
+                    emits AuditedA
+                }
+                when OrderPlaced do audit {
+                    service Audit.AuditB
+                    emits AuditedB
+                }
+                timer after OrderPlaced "1 minute" do audit {
+                    service Audit.AuditC
+                    emits AuditedC
+                }
+                end {
+                    a: AuditedA
+                    b: AuditedB
+                    c: AuditedC
+                }
+            }
+        """.trimIndent()
+        val flow = parse(zfl)
+        val start = ZflFlowExplorer().explore(flow, emptyMap()).starts.single()
+        val diagrams = start.steps.filter { it.command == "audit" }.map { step ->
+            val target = start.state(step.to)!!
+            ZflTraceToMermaidTransformer(flow).state(start, target.id)!!.lines().last { "->>" in it && "audit" in it }.trim()
+        }.toSet()
+        assertEquals(setOf("AuditA->>AuditA: audit", "AuditB->>AuditB: audit", "AuditC->>AuditC: audit"), diagrams)
+    }
 }

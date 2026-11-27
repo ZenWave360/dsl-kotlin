@@ -52,7 +52,7 @@ class ZflTraceToMermaidTransformer(private val flow: ZflFlow) {
                 }
                 ZflStepKind.DELIVERY -> {
                     val command = step.command ?: ""
-                    val target = seen(participantOfCommand(command, step.trigger))
+                    val target = seen(participantOfCommand(command, step.trigger, step.line))
                     actor = target
                     val sender = step.trigger?.let { emitters[it] }
                     if (step.trigger == startName && sender != null) {
@@ -65,7 +65,7 @@ class ZflTraceToMermaidTransformer(private val flow: ZflFlow) {
                 ZflStepKind.TIMER -> {
                     val timerStart = flow.starts.firstOrNull { it.name == step.timer && step.command == null }
                     val target = seen(
-                        if (timerStart != null) participantForStart(timerStart) else participantOfCommand(step.command ?: "", step.trigger),
+                        if (timerStart != null) participantForStart(timerStart) else participantOfCommand(step.command ?: "", step.trigger, step.line),
                     )
                     actor = target
                     body += "    Note over ${target.alias}: ⏳ ${text(step.timer ?: step.command ?: "timer")}"
@@ -102,10 +102,15 @@ class ZflTraceToMermaidTransformer(private val flow: ZflFlow) {
         return SequenceParticipant(sequenceParticipantAlias(label), label, kind, if (start.actor != null) null else start.system)
     }
 
-    /** The service of the occurrence of [name] that [trigger] runs, as ZflSequencePaths names it; the command itself when it has no service. */
-    private fun participantOfCommand(name: String, trigger: String?): SequenceParticipant {
+    /** The service of the occurrence of [name] at [line] (else the one [trigger] runs), as ZflSequencePaths names it; the command itself when it has no service. */
+    private fun participantOfCommand(name: String, trigger: String?, line: Int?): SequenceParticipant {
         val command = flow.commands.firstOrNull { it.name == name }
-        val occurrence = command?.occurrences?.let { all -> all.firstOrNull { trigger != null && trigger in it.triggers } ?: all.firstOrNull() }
+        // the step's line is the `when` or `timer` block it ran; the trigger only decides when no occurrence is at that line
+        val occurrence = command?.occurrences?.let { all ->
+            all.firstOrNull { line != null && it.sourceRef.line == line }
+                ?: all.firstOrNull { trigger != null && trigger in it.triggers }
+                ?: all.firstOrNull()
+        }
         val label = if (occurrence != null) {
             occurrence.service ?: command.service ?: occurrence.system ?: command.system ?: command.name
         } else {
