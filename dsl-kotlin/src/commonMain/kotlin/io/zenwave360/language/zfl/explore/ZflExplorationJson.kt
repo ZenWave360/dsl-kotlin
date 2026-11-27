@@ -1,0 +1,135 @@
+package io.zenwave360.language.zfl.explore
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+
+/**
+ * The JSON of an exploration: the result of spec:dsl-kotlin/flow-explorer#fx-r7 and the state graph of
+ * spec:dsl-kotlin/flow-explorer#fx-r11. Keys come in a fixed order and lists in the order of the exploration, so the same input
+ * gives the same text on the JVM and on JS.
+ */
+internal object ZflExplorationJson {
+
+    fun result(exploration: ZflExploration, pretty: Boolean): String = encode(
+        buildJsonObject {
+            put("flow", exploration.flow)
+            exploration.view?.let { put("view", it) }
+            putJsonArray("members") { exploration.members.forEach { add(it) } }
+            put("semantics", strings(exploration.semantics))
+            if (exploration.notes.isNotEmpty()) putJsonArray("notes") { exploration.notes.forEach { add(it) } }
+            putJsonArray("starts") { exploration.starts.forEach { add(start(it)) } }
+        },
+        pretty,
+    )
+
+    fun graph(flow: String, start: ZflStartExploration, semantics: Map<String, String>, pretty: Boolean): String = encode(
+        buildJsonObject {
+            put("flow", flow)
+            put("start", start.start)
+            put("semantics", strings(semantics))
+            put("complete", start.incomplete.isEmpty())
+            put("cut", start.cut)
+            put("checks", if (start.checksRun) "run" else "not run")
+            putJsonArray("nodes") { start.states.forEach { add(node(it)) } }
+            putJsonArray("edges") { start.steps.forEach { add(edge(it)) } }
+        },
+        pretty,
+    )
+
+    private fun encode(element: JsonElement, pretty: Boolean) = (if (pretty) PRETTY else COMPACT).encodeToString(JsonElement.serializer(), element)
+
+    private fun start(start: ZflStartExploration): JsonObject = buildJsonObject {
+        put("start", start.start)
+        start.line?.let { put("line", it) }
+        put("result", start.result.label)
+        put("checks", if (start.checksRun) "run" else "not run")
+        if (start.incomplete.isNotEmpty()) putJsonArray("incomplete") {
+            start.incomplete.forEach { reason ->
+                add(buildJsonObject {
+                    put("kind", reason.kind)
+                    put("detail", reason.detail)
+                    reason.line?.let { put("line", it) }
+                })
+            }
+        }
+        putJsonObject("summary") {
+            put("states", start.states.size)
+            put("transitions", start.steps.size)
+            put("atRest", start.atRest.size)
+            put("cut", start.cut)
+            // good and bad states at rest are the checks' verdict: unknown until they run
+            if (!start.checksRun) put("good", JsonNull) else put("good", start.atRest.size - start.findings.map { it.trace.last().state }.distinct().size)
+            if (!start.checksRun) put("bad", JsonNull) else put("bad", start.findings.map { it.trace.last().state }.distinct().size)
+        }
+        putJsonArray("findings") {
+            start.findings.forEach { finding ->
+                add(buildJsonObject {
+                    put("check", finding.check)
+                    put("message", finding.message)
+                    finding.line?.let { putJsonObject("range") { put("line", it) } }
+                    putJsonArray("trace") { finding.trace.forEach { add(trace(it)) } }
+                })
+            }
+        }
+        putJsonArray("atRest") {
+            start.atRest.forEach { state ->
+                add(buildJsonObject {
+                    put("state", state.id)
+                    put("members", strings(state.members))
+                    putJsonArray("ends") { state.ends.forEach { add(it) } }
+                    putJsonArray("trace") { start.traceTo(state.id).forEach { add(trace(it)) } }
+                })
+            }
+        }
+    }
+
+    private fun trace(trace: ZflTraceStep): JsonObject = buildJsonObject {
+        val step = trace.step
+        put("state", trace.state)
+        put("kind", step.kind.label)
+        step.command?.let { put(if (step.kind == ZflStepKind.TIMER) "timer" else "command", it) }
+        step.trigger?.let { put("trigger", it) }
+        step.line?.let { put("line", it) }
+        putJsonArray("emits") { step.emits.forEach { add(it) } }
+        put("diff", strings(step.diff))
+        if (step.assumed.isNotEmpty()) putJsonArray("assumed") { step.assumed.forEach { add(it) } }
+        putJsonArray("flowNodes") { step.flowNodes.forEach { add(it) } }
+        putJsonArray("flowEdges") { step.flowEdges.forEach { add(it) } }
+    }
+
+    private fun node(state: ZflExploredState): JsonObject = buildJsonObject {
+        put("id", state.id)
+        put("members", strings(state.members))
+        putJsonArray("pending") { state.pending.forEach { add(buildJsonObject { put("event", it.event); put("command", it.command) }) } }
+        putJsonArray("timers") { state.timers.forEach { add(it) } }
+        putJsonArray("ends") { state.ends.forEach { add(it) } }
+        put("atRest", state.atRest)
+        put("expanded", state.expanded)
+        // the verdict of the checks, which have not run
+        if (state.atRest) put("verdict", JsonNull)
+    }
+
+    private fun edge(step: ZflExploredStep): JsonObject = buildJsonObject {
+        put("from", step.from)
+        put("to", step.to)
+        put("kind", step.kind.label)
+        step.command?.let { put(if (step.kind == ZflStepKind.TIMER) "timer" else "command", it) }
+        step.trigger?.let { put("trigger", it) }
+        step.line?.let { put("line", it) }
+        putJsonArray("emits") { step.emits.forEach { add(it) } }
+        if (step.assumed.isNotEmpty()) putJsonArray("assumed") { step.assumed.forEach { add(it) } }
+    }
+
+    private fun strings(map: Map<String, String>): JsonObject = JsonObject(map.mapValues { JsonPrimitive(it.value) })
+
+    private val COMPACT = Json
+    private val PRETTY = Json { prettyPrint = true }
+}
