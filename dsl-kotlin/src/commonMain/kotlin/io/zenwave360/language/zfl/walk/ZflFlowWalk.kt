@@ -84,7 +84,16 @@ enum class ZflWalkStepKind {
 }
 
 @Serializable
-data class ZflTakenTransition(val command: String, val from: String, val to: String)
+data class ZflTakenTransition(val command: String, val from: String, val to: String, val assumption: ZflAssumption? = null)
+
+/** Why the target of a transition is not certain (spec:dsl-kotlin/flow-explorer#fx-s5, `targetState=rowThenName`). */
+@Serializable
+enum class ZflAssumption {
+    /** No row's `to` names what the run says: the state its events name was taken (`PaymentCaptureFailed` is `CAPTURE_FAILED`). */
+    NAMED_BY_EVENT,
+    /** The run names no state: every `to` stays possible. */
+    OPEN,
+}
 
 /** What the walks of a variant do to one view member. */
 @Serializable

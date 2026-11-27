@@ -141,7 +141,7 @@ class ZflLifecycleWalkerTest {
     """
 
     private val happyEnd = """
-        completed: PaymentCaptured { Order: CONFIRMED, Payment: CAPTURED, Notification: none }
+        completed: PaymentCaptured { Order: CONFIRMED, Payment: CAPTURED, Notification: SENT }
         cancelled: OrderCancelled { Order: CANCELLED, Payment: DECLINED }
     """
 
@@ -178,7 +178,7 @@ class ZflLifecycleWalkerTest {
         assertEquals(listOf("CAPTURED"), payment.atRest)
         assertEquals(listOf("CAPTURED"), payment.expected)
         assertEquals(true, payment.reachesExpected)
-        assertEquals(listOf("none"), completed.member("Notification").atRest)
+        assertEquals(listOf("SENT"), completed.member("Notification").atRest)
         // an aggregate without @lifecycle is not walked
         assertTrue(completed.members.none { it.member == "Invoice" })
 
@@ -277,7 +277,7 @@ class ZflLifecycleWalkerTest {
         val model = ZflLinter().lint(zfl, "flow.zfl").model
         val walk = ZflLifecycleWalker().walk(model.flows.single(), mapOf("Shop" to ZdlParser().parseModel(zdl)))!!
         val variant = walk.variant("cancelled")
-        assertEquals("resendNotification runs on a Notification in none; it leaves only FAILED (in '${variant.title}').", variant.findings.single().message)
+        assertEquals("resendNotification runs on a Notification in SENT; it leaves only FAILED (in '${variant.title}').", variant.findings.single().message)
     }
 
     @Test
@@ -464,6 +464,137 @@ class ZflLifecycleWalkerTest {
         assertEquals(ZflWalkCheck.COMMAND_IN_WRONG_STATE, finding.check)
         assertEquals("authorizePayment runs on Payment in AUTHORIZED; it leaves only none, AUTHORIZATION_REQUESTED (in '${variant.title}').", finding.message)
         assertEquals(listOf("AUTHORIZED"), variant.member("Payment").atRest)
+    }
+
+    @Test
+    fun aMemberTheFlowNeverCreatesStartsAtItsInitialStateAndOneItCreatesStartsAsNone() {
+        val walk = walk(flow(happy, happyEnd))
+        // no command of the flow creates a Notification: it exists from the start, SENT (spec:dsl-kotlin/flow-explorer#fx-s11)
+        val completed = walk.variant("completed")
+        assertEquals(listOf("SENT"), completed.member("Notification").visited)
+        assertEquals(listOf("SENT"), completed.member("Notification").atRest)
+        // the Payment is created by authorizePayment
+        assertEquals("none", completed.member("Payment").visited.first())
+        // a command that leaves only FAILED runs on the SENT notification, not on none
+        val zdl = shopZdl.replace(
+            "notifyCustomer(OrderInput) Notification",
+            "notifyCustomer(OrderInput) Notification" + NL + "@transition(from: FAILED, to: SENT)" + NL + "resendNotification(OrderInput) Notification",
+        )
+        val zfl = flow(
+            happy + NL + "when OrderCancelled do resendNotification { service Shop.NotificationService" + NL + " emits NotificationResent }",
+            "completed: PaymentCaptured\ncancelled: NotificationResent",
+        ).replace("commands: notifyCustomer", "commands: notifyCustomer, resendNotification")
+        val variant = walk(zfl, zdl = zdl).variant("cancelled")
+        assertEquals("resendNotification runs on a Notification in SENT; it leaves only FAILED (in '${variant.title}').", variant.findings.single().message)
+    }
+
+    @Test
+    fun aTimerAtAFieldOfAMemberTheFlowNeverCreatesIsArmedFromTheStart() {
+        val at = """
+            timer at Notification.orderId do cancelOrder {
+                service Shop.OrderService
+                emits OrderExpired
+            }
+        """
+        val walk = walk(flow(happy + at, happyEnd + "\nexpired: OrderExpired"))
+        val firings = walk.variant("completed").walks.mapNotNull { it.timer }
+        assertEquals(listOf(0, 1, 2, 3), firings.map { it.beforeStep })
+    }
+
+    private fun notifyTwice(zdl: String, secondEvent: String) = walk(
+        flow(
+            happy.replace("when OrderConfirmed do capturePayment", "when PaymentCaptured do capturePayment") + """
+                when OrderConfirmed do notifyCustomer {
+                    service Shop.NotificationService
+                    emits NotificationFailed
+                }
+                when NotificationFailed do notifyCustomer {
+                    service Shop.NotificationService
+                    emits $secondEvent
+                }
+            """,
+            "completed: PaymentCaptured\ncancelled: OrderCancelled\nnotified: $secondEvent { Notification: SENT }",
+        ),
+        zdl = zdl,
+    )
+
+    @Test
+    fun aCommandOnABracketsMemberAppliesToEveryInstanceInAFromStateAndItsCreatingRowAddsOne() {
+        val zdl = shopZdl.replace(
+            "@transition(to: [SENT, FAILED])" + NL + "            notifyCustomer",
+            "@transition(to: [SENT, FAILED])" + NL + "@transition(from: FAILED, to: SENT)" + NL + "notifyCustomer",
+        )
+        // the second run moves the FAILED instance of the first to SENT and creates a SENT one: no instance stays FAILED
+        val notified = notifyTwice(zdl, "CustomerNotificationSent").variant("notified")
+        assertEquals(listOf("SENT"), notified.member("Notification").atRest)
+        assertEquals(emptyList(), notified.findings)
+        assertTrue(ZflTakenTransition("notifyCustomer", "FAILED", "SENT") in notified.member("Notification").transitions)
+        assertTrue(ZflTakenTransition("notifyCustomer", "none", "SENT") in notified.member("Notification").transitions)
+    }
+
+    @Test
+    fun whenNoRowsToNamesTheRunTheStateItsEventsNameIsAnAssumptionAndOtherwiseEveryToStaysPossible() {
+        val zdl = shopZdl
+            .replace("enum PaymentStatus { AUTHORIZED,", "enum PaymentStatus { CAPTURE_FAILED, AUTHORIZED,")
+            .replace("@transition(from: AUTHORIZED, to: CAPTURED)", "@transition(from: AUTHORIZED, to: [CAPTURED, VOIDED])")
+        val named = walk(flow(happy.replace("emits PaymentCaptured", "emits PaymentCaptureFailed"), "completed: PaymentCaptureFailed\ncancelled: OrderCancelled"), zdl = zdl)
+        val payment = named.variant("completed").member("Payment")
+        assertEquals(listOf("CAPTURE_FAILED"), payment.atRest)
+        assertEquals(
+            ZflTakenTransition("capturePayment", "AUTHORIZED", "CAPTURE_FAILED", ZflAssumption.NAMED_BY_EVENT),
+            payment.transitions.last(),
+        )
+
+        val open = walk(flow(happy.replace("emits PaymentCaptured", "emits SomethingHappened"), "completed: SomethingHappened\ncancelled: OrderCancelled"), zdl = zdl)
+        val unnamed = open.variant("completed").member("Payment")
+        assertEquals(listOf("CAPTURED", "VOIDED"), unnamed.atRest)
+        assertTrue(unnamed.transitions.filter { it.command == "capturePayment" }.all { it.assumption == ZflAssumption.OPEN })
+
+        // a row that says it, or a single possible state, is no assumption
+        assertTrue(walk(flow(happy, happyEnd)).variant("completed").member("Payment").transitions.all { it.assumption == null })
+    }
+
+    @Test
+    fun theEventsOfASynchronousCallCountForArmingAndDisarmingATimer() {
+        val zfl = flow(
+            happy.replace(
+                "when PaymentAuthorized do confirmOrder {",
+                "when PaymentAuthorized do confirmOrder {" + NL + "call checkStock",
+            ) + """
+                do checkStock {
+                    service Shop.InvoiceService
+                    response StockChecked
+                }
+                timer after StockChecked "5 minutes" do cancelOrder {
+                    service Shop.OrderService
+                    emits OrderExpired
+                }
+            """,
+            happyEnd + "\nexpired: OrderExpired",
+        ).replace("commands: invoiceOrder", "commands: invoiceOrder, checkStock")
+        val firings = walk(zfl).variant("completed").walks.mapNotNull { it.timer }
+        // armed by the response of the call made in the step of confirmOrder: it may fire before capturePayment
+        assertEquals(listOf(ZflTimerFiring("cancelOrder", "capturePayment", 3)), firings)
+    }
+
+    @Test
+    fun theSearchForWalksStopsAtItsWorkBoundAndSaysSo() {
+        val walk = walk(flow(happy + timer, happyEnd + "\nexpired: OrderExpired"), ZflLifecycleWalker(maxWork = 1))
+        val bound = walk.variant("completed").findings.single { it.check == ZflWalkCheck.BOUND_REACHED }
+        assertEquals("The search for the walks of this variant stopped at its work bound, 1 steps: the other timer firings and outcomes are not checked (in '${walk.variant("completed").title}').", bound.message)
+        assertTrue(walk.variant("completed").boundReached)
+    }
+
+    @Test
+    fun theOrderOfTheZdlsOfTheMapDoesNotChangeWhichLifecycleAMemberTakes() {
+        val other = shopZdl.replace("@transition(to: CREATED)" + NL + "            placeOrder", "@transition(to: CONFIRMED)" + NL + "            placeOrder")
+        val zfl = flow(happy, happyEnd)
+        val model = ZflLinter().lint(zfl, "flow.zfl").model.flows.single()
+        val a = ZdlParser().parseModel(shopZdl)
+        val b = ZdlParser().parseModel(other)
+        val ab = ZflLifecycleWalker().walk(model, linkedMapOf("A" to a, "B" to b))
+        val ba = ZflLifecycleWalker().walk(model, linkedMapOf("B" to b, "A" to a))
+        assertEquals(ab, ba)
     }
 
     @Test
