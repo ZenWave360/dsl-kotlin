@@ -39,13 +39,15 @@ class ZflFlowExplorer(
     private val checks: List<ZflExplorationCheck> = emptyList(),
     /** The built-in checks of FX-R6 to run, by id; none to explore without checking. */
     private val enabled: Set<String> = ZflExplorationChecks.ALL,
+    /** At most one per flow, keyed by the hash of its `rules` (spec:dsl-kotlin/flow-explorer#fx-r8); v1 only says what it did with it. */
+    private val dataExtension: DataExtension? = null,
 ) {
 
     fun explore(model: ZflSemanticModel, zdls: Map<String, ZdlModel>): List<ZflExploration> = model.flows.map { explore(it, zdls) }
 
-    fun explore(flow: ZflFlow, zdls: Map<String, ZdlModel>): ZflExploration = FlowRun(semantics, checks, enabled, flow, zdls).explore()
+    fun explore(flow: ZflFlow, zdls: Map<String, ZdlModel>): ZflExploration = FlowRun(semantics, checks, enabled, flow, zdls, dataExtension).explore()
 
-    private class FlowRun(val semantics: Semantics, custom: List<ZflExplorationCheck>, val enabled: Set<String>, val flow: ZflFlow, val zdls: Map<String, ZdlModel>) {
+    private class FlowRun(val semantics: Semantics, custom: List<ZflExplorationCheck>, val enabled: Set<String>, val flow: ZflFlow, val zdls: Map<String, ZdlModel>, val dataExtension: DataExtension?) {
         private val checks: List<ZflExplorationCheck> = (if (enabled.isEmpty()) emptyList() else listOf(ZflBuiltInChecks(flow, enabled))) + custom
         private val rawLifecycles = ZflLifecycles(flow, flow.view?.members.orEmpty(), zdls)
         private val inferred = flow.view == null && semantics.implicitView == ImplicitView.SERVICE_AGGREGATES
@@ -172,6 +174,7 @@ class ZflFlowExplorer(
                 if (inferred) add("No view: the members are the aggregates with a lifecycle that the commands change, ${names.joinToString().ifEmpty { "none" }}.")
                 flow.view?.members?.filter { it.aggregate !in indexOf }?.forEach { add("${it.aggregate} has no lifecycle in the ZDLs: not tracked.") }
                 add("A command with several possible target states moves every instance of a [] member to the same one.")
+                dataExtension?.let { add(ZflRulesHash.note(flow, it)) }
             }.toMutableList()
             val starts = flow.starts.map { exploreStart(it) }
             val findings = if (ZflExplorationChecks.E6 in enabled) neverReached(starts, notes) else emptyList()
