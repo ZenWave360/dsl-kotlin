@@ -4,6 +4,7 @@ import io.zenwave360.language.antlr.ZdlLexer
 import io.zenwave360.language.zdl.internal.ZdlListenerImpl
 import io.zenwave360.language.zdl.internal.ZdlModelPostProcessor
 import io.zenwave360.language.zdl.internal.ZdlModelValidator
+import io.zenwave360.language.zdl.statemachine.ZdlStateMachines
 import org.antlr.v4.kotlinruntime.CharStreams
 import org.antlr.v4.kotlinruntime.BaseErrorListener
 import org.antlr.v4.kotlinruntime.CommonTokenStream
@@ -128,6 +129,8 @@ class ZdlParser {
         // Validation clears problems. Deprecation warnings are not validation errors, so they go back on afterwards.
         zdlModel.getProblems().addAll(listener.policyDeprecations)
         zdlModel.getProblems().addAll(listener.unknownRuleWarnings())
+        // spec:dsl-kotlin/state-machines#fv-r3
+        zdlModel.getProblems().addAll(ZdlStateMachines.warnings(zdlModel))
         return zdlModel
     }
 }

@@ -2,6 +2,7 @@ package io.zenwave360.language.zfl.lint
 
 import io.zenwave360.language.source.SourceRef
 import io.zenwave360.language.zdl.ZdlModel
+import io.zenwave360.language.zdl.statemachine.ZdlStateMachines
 import io.zenwave360.language.zfl.semantic.Severity
 import io.zenwave360.language.zfl.semantic.ZflCallStep
 import io.zenwave360.language.zfl.semantic.ZflCommand
@@ -10,15 +11,24 @@ import io.zenwave360.language.zfl.semantic.ZflFlow
 import io.zenwave360.language.zfl.semantic.ZflSemanticDiagnostic
 import io.zenwave360.language.zfl.semantic.ZflSemanticModel
 import io.zenwave360.language.zfl.semantic.ZflView
+import io.zenwave360.language.zfl.walk.ZflFlowWalk
+import io.zenwave360.language.zfl.walk.ZflLifecycleWalker
+import io.zenwave360.language.zfl.walk.zflWalkDiagnostics
+
+/** The cross-file findings of a ZFL, those of the walks included, and the walks themselves. */
+data class ZflZdlLintResult(val diagnostics: List<ZflSemanticDiagnostic>, val walks: List<ZflFlowWalk>)
 
 /**
- * Cross-file ZFL linter: checks a flow's view, timers and expected end states against the ZDLs of its systems.
- * The caller parses the ZDLs and maps each system name of the ZFL to its model. Every finding is a warning,
- * except an INFO for a system without a ZDL.
+ * Cross-file ZFL linter: checks a flow's view, timers and expected end states against the ZDLs of its systems, and walks
+ * each variant over the lifecycles of the view (spec:dsl-kotlin/state-machines#fv-r4). The caller parses the ZDLs and maps
+ * each system name of the ZFL to its model. Every finding is a warning, except an INFO for a system without a ZDL and
+ * for a walk stopped at its bound.
  */
-class ZflZdlLinter {
+class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()) {
 
-    fun lint(model: ZflSemanticModel, zdls: Map<String, ZdlModel>): List<ZflSemanticDiagnostic> {
+    fun lint(model: ZflSemanticModel, zdls: Map<String, ZdlModel>): List<ZflSemanticDiagnostic> = check(model, zdls).diagnostics
+
+    fun check(model: ZflSemanticModel, zdls: Map<String, ZdlModel>): ZflZdlLintResult {
         val result = mutableListOf<ZflSemanticDiagnostic>()
         val usedSystems = model.systems.keys + model.flows.flatMap { flow -> flow.commands.mapNotNull { it.system } }
         usedSystems.filterNot(zdls::containsKey).distinct().forEach {
@@ -26,7 +36,9 @@ class ZflZdlLinter {
         }
         val index = ZdlIndex(zdls)
         model.flows.forEach { flow -> result += FlowLint(flow, index).run() }
-        return result
+        val walks = walker.walk(model, zdls)
+        result += zflWalkDiagnostics(walks)
+        return ZflZdlLintResult(result, walks)
     }
 
     private class FlowLint(val flow: ZflFlow, val zdl: ZdlIndex) {
@@ -204,29 +216,8 @@ class ZflZdlLinter {
         }
 
         fun lifecycle(model: ZdlModel, entity: Map<String, Any?>): Lifecycle? {
-            val lifecycle = (entity["lifecycle"] ?: (entity["options"] as? Map<*, *>)?.get("lifecycle")) as? Map<*, *> ?: return null
-            val field = lifecycle["field"] as? String ?: return null
-            val enumName = (entity.fieldMap()[field] as? Map<*, *>)?.get("type") as? String ?: return null
-            val states = ((model.getEnums().map(enumName))?.get("values") as? Map<*, *>)?.keys?.map { it.toString() }?.toSet() ?: return null
-            val name = entity["name"]
-            val reached = mutableSetOf<String>()
-            (lifecycle["initial"] as? String)?.let { reached += it }
-            (model["services"] as? Map<*, *>).orEmpty().values.mapNotNull { it as? Map<*, *> }
-                .filter { name in (it["aggregates"] as? List<*>).orEmpty() }
-                .flatMap { ((it["methods"] as? Map<*, *>).orEmpty()).values.mapNotNull { m -> m as? Map<*, *> } }
-                .forEach { method ->
-                    val transitions = (method["optionsList"] as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }
-                        .filter { it["name"] == "transition" }.mapNotNull { it["value"] as? Map<*, *> } +
-                        listOfNotNull(method["transition"] as? Map<*, *>)
-                    transitions.forEach { reached += states(it["to"]) }
-                }
-            return Lifecycle(states, reached)
-        }
-
-        private fun states(value: Any?): List<String> = when (value) {
-            is List<*> -> value.map { it.toString() }
-            null -> emptyList()
-            else -> listOf(value.toString())
+            val machine = ZdlStateMachines.of(model).firstOrNull { it.entity == entity["name"] } ?: return null
+            return Lifecycle(machine.states.toSet(), (listOfNotNull(machine.initial) + machine.transitions.flatMap { it.to }).toSet())
         }
     }
 

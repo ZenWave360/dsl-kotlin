@@ -287,6 +287,9 @@ class ZdlListenerImpl : ZdlBaseListener() {
                         trackComplexValueLocations(optionLocation, complexValueCtx)
                     }
                 }
+                // every occurrence of a repeated annotation, such as several `@transition`, by its place in optionsList
+                val optionsList = currentStack.last()["optionsList"] as List<*>
+                model.setLocation("$currentParentLocation.optionsList.${optionsList.lastIndex}", getLocations(ctx))
             }
         }
         super.enterOption(ctx)

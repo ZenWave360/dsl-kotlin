@@ -127,6 +127,7 @@ class ZflSemanticAnalyzer {
                 policies += ZflPolicy(
                     description = whenModel.getString("javadoc"),
                     triggers = whenModel.getList("triggers"),
+                    joinGroups = whenModel.getMapList("triggerGroups").map { it.getList("events") }.takeIf { it.size > 1 }.orEmpty(),
                     condition = whenModel.readSingleAnnotation("if", diagnostics, whenRef),
                     compensates = whenModel.readSingleAnnotation("compensates", diagnostics, whenRef)
                         ?: whenModel.readSingleAnnotation("compensate", diagnostics, whenRef),
@@ -476,7 +477,8 @@ class ZflSemanticAnalyzer {
                     flushPendingCall(pendingRootCall, steps)
                     pendingRootCall = MutableCallStep(
                         action = stepModel.getString("action"),
-                        async = stepModel.getBoolean("async")
+                        async = stepModel.getBoolean("async"),
+                        line = stepModel["line"] as? Int,
                     )
                     pendingCall = pendingRootCall
                 }
@@ -510,7 +512,7 @@ class ZflSemanticAnalyzer {
                             )
                             return@forEach
                         }
-                        val chainedCall = stepModel.getStringOrNull("action")?.let { MutableCallStep(it) }
+                        val chainedCall = stepModel.getStringOrNull("action")?.let { MutableCallStep(it, line = stepModel["line"] as? Int) }
                         endOutcomes.forEach { endOutcome ->
                             call.handlers += MutableEndOutcomeHandler(
                                 endOutcome = endOutcome,
@@ -530,6 +532,7 @@ class ZflSemanticAnalyzer {
                                 },
                                 terminal = stepModel.getBoolean("terminal"),
                                 sourceRef = sourceRefOf(flowName, "actions.$actionName"),
+                                line = stepModel["line"] as? Int,
                             )
                             if (response) directResponses += events
                         }
@@ -561,6 +564,9 @@ class ZflSemanticAnalyzer {
                         response = response,
                         options = options,
                         sourceRef = sourceRefOf(flowName, "actions.$actionName"),
+                        line = stepModel["line"] as? Int,
+                        eventIndex = stepModel.getInt("eventIndex"),
+                        eventCount = stepModel.getInt("eventCount").coerceAtLeast(1),
                     )
                     if (emits) {
                         directEmits += ZflEmission(
@@ -875,8 +881,9 @@ class ZflSemanticAnalyzer {
         val async: Boolean = false,
         val handlers: MutableList<MutableEndOutcomeHandler> = mutableListOf(),
         val sourceRef: SourceRef? = null,
+        val line: Int? = null,
     ) {
-        fun toStep(): ZflCallStep = ZflCallStep(action, async, handlers.map { it.toHandler() }, sourceRef)
+        fun toStep(): ZflCallStep = ZflCallStep(action, async, handlers.map { it.toHandler() }, sourceRef, line)
     }
 
     private data class MutableEndOutcomeHandler(
@@ -886,6 +893,7 @@ class ZflSemanticAnalyzer {
         val signal: ZflHandlerSignal? = null,
         val terminal: Boolean = false,
         val sourceRef: SourceRef? = null,
+        val line: Int? = null,
     ) {
         fun toHandler(): ZflEndOutcomeHandler = ZflEndOutcomeHandler(
             endOutcome = endOutcome,
@@ -894,6 +902,7 @@ class ZflSemanticAnalyzer {
             signal = signal,
             terminal = terminal,
             sourceRef = sourceRef,
+            line = line,
         )
     }
 
