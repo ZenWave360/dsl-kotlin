@@ -89,6 +89,7 @@ internal object ZflExplorationJson {
         put("check", finding.check)
         put("message", finding.message)
         finding.subject?.let { put("subject", it) }
+        finding.system?.let { put("system", it) }
         finding.line?.let { putJsonObject("range") { put("line", it) } }
         if (finding.trace.isNotEmpty()) putJsonArray("trace") { finding.trace.forEach { add(trace(it)) } }
     }

@@ -159,7 +159,8 @@ class ZflExplorationChecksTest {
         val zfl = flow(body, happyEnd + "\nexpired: OrderExpired", extra)
         val exploration = explore(zfl, enabled = only("E6"))
         val subjects = exploration.findings.map { it.subject }
-        assertTrue("do:voidPayment" in subjects, "$subjects")
+        assertTrue(subjects.any { it!!.startsWith("when:") }, "$subjects")
+        assertEquals(lineOf(zfl, "when PaymentRecaptured do voidPayment"), exploration.findings.single { it.subject!!.startsWith("when:") }.line)
         assertTrue("state:Payment.VOIDED" in subjects)
         assertTrue("end:expired" in subjects)
         assertTrue(subjects.any { it!!.startsWith("timer:") })
@@ -195,15 +196,14 @@ class ZflExplorationChecksTest {
         val parsed = io.zenwave360.language.zfl.lint.ZflLinter().lint(zfl, "flow.zfl").model.flows.single()
         val explored = ZflFlowExplorer(enabled = only("E7")).explore(parsed, mapOf("Shop" to ZdlParser().parseModel(ExplorerFixtures.shopZdl)))
         val on = explored.starts.flatMap { it.findings }.single { it.subject == "on:NotificationFailed" }
-        // the model keeps the line of the command for an on handler, not its own
-        assertEquals(lineOf(zfl, "when PaymentAuthorized do confirmOrder"), on.line)
+        assertEquals(lineOf(zfl, "on NotificationFailed"), on.line)
         assertTrue("does not declare" in on.message)
         // the declared response is fine
         assertTrue(explored.starts.flatMap { it.findings }.none { it.subject == "on:CustomerNotified" })
 
         val orphan = flow(happy.replace("when OrderConfirmed do capturePayment", "when PaymentAuthorized do capturePayment"), happyEnd)
         val unconsumed = findings(orphan, "E7").single { it.subject == "emit:OrderConfirmed" }
-        assertEquals(lineOf(orphan, "when PaymentAuthorized do confirmOrder"), unconsumed.line)
+        assertEquals(lineOf(orphan, "emits OrderConfirmed"), unconsumed.line)
         assertEquals(emptyList(), findings(flow(happy, happyEnd), "E7"))
     }
 

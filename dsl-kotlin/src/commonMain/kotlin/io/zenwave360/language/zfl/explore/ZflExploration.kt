@@ -121,6 +121,8 @@ data class ZflCheckFinding(
     val subject: String? = null,
     /** Whether the finding is about the state at rest [state]: only those make it a bad state at rest. */
     val atRest: Boolean = true,
+    /** The step a step finding is about: its trace shows the way to where the step starts, then the step itself. */
+    val step: ZflExploredStep? = null,
 )
 
 data class ZflExplorationFinding(
@@ -129,7 +131,12 @@ data class ZflExplorationFinding(
     val line: Int?,
     val trace: List<ZflTraceStep>,
     val subject: String? = null,
+    /** For a finding about a ZDL element (E6): the system whose ZDL `line` is a line of. */
+    val system: String? = null,
 )
+
+/** A delivery the retry bound blocked because no outcome of its command leaves the cycle it is in: an endless loop of the policies. */
+data class ZflBlockedDelivery(val state: String, val command: String, val ring: List<String>, val line: Int?)
 
 /** A check over a finished exploration of one start: the extension point of FX/3. */
 fun interface ZflExplorationCheck {
@@ -150,6 +157,7 @@ data class ZflStartExploration(
     val checksRun: Boolean,
     private val startStep: ZflExploredStep,
     private val reachedBy: Map<String, Int>,
+    val blocked: List<ZflBlockedDelivery> = emptyList(),
 ) {
     val atRest: List<ZflExploredState> get() = states.filter { it.atRest }
 

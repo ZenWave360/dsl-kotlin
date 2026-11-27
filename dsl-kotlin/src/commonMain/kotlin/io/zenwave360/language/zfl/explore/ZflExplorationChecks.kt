@@ -42,7 +42,15 @@ internal class ZflBuiltInChecks(private val flow: ZflFlow, private val enabled: 
         if (ZflExplorationChecks.E3 in enabled) addAll(wrongEndStates(start))
         if (ZflExplorationChecks.E4 in enabled) addAll(cycles(start))
         start.steps.forEach { step ->
-            step.found.filter { it.check in enabled }.forEach { add(ZflCheckFinding(it.check, it.message, it.line, step.to, it.subject, atRest = false)) }
+            step.found.filter { it.check in enabled }.forEach { add(ZflCheckFinding(it.check, it.message, it.line, step.to, it.subject, atRest = false, step = step)) }
+        }
+        if (ZflExplorationChecks.E4 in enabled) start.blocked.forEach {
+            add(
+                ZflCheckFinding(
+                    ZflExplorationChecks.E4, "a loop of the policies no outcome of ${it.command} leaves: ${it.ring.joinToString(" → ")}", it.line, it.state,
+                    "ring:${it.ring.joinToString("|")}", atRest = false,
+                ),
+            )
         }
     }
 

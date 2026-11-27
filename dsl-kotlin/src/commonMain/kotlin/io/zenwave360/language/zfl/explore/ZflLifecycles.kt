@@ -47,6 +47,9 @@ internal class ZflLifecycles(val flow: ZflFlow, viewMembers: List<ZflViewMember>
         flow.commands.mapNotNull { command -> machineOf(command.name)?.let { (machine, _) -> machine.entity to command } }
             .distinctBy { it.first }.map { (entity, command) -> ZflViewMember(entity, sourceRef = command.sourceRef) }
 
+    /** The system whose ZDL holds the state machine of [entity], the first by name as the lookups are. */
+    fun systemOf(entity: String): String? = machines.entries.sortedBy { it.key }.firstOrNull { (_, ofZdl) -> ofZdl.any { it.entity == entity } }?.key
+
     fun creates(command: String, aggregate: String): Boolean =
         transitions(command)?.let { (tracked, transitions) -> tracked.member.aggregate == aggregate && transitions.any { it.creating } } == true
 

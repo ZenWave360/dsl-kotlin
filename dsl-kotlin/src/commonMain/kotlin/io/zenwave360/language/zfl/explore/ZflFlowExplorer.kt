@@ -13,6 +13,7 @@ import io.zenwave360.language.zfl.semantic.ZflActionStep
 import io.zenwave360.language.zfl.semantic.ZflCallStep
 import io.zenwave360.language.zfl.semantic.ZflFlow
 import io.zenwave360.language.zfl.semantic.ZflPolicy
+import io.zenwave360.language.zfl.semantic.ZflSignalStep
 import io.zenwave360.language.zfl.semantic.ZflSemanticModel
 import io.zenwave360.language.zfl.semantic.ZflStart
 
@@ -44,7 +45,7 @@ class ZflFlowExplorer(
 
     fun explore(flow: ZflFlow, zdls: Map<String, ZdlModel>): ZflExploration = FlowRun(semantics, checks, enabled, flow, zdls).explore()
 
-    private class FlowRun(val semantics: Semantics, custom: List<ZflExplorationCheck>, val enabled: Set<String>, val flow: ZflFlow, zdls: Map<String, ZdlModel>) {
+    private class FlowRun(val semantics: Semantics, custom: List<ZflExplorationCheck>, val enabled: Set<String>, val flow: ZflFlow, val zdls: Map<String, ZdlModel>) {
         private val checks: List<ZflExplorationCheck> = (if (enabled.isEmpty()) emptyList() else listOf(ZflBuiltInChecks(flow, enabled))) + custom
         private val rawLifecycles = ZflLifecycles(flow, flow.view?.members.orEmpty(), zdls)
         private val inferred = flow.view == null && semantics.implicitView == ImplicitView.SERVICE_AGGREGATES
@@ -105,6 +106,19 @@ class ZflFlowExplorer(
         private val firedTimers = mutableSetOf<Int>()
         private val reachedOn = mutableSetOf<String>()
 
+        /** The line of a ZDL element: the location of [path], else of the nearest enclosing one, else of [fallback]. */
+        private fun zdlLine(system: String?, path: String, fallback: String? = null): Int? {
+            val model = system?.let { zdls[it] } ?: return null
+            for (start in listOfNotNull(path, fallback)) {
+                var candidate = start
+                while (candidate.isNotEmpty()) {
+                    (model.getLocations()[candidate] as? IntArray)?.let { return it.getOrNull(2) }
+                    candidate = candidate.substringBeforeLast('.', "")
+                }
+            }
+            return null
+        }
+
         /** E6: what no trace of any start reached. It says nothing while a start is incomplete, as that start may reach it. */
         private fun neverReached(starts: List<ZflStartExploration>, notes: MutableList<String>): List<ZflExplorationFinding> {
             if (starts.isEmpty()) return emptyList()
@@ -113,25 +127,36 @@ class ZflFlowExplorer(
                 return emptyList()
             }
             val found = mutableListOf<ZflExplorationFinding>()
-            fun add(line: Int?, message: String, subject: String) {
-                found += ZflExplorationFinding(ZflExplorationChecks.E6, message, line, emptyList(), subject)
+            fun add(line: Int?, message: String, subject: String, system: String? = null) {
+                found += ZflExplorationFinding(ZflExplorationChecks.E6, message, line, emptyList(), subject, system)
             }
             tracked.forEach { member ->
                 val name = member.member.aggregate
-                member.machine.states.filter { name to it !in reachedStates }.forEach { add(null, "$name state $it is never reached", "state:$name.$it") }
+                val system = lifecycles.systemOf(name)
+                member.machine.states.filter { name to it !in reachedStates }.forEach {
+                    add(zdlLine(system, "enums.${member.machine.enumName}.values.$it", member.machine.path), "$name state $it is never reached", "state:$name.$it", system)
+                }
                 member.machine.transitions.filter { !it.aggregate && it.path !in usedRows && flow.commands.any { c -> c.name == it.method } }.forEach {
-                    add(null, "$name: the @transition of ${it.method} from ${it.from.joinToString(", ").ifEmpty { NONE }} to ${it.to.joinToString(", ").ifEmpty { "(same)" }} is never taken", "row:${it.path}")
+                    add(zdlLine(system, it.path, member.machine.path), "$name: the @transition of ${it.method} from ${it.from.joinToString(", ").ifEmpty { NONE }} to ${it.to.joinToString(", ").ifEmpty { "(same)" }} is never taken", "row:${it.path}", system)
                 }
             }
             flow.end.outcomes.filter { outcome -> outcome.events.none { it in reachedEnds } }.forEach {
                 add(it.variants.firstOrNull()?.sourceRef?.line, "end ${it.name} is never reached", "end:${it.name}")
             }
-            flow.commands.filter { it.name !in ranCommands }.forEach { add(lineOfCommand(it.name), "${it.name} is never run", "do:${it.name}") }
+            flow.commands.forEach { command ->
+                // a block is a `when` that delivers to the command, or the `do` of a command that is only called
+                val blocks = runner.consumersOfCommand(command.name).filter { it.policy?.fromTimerBlock != true && it.triggers.isNotEmpty() }
+                if (blocks.isEmpty()) {
+                    if (command.name !in ranCommands) add(lineOfCommand(command.name), "${command.name} is never run", "do:${command.name}")
+                } else blocks.filter { it.id !in ranConsumers }.forEach {
+                    add(it.policy?.sourceRef?.line ?: lineOfCommand(command.name), "when ${it.triggers.joinToString(", ")} do ${command.name} is never run", "when:${it.id}")
+                }
+            }
             flow.timers.withIndex().filter { it.index !in firedTimers }.forEach { add(it.value.sourceRef.line, "the timer of ${it.value.command} never fires", "timer:${it.index}") }
             flow.commands.filter { it.name in ranCommands }.forEach { command ->
                 callSteps(command.name).flatMap { call -> call.handlers.map { call.action to it } }.distinctBy { it.first to it.second.endOutcome }
                     .filter { (action, handler) -> "${command.name}|$action|${handler.endOutcome}" !in reachedOn }
-                    .forEach { (action, handler) -> add(lineOfCommand(command.name), "on ${handler.endOutcome} after call $action in ${command.name} is never reached", "on:${command.name}|$action|${handler.endOutcome}") }
+                    .forEach { (action, handler) -> add(handler.line ?: lineOfCommand(command.name), "on ${handler.endOutcome} after call $action in ${command.name} is never reached", "on:${command.name}|$action|${handler.endOutcome}") }
             }
             return found.sortedWith(compareBy({ it.line ?: 0 }, { it.subject.orEmpty() }))
         }
@@ -287,6 +312,7 @@ class ZflFlowExplorer(
             var cut = false
 
             fun idOf(i: Int) = "s$i"
+            val blocked = mutableListOf<ZflBlockedDelivery>()
             states += startState
             ids[startState.key] = 0
             expanded += false
@@ -295,7 +321,12 @@ class ZflFlowExplorer(
                 val from = next++
                 val s = states[from]
                 for (action in actions(s)) {
-                    for (successor in successors(s, action, reasons)) {
+                    lastBlocked = null
+                    val made = successors(s, action, reasons)
+                    lastBlocked?.let { (command, ring) ->
+                        blocked += ZflBlockedDelivery(idOf(from), command, ring.sortedWith(compareBy({ lineOfCommand(it) ?: 0 }, { it })), ring.mapNotNull { lineOfCommand(it) }.minOrNull())
+                    }
+                    for (successor in made) {
                         val known = ids[successor.state.key]
                         if (known == null && states.size >= semantics.stateCap) {
                             cut = true
@@ -334,12 +365,17 @@ class ZflFlowExplorer(
             states.forEach { s -> s.ends.forEach { reachedEnds += it } }
             val draft = ZflStartExploration(
                 start.name, start.sourceRef.line, ZflExplorationResult.INCOMPLETE, incomplete, plain, steps, cut, emptyList(),
-                checksRun, startStep, reachedBy,
+                checksRun, startStep, reachedBy, blocked,
             )
             // one finding per check, line and subject, with the shortest trace: the lowest state, as ids follow the breadth-first order
-            val raw = checks.flatMap { it.check(draft) }.sortedBy { it.state.drop(1).toIntOrNull() ?: Int.MAX_VALUE }
+            val all = checks.flatMap { it.check(draft) }
+            val raw = all.sortedBy { (it.step?.from ?: it.state).drop(1).toIntOrNull() ?: Int.MAX_VALUE }
                 .distinctBy { Triple(it.check, it.line, it.subject) }.sortedWith(compareBy({ it.check }, { it.line ?: 0 }, { it.subject.orEmpty() }))
-            val findings = raw.map { ZflExplorationFinding(it.check, it.message, it.line, draft.traceTo(it.state), it.subject) }
+            val findings = raw.map { found ->
+                // a step finding shows the violating step: the shortest way to where it starts, then that step
+                val trace = found.step?.let { draft.traceTo(it.from) + ZflTraceStep(it.to, it) } ?: draft.traceTo(found.state)
+                ZflExplorationFinding(found.check, found.message, found.line, trace, found.subject)
+            }
             val result = when {
                 incomplete.isNotEmpty() -> ZflExplorationResult.INCOMPLETE
                 !checksRun -> ZflExplorationResult.EXPLORED
@@ -347,7 +383,8 @@ class ZflFlowExplorer(
                 else -> ZflExplorationResult.VIOLATIONS
             }
             // the verdict is a property of a state at rest: a finding anchored on any other state is not a bad state at rest
-            val bad = raw.filter { it.atRest }.map { it.state }.toSet()
+            // (before the findings are reduced to one per anchor, so a state at rest keeps its verdict when another trace shows the same finding)
+            val bad = all.filter { it.atRest }.map { it.state }.toSet()
             val judged = if (!checksRun) plain else plain.map { if (it.atRest) it.copy(verdict = if (it.id in bad) "bad" else "good") else it }
             return draft.copy(result = result, findings = findings, states = judged)
         }
@@ -386,6 +423,9 @@ class ZflFlowExplorer(
 
         /** [silent] are the runs of the step that did nothing, outside the `from` of their rows. */
         private class Branch(val members: List<List<String>>, val assumed: List<String>, val silent: Set<Int> = emptySet(), val found: List<ZflStepFinding> = emptyList())
+
+        /** Set by [successors] when the retry bound blocks a delivery that no outcome lets leave its cycle: an endless loop of the policies. */
+        private var lastBlocked: Pair<String, Set<String>>? = null
 
         private fun successors(s: St, action: Action, reasons: Reasons): List<Successor> {
             val base = Builder(s)
@@ -427,6 +467,7 @@ class ZflFlowExplorer(
                     options = options.filter { option -> leaves(option, ring) }
                     if (options.isEmpty()) {
                         reasons.add("retryBound", "no outcome of $command leaves its cycle after ${semantics.retryBound} runs", lineOfCommand(command))
+                        lastBlocked = command to ring
                         return emptyList()
                     }
                     ring.forEach { base.counts.remove(it) }
@@ -464,6 +505,12 @@ class ZflFlowExplorer(
          */
         private fun emitted(option: SequenceRunOutcome, branch: Branch): List<String> {
             if (option.runs.isEmpty()) return option.events
+            val kept = keptRuns(option, branch)
+            return kept.flatMap { index -> option.runs[index].events + if (option.callers.getOrNull(index) == null) option.runs[index].responses else emptyList() }.distinct()
+        }
+
+        /** The runs of a step that did their work and went on: not silent, not under a silent one, not a caller of a silent one. */
+        private fun keptRuns(option: SequenceRunOutcome, branch: Branch): List<Int> {
             val dropped = mutableSetOf<Int>()
             option.runs.indices.forEach { index ->
                 if (index in branch.silent) {
@@ -475,15 +522,31 @@ class ZflFlowExplorer(
                 }
             }
             option.runs.indices.forEach { index -> if (skipped(index, option, branch.silent)) dropped += index }
-            return option.runs.withIndex().filter { it.index !in dropped }
-                .flatMap { (index, run) -> run.events + if (option.callers.getOrNull(index) == null) run.responses else emptyList() }.distinct()
+            return option.runs.indices.filter { it !in dropped }
         }
 
-        /** A run is skipped when one of the runs that called it, at any depth, is silent. */
+        /**
+         * A run is skipped when a run that called it, at any depth, is silent, or when a sibling before it, or one of the calls
+         * under that sibling, was silent: the caller does not go on to its next line.
+         */
         private fun skipped(index: Int, option: SequenceRunOutcome, silent: Set<Int>): Boolean {
+            var node: Int = index
+            while (true) {
+                val parent = option.callers.getOrNull(node)
+                if (parent != null && parent in silent) return true
+                val current = node
+                if (option.callers.indices.any { sibling -> sibling < current && option.callers[sibling] == parent && stopped(sibling, option, silent) }) return true
+                node = parent ?: return false
+            }
+        }
+
+        private fun stopped(index: Int, option: SequenceRunOutcome, silent: Set<Int>): Boolean =
+            index in silent || silent.any { under -> isUnder(under, index, option) }
+
+        private fun isUnder(index: Int, ancestor: Int, option: SequenceRunOutcome): Boolean {
             var at = option.callers.getOrNull(index)
             while (at != null) {
-                if (at in silent) return true
+                if (at == ancestor) return true
                 at = option.callers.getOrNull(at)
             }
             return false
@@ -519,8 +582,7 @@ class ZflFlowExplorer(
         /** The line of a run: the when or timer for the command itself, the call line for a command that another called. */
         private fun lineOfRun(index: Int, option: SequenceRunOutcome, topLine: Int?): Int? {
             val caller = option.callers.getOrNull(index) ?: return topLine
-            // the model gives a call and its handlers the line of the command that makes them, not their own
-            return lineOfCommand(option.runs[caller].command)
+            return callSteps(option.runs[caller].command).firstOrNull { it.action == option.runs[index].command }?.line ?: lineOfCommand(option.runs[caller].command)
         }
 
         private fun callSteps(command: String): List<ZflCallStep> {
@@ -548,19 +610,34 @@ class ZflFlowExplorer(
             val declared = callee.responses.toSet() + callee.emits.map { it.eventName } + callee.occurrences.flatMap { o -> o.responses.map { it.name } + o.emissions.map { it.eventName } }
             callSteps(option.runs[caller].command).filter { it.action == callee.name }.flatMap { call ->
                 call.handlers.filter { it.endOutcome !in declared }.map {
-                    ZflStepFinding(ZflExplorationChecks.E7, "${option.runs[caller].command} handles ${it.endOutcome}, which ${callee.name} does not declare", lineOfCommand(option.runs[caller].command), "on:${it.endOutcome}")
+                    ZflStepFinding(ZflExplorationChecks.E7, "${option.runs[caller].command} handles ${it.endOutcome}, which ${callee.name} does not declare", it.line ?: lineOfCommand(option.runs[caller].command), "on:${it.endOutcome}")
                 }
             }
         }
 
         /** E7: an event emitted that nothing consumes and that is not an end. */
-        private fun unconsumed(option: SequenceRunOutcome, branch: Branch, topLine: Int?): List<ZflStepFinding> = option.runs.indices.flatMap { index ->
-            if (skipped(index, option, branch.silent) || index in branch.silent) return@flatMap emptyList()
+        private fun unconsumed(option: SequenceRunOutcome, branch: Branch, topLine: Int?): List<ZflStepFinding> = keptRuns(option, branch).flatMap { index ->
             option.runs[index].events.filter { event ->
                 event !in endEvents && runner.consumersOf(event).isEmpty() && timerDefs.none { event in it.unless }
             }.map { event ->
-                ZflStepFinding(ZflExplorationChecks.E7, "$event is emitted and nothing consumes it", lineOfRun(index, option, topLine), "emit:$event")
+                ZflStepFinding(ZflExplorationChecks.E7, "$event is emitted and nothing consumes it", emitLine(option.runs[index].command, event) ?: lineOfRun(index, option, topLine), "emit:$event")
             }
+        }
+
+        /** The line of the `emits` of [event] in [command], including the ones of an `on`. */
+        private fun emitLine(command: String, event: String): Int? {
+            fun scan(steps: List<ZflActionStep>): Int? {
+                steps.filterIsInstance<ZflSignalStep>().firstOrNull { it.emits && it.endOutcome == event && it.line != null }?.let { return it.line }
+                steps.filterIsInstance<ZflCallStep>().forEach { call ->
+                    call.handlers.forEach { handler ->
+                        if (handler.signal?.let { it.emits && event in it.events } == true && handler.line != null) return handler.line
+                        handler.chainedCall?.let { chained -> scan(listOf(chained))?.let { return it } }
+                    }
+                }
+                return null
+            }
+            val flowCommand = flow.commands.firstOrNull { it.name == command } ?: return null
+            return scan(flowCommand.steps) ?: flowCommand.occurrences.firstNotNullOfOrNull { scan(it.steps) }
         }
 
         private class Target(val state: String, val assumption: String?)
@@ -620,6 +697,7 @@ class ZflFlowExplorer(
                         if (!applicable(row, target.state, allowOverwrite)) listOf(target)
                         else {
                             any = true
+                            usedRows += row.path
                             pick(target.state, listOf(row), run, member, name).map { Target(it.state, it.assumption ?: target.assumption) }
                         }
                     }
@@ -655,12 +733,15 @@ class ZflFlowExplorer(
         // ---- events and timers
 
         private fun emit(builder: Builder, events: List<String>, reasons: Reasons) {
+            // the timers are decided on the whole set of events of the step, so an event that disarms one does so in any order
+            val all = events.toSet()
+            timerDefs.forEachIndexed { i, timer ->
+                val disarms = timer.unless.any { it in all }
+                if (builder.timers[i] == 0 && timer.after in all) builder.timers[i] = if (disarms) 2 else 1
+                else if (builder.timers[i] == 1 && disarms) builder.timers[i] = 2
+            }
             events.forEach { event ->
                 if (event in endEvents) builder.ends += event
-                timerDefs.forEachIndexed { i, timer ->
-                    if (timer.after == event && builder.timers[i] == 0) builder.timers[i] = 1
-                    else if (event in timer.unless && builder.timers[i] == 1) builder.timers[i] = 2
-                }
                 consumersOf(event).forEach { consumer ->
                     val join = consumer.policy?.takeIf { it.joinGroups.isNotEmpty() }
                     if (join != null) {

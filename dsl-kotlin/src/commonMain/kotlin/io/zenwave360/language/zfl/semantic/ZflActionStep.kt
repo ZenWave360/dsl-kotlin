@@ -23,6 +23,8 @@ data class ZflCallStep(
     val async: Boolean = false,
     val handlers: List<ZflEndOutcomeHandler> = emptyList(),
     val sourceRef: SourceRef? = null,
+    /** The line of the `call` itself ([sourceRef] is the one of its command). */
+    val line: Int? = null,
 ) : ZflActionStep
 
 @Serializable
@@ -36,6 +38,8 @@ data class ZflSignalStep(
     /** Position of this event on its line, and how many events the line has: `emits A, B` is two steps of one line. */
     val eventIndex: Int = 0,
     val eventCount: Int = 1,
+    /** The line of the `emits` or `response` itself ([sourceRef] is the one of its command). */
+    val line: Int? = null,
 ) : ZflActionStep
 
 @Serializable
@@ -47,6 +51,8 @@ data class ZflEndOutcomeHandler(
     /** The call initiated by [action], with the `on` lines that handle its responses. */
     val chainedCall: ZflCallStep? = null,
     val terminal: Boolean = false,
+    /** The line of the `on` itself ([sourceRef] is the one of its command). */
+    val line: Int? = null,
 )
 
 @Serializable

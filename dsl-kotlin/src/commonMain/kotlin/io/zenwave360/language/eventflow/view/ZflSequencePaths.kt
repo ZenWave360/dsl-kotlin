@@ -405,7 +405,17 @@ class ZflSequencePaths(
         if (callIndex >= 0) {
             results += call(steps[callIndex] as ZflCallStep, steps.subList(callIndex + 1, steps.size), owner, base)
         }
-        return results
+        return if (maxOutcomes != null && results.size > maxOutcomes) {
+            outcomesTruncated = true
+            results.take(maxOutcomes)
+        } else results
+    }
+
+    /** True when [count] outcomes were produced already and [maxOutcomes] says to produce no more: the expansion stops while it is generated. */
+    private fun spent(count: Int): Boolean {
+        if (maxOutcomes == null || count < maxOutcomes) return false
+        outcomesTruncated = true
+        return true
     }
 
     private fun call(
@@ -422,6 +432,7 @@ class ZflSequencePaths(
         val restEmits = rest.any { it is ZflSignalStep && (it.emits || it.response) }
         val results = mutableListOf<Outcome>()
         replies.forEach { reply ->
+            if (spent(results.size)) return@forEach
             val single = when {
                 reply.events.size == 1 -> reply.events.single()
                 reply.events.isEmpty() && reply.responses.size == 1 -> reply.responses.single()
@@ -445,6 +456,7 @@ class ZflSequencePaths(
                 return@forEach
             }
             handlers.forEach { handler ->
+                if (spent(results.size)) return@forEach
                 val signal = handler.signal
                 val action = handler.action
                 if (signal != null) {
