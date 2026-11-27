@@ -145,10 +145,10 @@ class ZflLifecycleWalkerTest {
         cancelled: OrderCancelled { Order: CANCELLED, Payment: DECLINED }
     """
 
-    private fun walk(zfl: String, walker: ZflLifecycleWalker = ZflLifecycleWalker()): ZflFlowWalk {
+    private fun walk(zfl: String, walker: ZflLifecycleWalker = ZflLifecycleWalker(), zdl: String = shopZdl): ZflFlowWalk {
         val result = ZflLinter().lint(zfl, "flow.zfl")
         assertEquals(emptyList(), result.diagnostics.filter { it.severity == Severity.ERROR }.map { it.message })
-        return walker.walk(result.model.flows.single(), mapOf("Shop" to ZdlParser().parseModel(shopZdl)))!!
+        return walker.walk(result.model.flows.single(), mapOf("Shop" to ZdlParser().parseModel(zdl)))!!
     }
 
     /** The line, 1-based, of the first line of [text] that contains [fragment]. */
@@ -402,6 +402,68 @@ class ZflLifecycleWalkerTest {
         val variants = walk.findings.filter { it.detail == "cancelOrder runs on Order in CANCELLED; it leaves only CREATED, CONFIRMED" }.map { it.variantTitle }.distinct()
         assertTrue(variants.size > 1, variants.toString())
         assertTrue(cancelTwice.message.endsWith("; and in ${variants.size - 1} other variant${if (variants.size > 2) "s" else ""})."), cancelTwice.message)
+    }
+
+    /** `authorizePayment` as in Arcadia: a creating row and a row from the state the first one reaches. */
+    private val NL = "\n"
+
+    private val twoRowsZdl = shopZdl
+        .replace("enum PaymentStatus { AUTHORIZED,", "enum PaymentStatus { AUTHORIZATION_REQUESTED, AUTHORIZED,")
+        .replace(
+            "@transition(to: [AUTHORIZED, DECLINED])" + NL + "            authorizePayment",
+            "@transition(to: AUTHORIZATION_REQUESTED)" + NL + "@transition(from: AUTHORIZATION_REQUESTED, to: [AUTHORIZED, DECLINED])" + NL + "authorizePayment",
+        )
+
+    private fun twoRows(second: String, end: String) = flow(
+        """
+        when OrderPlaced do authorizePayment {
+            service Shop.PaymentService
+            emits PaymentAuthorizationRequested
+        }
+        when PaymentAuthorizationRequested do authorizePayment {
+            service Shop.PaymentService
+            $second
+        }
+        """,
+        end,
+    )
+
+    @Test
+    fun rowsOfOneMethodAreAlternativesChosenByTheCurrentStateNotAChain() {
+        val walk = walk(twoRows("emits PaymentAuthorized", "authorized: PaymentAuthorized { Payment: AUTHORIZED }"), zdl = twoRowsZdl)
+        val payment = walk.variant("authorized").member("Payment")
+        // the creating row applies once, while Payment does not exist; the second run takes the row from AUTHORIZATION_REQUESTED
+        assertEquals(listOf("none", "AUTHORIZATION_REQUESTED", "AUTHORIZED"), payment.visited)
+        assertEquals(
+            listOf(
+                ZflTakenTransition("authorizePayment", "none", "AUTHORIZATION_REQUESTED"),
+                ZflTakenTransition("authorizePayment", "AUTHORIZATION_REQUESTED", "AUTHORIZED"),
+            ),
+            payment.transitions,
+        )
+        assertEquals(emptyList(), walk.findings)
+    }
+
+    @Test
+    fun theRowWhoseToTheEventNamesWinsAndOtherwiseEveryToStaysPossible() {
+        val declined = walk(twoRows("emits PaymentDeclined", "declined: PaymentDeclined { Payment: DECLINED }"), zdl = twoRowsZdl)
+        assertEquals(listOf("DECLINED"), declined.variant("declined").member("Payment").atRest)
+        assertEquals(emptyList(), declined.findings)
+
+        val unnamed = walk(twoRows("emits SomethingHappened", "done: SomethingHappened"), zdl = twoRowsZdl)
+        assertEquals(listOf("AUTHORIZED", "DECLINED"), unnamed.variant("done").member("Payment").atRest)
+    }
+
+    @Test
+    fun aMemberOutsideEveryFromOfAMethodKeepsItsStateAndIsAFinding() {
+        val zfl = twoRows("emits PaymentAuthorized", "authorized: PaymentAuthorized { Payment: AUTHORIZED }")
+            .replace("emits PaymentAuthorized", "emits PaymentAuthorized$NL}${NL}when PaymentAuthorized do authorizePayment {${NL}service Shop.PaymentService${NL}emits PaymentRechecked")
+            .replace("authorized: PaymentAuthorized {", "authorized: PaymentRechecked {")
+        val variant = walk(zfl, ZflLifecycleWalker(maxCommandVisits = 3), twoRowsZdl).variant("authorized")
+        val finding = variant.findings.single()
+        assertEquals(ZflWalkCheck.COMMAND_IN_WRONG_STATE, finding.check)
+        assertEquals("authorizePayment runs on Payment in AUTHORIZED; it leaves only none, AUTHORIZATION_REQUESTED (in '${variant.title}').", finding.message)
+        assertEquals(listOf("AUTHORIZED"), variant.member("Payment").atRest)
     }
 
     @Test

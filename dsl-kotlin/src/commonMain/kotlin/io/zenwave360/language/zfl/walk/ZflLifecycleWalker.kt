@@ -21,9 +21,9 @@ import io.zenwave360.language.zfl.semantic.ZflViewMember
  * Walks every variant of a flow over the lifecycles of its view members (spec:dsl-kotlin/state-machines#fv-r4,
  * spec:dsl-kotlin/state-machines#fv-r5), with the ZDLs the caller supplies by system name, as [io.zenwave360.language.zfl.lint.ZflZdlLinter].
  *
- * A walk replays the commands of a variant (spec:flows/eventflow#ef-r25). Each member starts as `none`; a command applies,
- * in the order they are written, the `@transition`s of its method whose `from` holds the member's state, a creating
- * transition when it is `none`. When a transition has several `to`, the run's `@outcome` and the events it ends with pick
+ * A walk replays the commands of a variant (spec:flows/eventflow#ef-r25). Each member starts as `none`; a command applies
+ * the `@transition` row of its method whose `from` holds the member's state (rows are alternatives, not a chain), a creating
+ * row only when it is `none`. When several `to` could apply, the run's `@outcome` and the events it ends with pick
  * the state whose name ends theirs (`PaymentVoidFailed` → `VOID_FAILED`); when none does, every `to` stays possible, and
  * the next command keeps those it leaves. A member with `[]` gets a new instance from each creating transition, and any
  * other transition applies to every instance. An event triggers every policy that lists it, while a variant follows only
@@ -276,31 +276,33 @@ class ZflLifecycleWalker(
             return ZflWalk(timer, walked, atRest, findings)
         }
 
-        /** Applies, in order, each transition whose `from` holds the state reached so far; null when none applies. */
+        /**
+         * The rows of a method are alternatives (spec:dsl-kotlin/state-machines#fv-r4): those whose `from` holds [start], a
+         * creating row only for `none`. When several apply, the row whose `to` names a state the run matches wins; when none
+         * does, every `to` stays possible. Null when no row applies.
+         */
         private fun chain(start: String, transitions: List<ZdlTransition>, run: SequenceRun, taken: MutableList<ZflTakenTransition>): Set<String>? {
-            var current = setOf(start)
-            var applied = false
-            transitions.forEach { transition ->
-                val matched = current.filter { if (transition.creating) it == NONE else it in transition.from }
-                if (matched.isEmpty()) return@forEach
-                val to = when {
-                    transition.to.isEmpty() -> matched.toSet()
-                    transition.to.size == 1 -> transition.to.toSet()
-                    else -> chosen(transition.to, run)
-                }
-                matched.forEach { from -> to.forEach { taken += ZflTakenTransition(run.command, from, it) } }
-                current = current - matched.toSet() + to
-                applied = true
+            val rows = transitions.filter { if (it.creating) start == NONE else start in it.from }
+            if (rows.isEmpty()) return null
+            val names = names(run)
+            val named = rows.filter { row -> row.to.any { matches(it, names) } }
+            val to = when {
+                named.isNotEmpty() -> named.flatMap { row -> longest(row.to, names) }.toSet()
+                else -> rows.flatMap { if (it.to.isEmpty()) listOf(start) else it.to }.toSet()
             }
-            return if (applied) current else null
+            to.forEach { taken += ZflTakenTransition(run.command, start, it) }
+            return to
         }
 
-        /** The `to` states whose name ends the run's `@outcome` or one of its events, the longest; all of them when none does. */
-        private fun chosen(to: List<String>, run: SequenceRun): Set<String> {
-            val names = (listOfNotNull(run.outcome) + run.events + run.responses).map(::normalized)
-            val matches = to.filter { state -> names.any { it.endsWith(normalized(state)) } }
-            val longest = matches.maxOfOrNull { normalized(it).length } ?: return to.toSet()
-            return matches.filter { normalized(it).length == longest }.toSet()
+        private fun names(run: SequenceRun) = (listOfNotNull(run.outcome) + run.events + run.responses).map(::normalized)
+
+        private fun matches(state: String, names: List<String>) = names.any { it.endsWith(normalized(state)) }
+
+        /** The `to` states whose name ends one of [names], the longest ones. */
+        private fun longest(to: List<String>, names: List<String>): Set<String> {
+            val matched = to.filter { matches(it, names) }
+            val length = matched.maxOfOrNull { normalized(it).length } ?: return emptySet()
+            return matched.filter { normalized(it).length == length }.toSet()
         }
 
         /** The policy or timer that ran [run], else the command's `do`. */

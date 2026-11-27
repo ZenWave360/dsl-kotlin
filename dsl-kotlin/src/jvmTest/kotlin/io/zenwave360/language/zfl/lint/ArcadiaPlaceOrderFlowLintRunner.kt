@@ -38,7 +38,7 @@ class ArcadiaPlaceOrderFlowLintRunner {
     private fun arcadia() = System.getenv("ARCADIA_EDITIONS_DIR")?.let(::File)?.takeIf { it.isDirectory }
 
     private fun lint(root: File, zdlFiles: Map<String, File>) {
-        val flowFile = root.resolve("arcadia-editions-architecture/business-flows/place-order-flow.experimental.zfl")
+        val flowFile = System.getenv("ARCADIA_FLOW_FILE")?.let(::File) ?: root.resolve("arcadia-editions-architecture/business-flows/place-order-flow.experimental.zfl")
         val zdls = zdlFiles.mapValues { (_, file) -> ZdlParser().parseModel(file.readText()) }
         println("== ZDLs: ${zdlFiles.values.map { it.relativeTo(root).path }}")
 
