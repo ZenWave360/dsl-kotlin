@@ -12,7 +12,7 @@ enum class AsyncCall(override val label: String) : SemanticsValue { OWN_STEP("ow
 enum class AfterAsyncCall(override val label: String) : SemanticsValue { UNREACHABLE("unreachable"), SAME_STEP("sameStep") }
 enum class EmitsWithoutOutcome(override val label: String) : SemanticsValue { ALTERNATIVES("alternatives"), TOGETHER("together") }
 enum class TargetState(override val label: String) : SemanticsValue { ROW_THEN_NAME("rowThenName"), ROW_ONLY("rowOnly") }
-enum class RowChaining(override val label: String) : SemanticsValue { ALTERNATIVES("alternatives"), CHAINED("chained") }
+enum class RowChaining(override val label: String) : SemanticsValue { STEPS("steps"), ALTERNATIVES("alternatives"), CHAINED("chained") }
 enum class OutsideFrom(override val label: String) : SemanticsValue { SILENT("silent") }
 enum class OutsideFromSyntax(override val label: String) : SemanticsValue { NONE("none"), TRANSITION_ROW_WITHOUT_TO("transitionRowWithoutTo") }
 enum class CreateWhenExists(override val label: String) : SemanticsValue { SILENT("silent"), OVERWRITE("overwrite") }
@@ -46,7 +46,7 @@ data class Semantics(
     val afterAsyncCall: AfterAsyncCall = AfterAsyncCall.UNREACHABLE,
     val emitsWithoutOutcome: EmitsWithoutOutcome = EmitsWithoutOutcome.ALTERNATIVES,
     val targetState: TargetState = TargetState.ROW_THEN_NAME,
-    val rowChaining: RowChaining = RowChaining.ALTERNATIVES,
+    val rowChaining: RowChaining = RowChaining.STEPS,
     val outsideFrom: OutsideFrom = OutsideFrom.SILENT,
     val outsideFromSyntax: OutsideFromSyntax = OutsideFromSyntax.NONE,
     val createWhenExists: CreateWhenExists = CreateWhenExists.SILENT,

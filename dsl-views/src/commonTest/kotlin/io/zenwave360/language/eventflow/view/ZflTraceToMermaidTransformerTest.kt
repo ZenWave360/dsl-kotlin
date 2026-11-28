@@ -293,6 +293,48 @@ class ZflTraceToMermaidTransformerTest {
     }
 
     @Test
+    fun aContinuationStepIsTheNextRowOfTheCommandAndCarriesItsEvents() {
+        // spec:dsl-kotlin/flow-explorer#fx-g9: the first row saves REQUESTED, a later step saves AUTHORIZED and emits the event
+        val chainZdl = """
+            @aggregate
+            @lifecycle(field: status, initial: FAILED)
+            entity Payment {
+                orderId String required unique
+                status PaymentStatus
+            }
+            enum PaymentStatus { FAILED, REQUESTED, AUTHORIZED }
+            input OrderInput { orderId String }
+            service PaymentService for (Payment) {
+                @transition(from: FAILED, to: REQUESTED)
+                @transition(from: REQUESTED, to: AUTHORIZED)
+                reauthorizePayment(OrderInput) Payment
+            }
+        """
+        val zfl = """
+            systems { Shop { service PaymentService { commands: reauthorizePayment } } }
+            flow RetryFlow {
+                view RetryView by Payment.orderId { Payment }
+                start Retry { orderId String }
+                when Retry do reauthorizePayment {
+                    service Shop.PaymentService
+                    emits RetryDone
+                }
+                end { done: RetryDone }
+            }
+        """
+        val flow = ZflLinter().lint(zfl, "flow.zfl").model.flows.single()
+        val start = ZflFlowExplorer().explore(flow, mapOf("Shop" to ZdlParser().parseModel(chainZdl))).starts.single()
+        val diagram = ZflTraceToMermaidTransformer(flow).state(start, start.atRest.single().id)!!
+        val lines = diagram.lines().map { it.trim() }
+        assertTrue("Note over PaymentService: Payment: FAILED→REQUESTED" in lines, diagram)
+        assertTrue("PaymentService->>PaymentService: reauthorizePayment (next row)" in lines, diagram)
+        assertTrue("Note over PaymentService: Payment: REQUESTED→AUTHORIZED" in lines, diagram)
+        // the event comes once, after the last row
+        assertEquals(1, lines.count { it == "PaymentService-->>PaymentService: emits RetryDone" })
+        assertTrue(lines.indexOf("PaymentService-->>PaymentService: emits RetryDone") > lines.indexOf("PaymentService->>PaymentService: reauthorizePayment (next row)"))
+    }
+
+    @Test
     fun aTimerStepNotesTheTimerBeforeItsCommand() {
         val timer = """
             timer after OrderPlaced "10 minutes" do cancelOrder {

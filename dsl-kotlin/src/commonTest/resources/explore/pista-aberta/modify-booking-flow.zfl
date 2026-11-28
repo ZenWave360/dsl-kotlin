@@ -1,0 +1,131 @@
+config {
+    version "0.0.0"
+}
+
+systems {
+
+    @zdl("../models/bookings-domain-model.zdl")
+    Bookings {
+        service BookingService for (Booking) {
+            commands: modifyBooking
+        }
+    }
+
+    @zdl("../models/facilities-domain-model.zdl")
+    Facilities {
+        service FacilityCatalogService for (Facility, BookableUnit) {
+            commands: getBookingTerms
+        }
+    }
+
+    @zdl("../models/notifications-domain-model.zdl")
+    Notifications {
+        service NotificationService for (Notification) {
+            commands: sendBookingModification
+        }
+    }
+
+    @zdl("../models/analytics-domain-model.zdl")
+    Analytics {
+        service AnalyticsService for (BookingRecord) {
+            commands: recordBookingModification
+        }
+    }
+}
+
+/**
+ * Modificar una reserva.
+ *
+ * Cambia la franja, la unidad o los integrantes, siempre dentro de la misma
+ * instalación deportiva. Es atómico y conserva la reserva: si la nueva franja
+ * está llena, la original sigue intacta. Por eso no es cancelar y crear otra.
+ *
+ * Cambiar de instalación o de concello sí es cancelar y reservar de nuevo, con
+ * CancelBookingFlow y BookSlotFlow.
+ */
+flow ModifyBookingFlow {
+
+    /**
+     * Modificación online. El ciudadano solo puede hacerla hasta el plazo de
+     * cancelación de las reglas de reserva.
+     */
+    @actor(Citizen)
+    start RequestBookingModification {
+        bookingId String
+        unitId String
+        startsAt LocalDateTime
+        /** Opcional. Integrantes, solo en unidades con aforo. Reducirlos libera plazas. */
+        partySize Integer
+        /** Opcional. Solo si las normas de uso aplicables no son las ya aceptadas. */
+        acceptedUsageRulesVersion Integer
+    }
+
+    /**
+     * Modificación atendida. El personal de instalación puede hacerla también
+     * después del plazo de cancelación.
+     */
+    @actor(FacilityStaff)
+    start RequestAssistedBookingModification {
+        bookingId String
+        unitId String
+        startsAt LocalDateTime
+        /** Opcional. Integrantes, solo en unidades con aforo. Reducirlos libera plazas. */
+        partySize Integer
+        /** Opcional. El personal declara que ha comunicado estas normas de uso. */
+        acceptedUsageRulesVersion Integer
+    }
+
+    /**
+     * Libera las plazas de la franja original y ocupa las de la nueva en una sola
+     * transacción. Solo se modifica una reserva confirmada, y se comprueban las
+     * mismas reglas de reserva que al crearla.
+     */
+    when RequestBookingModification, RequestAssistedBookingModification do modifyBooking {
+        service Bookings.BookingService
+        call getBookingTerms
+        on SlotNotBookable response BookingModificationRejected
+        @outcome(modified)
+        emits response BookingModified
+        @outcome("policy-violated")
+        response BookingModificationRejected
+        @outcome("slot-full")
+        response SlotFull
+    }
+
+    /**
+     * Comprueba que la nueva franja existe en la misma instalación y devuelve el
+     * aforo, las reglas de reserva efectivas y la versión vigente de las normas.
+     */
+    do getBookingTerms {
+        service Facilities.FacilityCatalogService
+        response BookingTermsResult
+        response SlotNotBookable
+    }
+
+    /**
+     * Aviso de modificación por correo, con el iCalendar actualizado. Una persona
+     * sin cuenta no recibe aviso. Si el correo falla, la modificación se mantiene.
+     */
+    when BookingModified do sendBookingModification {
+        service Notifications.NotificationService
+        @outcome(sent)
+        emits NotificationSent
+        @outcome("no-account")
+        emits NotificationSkipped
+        @failure @outcome(failed)
+        emits NotificationFailed
+    }
+
+    /** Indicadores. Actualiza la ocupación por unidad y franja. */
+    when BookingModified do recordBookingModification {
+        service Analytics.AnalyticsService
+        emits BookingModificationRecorded
+    }
+
+    end {
+        completed: NotificationSent, NotificationSkipped
+        modifiedWithoutNotice: NotificationFailed
+        rejected: BookingModificationRejected
+        slotFull: SlotFull
+    }
+}

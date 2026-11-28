@@ -112,6 +112,7 @@ internal object ZflExplorationJson {
         put("id", state.id)
         put("members", strings(state.members))
         putJsonArray("pending") { state.pending.forEach { add(buildJsonObject { put("event", it.event); put("command", it.command) }) } }
+        if (state.continuations.isNotEmpty()) putJsonArray("continuations") { state.continuations.forEach { add(it) } }
         putJsonArray("timers") { state.timers.forEach { add(it) } }
         putJsonArray("ends") { state.ends.forEach { add(it) } }
         put("atRest", state.atRest)

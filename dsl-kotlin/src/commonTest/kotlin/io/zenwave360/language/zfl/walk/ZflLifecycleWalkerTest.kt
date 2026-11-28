@@ -429,11 +429,20 @@ class ZflLifecycleWalkerTest {
     )
 
     @Test
-    fun rowsOfOneMethodAreAlternativesChosenByTheCurrentStateNotAChain() {
-        val walk = walk(twoRows("emits PaymentAuthorized", "authorized: PaymentAuthorized { Payment: AUTHORIZED }"), zdl = twoRowsZdl)
+    fun rowsOfOneMethodThatChainRunInOrderInTheSameCommand() {
+        // spec:dsl-kotlin/state-machines#fv-r4, spec:dsl-kotlin/flow-explorer#fx-g9: the creating row reaches AUTHORIZATION_REQUESTED, which the second row leaves
+        val zfl = flow(
+            """
+            when OrderPlaced do authorizePayment {
+                service Shop.PaymentService
+                emits PaymentAuthorized
+            }
+            """,
+            "authorized: PaymentAuthorized { Payment: AUTHORIZED }",
+        )
+        val walk = walk(zfl, zdl = twoRowsZdl)
         val payment = walk.variant("authorized").member("Payment")
-        // the creating row applies once, while Payment does not exist; the second run takes the row from AUTHORIZATION_REQUESTED
-        assertEquals(listOf("none", "AUTHORIZATION_REQUESTED", "AUTHORIZED"), payment.visited)
+        assertEquals(listOf("none", "AUTHORIZED"), payment.visited)
         assertEquals(
             listOf(
                 ZflTakenTransition("authorizePayment", "none", "AUTHORIZATION_REQUESTED"),
@@ -442,6 +451,59 @@ class ZflLifecycleWalkerTest {
             payment.transitions,
         )
         assertEquals(emptyList(), walk.findings)
+    }
+
+    @Test
+    fun aSecondRunOfAChainingMethodTakesTheRowFromTheStateItFindsAndAChainRunsEachRowOnce() {
+        val zfl = twoRows("emits PaymentAuthorized", "authorized: PaymentAuthorized { Payment: AUTHORIZED }")
+        val payment = walk(zfl, zdl = twoRowsZdl).variant("authorized").member("Payment")
+        // the first run chains both rows (the event it emits names the state it ends in); the second finds AUTHORIZATION_REQUESTED already left behind
+        assertEquals(listOf("AUTHORIZED"), payment.atRest)
+    }
+
+    @Test
+    fun aRowThatWasNotTakenDoesNotStopTheNextOneAndTheEventNamesTheStateOfASingleTo() {
+        // from NEW both rows apply; the first leads to MID, which the second leaves
+        val zdl = """
+            @aggregate
+            @lifecycle(field: status, initial: NEW)
+            entity Payment {
+                orderId String required unique
+                status PaymentStatus
+            }
+            enum PaymentStatus { NEW, MID, DONE }
+            input OrderInput { orderId String }
+            service PaymentService for (Payment) {
+                @transition(from: NEW, to: MID)
+                @transition(from: [NEW, MID], to: DONE)
+                advance(OrderInput) Payment
+            }
+        """
+        val zfl = """
+            systems { Shop { service PaymentService { commands: advance } } }
+            flow RowsFlow {
+                view RowsView by Payment.orderId { Payment }
+                start Go { orderId String }
+                when Go do advance {
+                    service Shop.PaymentService
+                    emits Advanced
+                }
+                end { done: Advanced { Payment: DONE } }
+            }
+        """
+        val walk = walk(zfl, zdl = zdl)
+        assertEquals(listOf("DONE"), walk.variant("done").member("Payment").atRest)
+        assertEquals(emptyList(), walk.findings)
+    }
+
+    @Test
+    fun aSingleToThatNoEventNamesIsKeptAndOneTheEventNamesGivesWayToTheStateItNames() {
+        // spec:dsl-kotlin/flow-explorer#fx-s5: PaymentCaptured names CAPTURED though the only row says AUTHORIZED
+        val zdl = shopZdl.replace("@transition(from: AUTHORIZED, to: CAPTURED)", "@transition(from: AUTHORIZED, to: AUTHORIZED)")
+        val zfl = flow(happy, happyEnd)
+        val payment = walk(zfl, zdl = zdl).variant("completed").member("Payment")
+        assertEquals(listOf("CAPTURED"), payment.atRest)
+        assertTrue(payment.transitions.any { it.command == "capturePayment" && it.to == "CAPTURED" && it.assumption == ZflAssumption.NAMED_BY_EVENT })
     }
 
     @Test
