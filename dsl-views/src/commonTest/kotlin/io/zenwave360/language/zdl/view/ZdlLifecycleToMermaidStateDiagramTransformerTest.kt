@@ -141,4 +141,121 @@ class ZdlLifecycleToMermaidStateDiagramTransformerTest {
         assertEquals(expected, lifecycle.mermaid)
         assertEquals("Field `status`, initial `AUTHORIZATION_REQUESTED`.", lifecycle.caption)
     }
+
+    private val arcadiaPayments get() = readViewsTestFile("arcadia-editions-modulith/payments-processing-domain-model-fv5.zdl")
+
+    @Test
+    fun styledDiagramOfACleanLifecycleHasNoMarksAndNoProblems() {
+        val lifecycle = transform(arcadiaPayments).single()
+        // the plain diagram, used by Model Docs, has no styling
+        assertEquals(false, lifecycle.mermaid.contains("classDef"))
+        assertEquals(emptyList(), lifecycle.problems)
+        assertEquals(false, lifecycle.styledMermaid.contains("class "), lifecycle.styledMermaid.substringAfter("classDef faulty"))
+        assertEquals(FM + """
+            stateDiagram-v2
+                classDef unreachable fill:#ffffff,color:#111111,stroke:#888888,stroke-dasharray:5 5
+                classDef faulty fill:#ffe5e5,color:#b00020,stroke:#d32f2f,stroke-width:2px
+                [*] --> AUTHORIZATION_REQUESTED : authorizePayment
+                AUTHORIZATION_REQUESTED --> AUTHORIZED : authorizePayment, reauthorizePayment
+                AUTHORIZATION_REQUESTED --> DECLINED : authorizePayment, reauthorizePayment
+                AUTHORIZATION_REQUESTED --> FAILED : authorizePayment, reauthorizePayment
+                FAILED --> AUTHORIZATION_REQUESTED : reauthorizePayment
+                FAILED --> FAILED : retryPayment
+                FAILED --> RETRY_EXHAUSTED : retryPayment
+                AUTHORIZED --> CAPTURED : capturePayment
+                AUTHORIZED --> CAPTURE_FAILED : capturePayment
+                AUTHORIZED --> VOIDED : voidPayment
+                AUTHORIZED --> VOID_FAILED : voidPayment
+                CAPTURE_FAILED --> VOIDED : voidPayment
+                CAPTURE_FAILED --> VOID_FAILED : voidPayment
+                DECLINED --> [*]
+                RETRY_EXHAUSTED --> [*]
+                CAPTURED --> [*]
+                VOIDED --> [*]
+                VOID_FAILED --> [*]
+
+        """.trimIndent(), lifecycle.styledMermaid)
+    }
+
+    @Test
+    fun styledDiagramDashesUnreachableAndMarksFaultyOnArcadiaPayment() {
+        // CAPTURE_FAILED leaves the enum (faulty) and nothing reaches RETRY_EXHAUSTED any more (unreachable)
+        val broken = arcadiaPayments.replace(Regex("\\s*CAPTURE_FAILED\\(7\\)"), "").replace("to: [FAILED, RETRY_EXHAUSTED]", "to: FAILED")
+        val lifecycle = transform(broken).single()
+        assertEquals(
+        FM + """
+            stateDiagram-v2
+                classDef unreachable fill:#ffffff,color:#111111,stroke:#888888,stroke-dasharray:5 5
+                classDef faulty fill:#ffe5e5,color:#b00020,stroke:#d32f2f,stroke-width:2px
+                state "RETRY_EXHAUSTED" as RETRY_EXHAUSTED
+                [*] --> AUTHORIZATION_REQUESTED : authorizePayment
+                AUTHORIZATION_REQUESTED --> AUTHORIZED : authorizePayment, reauthorizePayment
+                AUTHORIZATION_REQUESTED --> DECLINED : authorizePayment, reauthorizePayment
+                AUTHORIZATION_REQUESTED --> FAILED : authorizePayment, reauthorizePayment
+                FAILED --> AUTHORIZATION_REQUESTED : reauthorizePayment
+                FAILED --> FAILED : retryPayment
+                AUTHORIZED --> CAPTURED : capturePayment
+                AUTHORIZED --> CAPTURE_FAILED : capturePayment ⚠
+                AUTHORIZED --> VOIDED : voidPayment
+                AUTHORIZED --> VOID_FAILED : voidPayment
+                CAPTURE_FAILED --> VOIDED : voidPayment ⚠
+                CAPTURE_FAILED --> VOID_FAILED : voidPayment ⚠
+                DECLINED --> [*]
+                CAPTURED --> [*]
+                VOIDED --> [*]
+                VOID_FAILED --> [*]
+                class RETRY_EXHAUSTED unreachable
+                class CAPTURE_FAILED faulty
+
+        """.trimIndent(), lifecycle.styledMermaid)
+        assertEquals(listOf("UNREACHABLE: State RETRY_EXHAUSTED of Payment cannot be reached from AUTHORIZATION_REQUESTED.", "STATE_NOT_IN_ENUM: CAPTURE_FAILED is not a state of Payment (PaymentStatus)."), lifecycle.problems.map { it.check + ": " + it.message })
+        // the plain diagram does not change with the problems
+        assertEquals(false, lifecycle.mermaid.contains("classDef"))
+    }
+
+    @Test
+    fun isolatedUnreachableStateIsDeclaredAndDashed() {
+        val zdl = """
+            @aggregate
+            @lifecycle(field: status, initial: OPEN)
+            entity Ticket {
+                status TicketStatus
+            }
+            enum TicketStatus {
+                OPEN, CLOSED, CANCELLED
+            }
+            service TicketService for (Ticket) {
+                @transition(to: OPEN)
+                open(OpenInput) Ticket withEvents TicketOpened
+                @transition(from: OPEN, to: CLOSED)
+                close(id) Ticket withEvents TicketClosed
+            }
+        """.trimIndent()
+        val lifecycle = transform(zdl).single()
+        assertEquals(true, lifecycle.styledMermaid.contains("    state \"CANCELLED\" as CANCELLED\n"), lifecycle.styledMermaid)
+        assertEquals(true, lifecycle.styledMermaid.contains("    class CANCELLED unreachable\n"), lifecycle.styledMermaid)
+        assertEquals(false, lifecycle.styledMermaid.contains("CANCELLED --> [*]"), lifecycle.styledMermaid)
+        assertEquals(listOf("UNREACHABLE"), lifecycle.problems.map { it.check })
+    }
+
+    @Test
+    fun initialStateWithoutOutgoingTransitionIsDrawnAsTerminal() {
+        val zdl = """
+            @aggregate
+            @lifecycle(field: status, initial: OPEN)
+            entity Ticket {
+                status TicketStatus
+            }
+            enum TicketStatus {
+                OPEN, CLOSED
+            }
+            service TicketService for (Ticket) {
+                @transition(from: CLOSED, to: CLOSED)
+                touch(id) Ticket withEvents TicketTouched
+            }
+        """.trimIndent()
+        val styled = transform(zdl).single().styledMermaid
+        assertEquals(true, styled.contains("    [*] --> OPEN\n"), styled)
+        assertEquals(true, styled.contains("    OPEN --> [*]\n"), styled)
+    }
 }
