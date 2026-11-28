@@ -134,7 +134,7 @@ class ZdlLifecycleToMermaidStateDiagramTransformer {
                 append("    ").append(pair.first?.let { stateId(it) } ?: "[*]").append(" --> ").append(stateId(pair.second))
                     .append(" : ").append(labels.joinToString(", ")).append(if (pair in faultyEdges) " \u26A0" else "").append('\n')
             }
-            for (s in states) if (s !in outgoing && s in incoming) append("    ").append(stateId(s)).append(" --> [*]\n")
+            for (s in states) if (s !in outgoing && (s in incoming || s == initial)) append("    ").append(stateId(s)).append(" --> [*]\n")
             for (s in machine.unreachable.filter { it !in faultyStates }) append("    class ").append(stateId(s)).append(" unreachable\n")
             if (faultyStates.isNotEmpty()) append("    class ").append(faultyStates.joinToString(",") { stateId(it) }).append(" faulty\n")
         }

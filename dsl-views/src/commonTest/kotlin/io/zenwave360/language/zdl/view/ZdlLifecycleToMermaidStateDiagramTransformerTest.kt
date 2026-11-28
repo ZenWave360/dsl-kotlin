@@ -237,4 +237,25 @@ class ZdlLifecycleToMermaidStateDiagramTransformerTest {
         assertEquals(false, lifecycle.styledMermaid.contains("CANCELLED --> [*]"), lifecycle.styledMermaid)
         assertEquals(listOf("UNREACHABLE"), lifecycle.problems.map { it.check })
     }
+
+    @Test
+    fun initialStateWithoutOutgoingTransitionIsDrawnAsTerminal() {
+        val zdl = """
+            @aggregate
+            @lifecycle(field: status, initial: OPEN)
+            entity Ticket {
+                status TicketStatus
+            }
+            enum TicketStatus {
+                OPEN, CLOSED
+            }
+            service TicketService for (Ticket) {
+                @transition(from: CLOSED, to: CLOSED)
+                touch(id) Ticket withEvents TicketTouched
+            }
+        """.trimIndent()
+        val styled = transform(zdl).single().styledMermaid
+        assertEquals(true, styled.contains("    [*] --> OPEN\n"), styled)
+        assertEquals(true, styled.contains("    OPEN --> [*]\n"), styled)
+    }
 }
