@@ -867,10 +867,7 @@ class ZflFlowExplorer(
                     return byName.map { Target(it, "namedByEvent: ${run.command} $name $start→$it, a state no row of ${run.command} names") }
                 }
             }
-            if (candidates.size == 1) {
-                val unnamed = semantics.targetState == TargetState.ROW_THEN_NAME && runNames.isNotEmpty()
-                return listOf(Target(candidates.single(), if (unnamed) "unnamedByEvent: ${run.command} $name $start→${candidates.single()}, the row's to, as no state of $name is named by ${run.events.ifEmpty { run.responses }.joinToString()}" else null))
-            }
+            if (candidates.size == 1) return listOf(Target(candidates.single(), null))
             return candidates.map { Target(it, "open: ${run.command} $name $start→$it chosen without data") }
         }
 

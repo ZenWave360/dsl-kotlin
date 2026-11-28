@@ -55,7 +55,6 @@ class ArcadiaAcceptanceTest {
         assertTrue(found.has("E8", "StockReservation"))
         // the report's D7: StockUnavailable names no state of Order, so the row `to: CREATED` is kept (an assumption), and the order stays CREATED
         assertTrue(found.has("E3", "Order", "stockGone reached with Order CREATED"))
-        assertTrue(exploration.starts.flatMap { it.steps }.flatMap { it.assumed }.any { it.startsWith("unnamedByEvent: startOrderCheckout Order") })
     }
 
     /** FX-AC1 as written: the ZDLs before 3758ff3, with FX-S5 `rowThenName` (the event names the state a single `to` does not). */

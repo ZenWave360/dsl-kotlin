@@ -315,7 +315,7 @@ class ZflLifecycleWalker(
                 candidates.all(follows) -> candidates.toSet() to null
                 named.isNotEmpty() -> named.flatMap { row -> longestMatches(row.to, names) }.toSet() to null
                 else -> longestMatches(tracked.machine.states, names).takeIf { it.isNotEmpty() }?.let { it to ZflAssumption.NAMED_BY_EVENT }
-                    ?: (candidates.toSet() to if (candidates.size == 1 && names.isNotEmpty()) ZflAssumption.UNNAMED_BY_EVENT else if (candidates.size == 1) null else ZflAssumption.OPEN)
+                    ?: (candidates.toSet() to if (candidates.size == 1) null else ZflAssumption.OPEN)
             }
             to.forEach { taken += ZflTakenTransition(run.command, start, it, assumption) }
             return to

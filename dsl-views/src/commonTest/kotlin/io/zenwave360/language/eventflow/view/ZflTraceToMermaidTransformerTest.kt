@@ -180,7 +180,6 @@ class ZflTraceToMermaidTransformerTest {
                 Customer->>OrderService: placeOrder
                 OrderService-->>OrderService: emits OrderPlaced
                 Note over OrderService: Order: none→CREATED
-                Note over OrderService: assumed unnamedByEvent: placeOrder Order none→CREATED, the row's to, as no state of Order is named by OrderPlaced
                 OrderService-->>PaymentService: OrderPlaced
                 PaymentService->>PaymentService: authorizePayment
                 PaymentService-->>PaymentService: emits PaymentAuthorized
@@ -208,7 +207,6 @@ class ZflTraceToMermaidTransformerTest {
                 Customer->>OrderService: placeOrder
                 OrderService-->>OrderService: emits OrderPlaced
                 Note over OrderService: Order: none→CREATED
-                Note over OrderService: assumed unnamedByEvent: placeOrder Order none→CREATED, the row's to, as no state of Order is named by OrderPlaced
                 OrderService-->>PaymentService: OrderPlaced
                 PaymentService->>PaymentService: authorizePayment
                 PaymentService-->>PaymentService: emits PaymentAuthorized
@@ -232,7 +230,6 @@ class ZflTraceToMermaidTransformerTest {
                 Customer->>OrderService: placeOrder
                 OrderService-->>OrderService: emits OrderPlaced
                 Note over OrderService: Order: none→CREATED
-                Note over OrderService: assumed unnamedByEvent: placeOrder Order none→CREATED, the row's to, as no state of Order is named by OrderPlaced
                 OrderService-->>PaymentService: OrderPlaced
                 PaymentService->>PaymentService: authorizePayment
                 PaymentService-->>PaymentService: emits PaymentOk
@@ -253,7 +250,6 @@ class ZflTraceToMermaidTransformerTest {
                 Customer->>OrderService: placeOrder
                 OrderService-->>OrderService: emits OrderPlaced
                 Note over OrderService: Order: none→CREATED
-                Note over OrderService: assumed unnamedByEvent: placeOrder Order none→CREATED, the row's to, as no state of Order is named by OrderPlaced
                 OrderService-->>PaymentService: OrderPlaced
                 PaymentService->>PaymentService: authorizePayment
                 PaymentService-->>PaymentService: emits PaymentAuthorized
@@ -279,7 +275,6 @@ class ZflTraceToMermaidTransformerTest {
                 Customer->>OrderService: placeOrder
                 OrderService-->>OrderService: emits OrderPlaced
                 Note over OrderService: Order: none→CREATED
-                Note over OrderService: assumed unnamedByEvent: placeOrder Order none→CREATED, the row's to, as no state of Order is named by OrderPlaced
                 OrderService-->>PaymentService: OrderPlaced
                 PaymentService->>PaymentService: authorizePayment
                 PaymentService-->>PaymentService: emits PaymentAuthorized

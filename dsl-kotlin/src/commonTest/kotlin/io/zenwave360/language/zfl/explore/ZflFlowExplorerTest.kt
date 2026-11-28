@@ -509,7 +509,7 @@ class ZflFlowExplorerTest {
     }
 
     private companion object {
-        const val PARITY_RESULT = "94f84ac2"
-        const val PARITY_GRAPH = "f35e037c"
+        const val PARITY_RESULT = "60f1d914"
+        const val PARITY_GRAPH = "b9d306c8"
     }
 }
