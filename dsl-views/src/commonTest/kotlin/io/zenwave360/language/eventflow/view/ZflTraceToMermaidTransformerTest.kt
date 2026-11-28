@@ -180,6 +180,7 @@ class ZflTraceToMermaidTransformerTest {
                 Customer->>OrderService: placeOrder
                 OrderService-->>OrderService: emits OrderPlaced
                 Note over OrderService: Order: none→CREATED
+                Note over OrderService: assumed unnamedByEvent: placeOrder Order none→CREATED, the row's to, as no state of Order is named by OrderPlaced
                 OrderService-->>PaymentService: OrderPlaced
                 PaymentService->>PaymentService: authorizePayment
                 PaymentService-->>PaymentService: emits PaymentAuthorized
@@ -207,6 +208,7 @@ class ZflTraceToMermaidTransformerTest {
                 Customer->>OrderService: placeOrder
                 OrderService-->>OrderService: emits OrderPlaced
                 Note over OrderService: Order: none→CREATED
+                Note over OrderService: assumed unnamedByEvent: placeOrder Order none→CREATED, the row's to, as no state of Order is named by OrderPlaced
                 OrderService-->>PaymentService: OrderPlaced
                 PaymentService->>PaymentService: authorizePayment
                 PaymentService-->>PaymentService: emits PaymentAuthorized
@@ -230,6 +232,7 @@ class ZflTraceToMermaidTransformerTest {
                 Customer->>OrderService: placeOrder
                 OrderService-->>OrderService: emits OrderPlaced
                 Note over OrderService: Order: none→CREATED
+                Note over OrderService: assumed unnamedByEvent: placeOrder Order none→CREATED, the row's to, as no state of Order is named by OrderPlaced
                 OrderService-->>PaymentService: OrderPlaced
                 PaymentService->>PaymentService: authorizePayment
                 PaymentService-->>PaymentService: emits PaymentOk
@@ -250,6 +253,7 @@ class ZflTraceToMermaidTransformerTest {
                 Customer->>OrderService: placeOrder
                 OrderService-->>OrderService: emits OrderPlaced
                 Note over OrderService: Order: none→CREATED
+                Note over OrderService: assumed unnamedByEvent: placeOrder Order none→CREATED, the row's to, as no state of Order is named by OrderPlaced
                 OrderService-->>PaymentService: OrderPlaced
                 PaymentService->>PaymentService: authorizePayment
                 PaymentService-->>PaymentService: emits PaymentAuthorized
@@ -275,6 +279,7 @@ class ZflTraceToMermaidTransformerTest {
                 Customer->>OrderService: placeOrder
                 OrderService-->>OrderService: emits OrderPlaced
                 Note over OrderService: Order: none→CREATED
+                Note over OrderService: assumed unnamedByEvent: placeOrder Order none→CREATED, the row's to, as no state of Order is named by OrderPlaced
                 OrderService-->>PaymentService: OrderPlaced
                 PaymentService->>PaymentService: authorizePayment
                 PaymentService-->>PaymentService: emits PaymentAuthorized
@@ -317,9 +322,9 @@ class ZflTraceToMermaidTransformerTest {
                 start Retry { orderId String }
                 when Retry do reauthorizePayment {
                     service Shop.PaymentService
-                    emits PaymentReauthorized
+                    emits RetryDone
                 }
-                end { done: PaymentReauthorized }
+                end { done: RetryDone }
             }
         """
         val flow = ZflLinter().lint(zfl, "flow.zfl").model.flows.single()
@@ -330,8 +335,8 @@ class ZflTraceToMermaidTransformerTest {
         assertTrue("PaymentService->>PaymentService: reauthorizePayment (next row)" in lines, diagram)
         assertTrue("Note over PaymentService: Payment: REQUESTED→AUTHORIZED" in lines, diagram)
         // the event comes once, after the last row
-        assertEquals(1, lines.count { it == "PaymentService-->>PaymentService: emits PaymentReauthorized" })
-        assertTrue(lines.indexOf("PaymentService-->>PaymentService: emits PaymentReauthorized") > lines.indexOf("PaymentService->>PaymentService: reauthorizePayment (next row)"))
+        assertEquals(1, lines.count { it == "PaymentService-->>PaymentService: emits RetryDone" })
+        assertTrue(lines.indexOf("PaymentService-->>PaymentService: emits RetryDone") > lines.indexOf("PaymentService->>PaymentService: reauthorizePayment (next row)"))
     }
 
     @Test

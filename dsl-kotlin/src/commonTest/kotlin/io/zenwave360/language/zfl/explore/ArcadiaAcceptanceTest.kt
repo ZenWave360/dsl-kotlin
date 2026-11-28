@@ -2,7 +2,7 @@ package io.zenwave360.language.zfl.explore
 
 import io.zenwave360.language.zfl.explore.AcceptanceFixtures.arcadiaZdls
 import io.zenwave360.language.zfl.explore.AcceptanceFixtures.explore
-import io.zenwave360.language.zfl.explore.AcceptanceFixtures.bestOf5
+import io.zenwave360.language.zfl.explore.AcceptanceFixtures.medianOf5
 import io.zenwave360.language.zfl.explore.AcceptanceFixtures.findings
 import io.zenwave360.language.zfl.explore.AcceptanceFixtures.load
 import kotlin.test.Ignore
@@ -41,30 +41,25 @@ class ArcadiaAcceptanceTest {
 
     @Test
     fun reportRevisionReproducesD3AndD4() {
-        val found = findings(explore(report()))
-        // D3: an order cancelled with its fulfillment still SCHEDULED
-        assertTrue(found.has("E3", "Fulfillment", "orderCancelled reached with Fulfillment SCHEDULED"))
-        // D4: AUTHORIZED, CAPTURED, DECLINED, FAILED, RETRY_EXHAUSTED and CAPTURE_FAILED are never a `to`; capturePayment and retryPayment never find their `from`
-        listOf("AUTHORIZED", "CAPTURED", "CAPTURE_FAILED", "DECLINED", "FAILED", "RETRY_EXHAUSTED").forEach { state ->
-            assertTrue(found.has("E6", "state:Payment.$state"), state)
-        }
-        assertTrue(found.has("E5", "Payment", "capturePayment reached while Payment is AUTHORIZATION_REQUESTED, outside every from: AUTHORIZED"))
-        assertTrue(found.has("E6", "end:completed"))
+        val exploration = explore(report())
+        val found = findings(exploration)
+        // D3: an order cancelled with its fulfillment still SCHEDULED, through PaymentCaptureFailed as the report has it
+        assertTrue(found.any { it.check == "E3" && it.subject == "Fulfillment" && it.message.startsWith("orderCancelled reached with Fulfillment SCHEDULED") && it.trace.any { step -> step.step.emits.contains("PaymentCaptureFailed") } })
+        // D4: AUTHORIZED, CAPTURED and the others are never the `to` of a row, so every one of them is a state the event named (FX-S5), said as an assumption,
+        // and the state the row declares, AUTHORIZATION_REQUESTED, is never reached
+        val assumed = exploration.starts.flatMap { it.steps }.flatMap { it.assumed }
+        assertTrue(assumed.any { it.startsWith("namedByEvent: authorizePayment Payment none→AUTHORIZED") }, assumed.toString())
+        assertTrue(assumed.any { it.startsWith("namedByEvent: scheduleFulfillment Fulfillment none→FAILED") }, assumed.toString())
+        assertTrue(found.has("E6", "state:Payment.AUTHORIZATION_REQUESTED"))
         // the expiry as a start of its own runs releaseStock on a reservation that does not exist
         assertTrue(found.has("E8", "StockReservation"))
-        // the report's D7: StockUnavailable leaves the Order CREATED by the single `to` of its row
+        // the report's D7: StockUnavailable names no state of Order, so the row `to: CREATED` is kept (an assumption), and the order stays CREATED
         assertTrue(found.has("E3", "Order", "stockGone reached with Order CREATED"))
+        assertTrue(exploration.starts.flatMap { it.steps }.flatMap { it.assumed }.any { it.startsWith("unnamedByEvent: startOrderCheckout Order") })
     }
 
-    /**
-     * GAP, FX-AC1 as written: with the ZDLs before 3758ff3 the explorer does not find D1, D2 and D11. `authorizePayment` has the
-     * single row `to: AUTHORIZATION_REQUESTED`, which the explorer takes as the state it saves (as the walk does, FV-R4); the
-     * report prototype named the state by the event (`PaymentAuthorized` to AUTHORIZED) and so reached Payment CAPTURED. With the
-     * event naming the state when a single row `to` is not named by it, the three appear (run by hand, see the triage report).
-     * FX-S5 ("else the state the event names") and FX-G8 ("the event picks among the row's `to` states") disagree on a single `to`.
-     */
+    /** FX-AC1 as written: the ZDLs before 3758ff3, with FX-S5 `rowThenName` (the event names the state a single `to` does not). */
     @Test
-    @Ignore // gap: a single-`to` row is taken literally, so Payment never reaches AUTHORIZED/CAPTURED at the report revision (FX-S5 against FX-G8)
     fun reportRevisionReproducesD1D2AndD11AsTheReportHasThem() {
         reproducesD1D2D11(findings(explore(report())))
     }
@@ -93,14 +88,17 @@ class ArcadiaAcceptanceTest {
     private fun badAtRest(exploration: ZflExploration) = exploration.starts.flatMap { start -> start.atRest.filter { it.verdict == "bad" }.map { start.start to it } }
 
     /**
-     * GAP, FX-AC2: the repair of report 1.9f (R1 to R4, as ZFL and ZDL text in the fixtures) does not give 0 bad states at rest. What
-     * remains is not the repair's: D7 (StockUnavailable leaves the Order CREATED by its single-`to` row), D3 through
-     * FulfillmentFailed (row `to: SCHEDULED`), the expiry start run alone (E1, E8), and Payment AUTHORIZED when confirmOrder finds
-     * the order cancelled: the callee outside its `from` is silent and the flow stops (FX-B6), while the repair needs it to answer
-     * ReservationNotHeld there, which has no syntax (FX-G2).
+     * GAP, FX-AC2: the repair of report 1.9f (R1 to R4, as ZFL and ZDL text in the fixtures) does not give 0 bad states at rest, with the
+     * explorer reading FX-S5 as written. Three bad states are left, each with its cause (details in the triage report):
+     * 1. the expiry start run alone (`ReservationExpired` as a start of its own, all members none): E1, FX-G12;
+     * 2. `StockUnavailable` leaves the Order CREATED and the reservation RESERVED: E3 at `stockGone`; the event names no state of Order,
+     *    so the row `to: CREATED` is kept, and no syntax says what a command does for an outcome (FX-G2);
+     * 3. Payment AUTHORIZED when `confirmOrder` finds the order cancelled and releaseStock/expireReservation released the stock first: the
+     *    callee outside its `from` is silent and the flow stops (FX-B6), while the repair needs it to answer `ReservationNotHeld`, which
+     *    has no syntax (FX-G2).
      */
     @Test
-    @Ignore // gap: FX-G2 (no syntax for the answer outside `from`), FX-B6 (a silent callee stops the flow), single-`to` rows
+    @Ignore // gap: the expiry start alone (FX-G12), D7 (FX-G2), the answer outside `from` (FX-G2, FX-B6)
     fun theRepairGivesNoBadStateAtRest() {
         val repaired = explore(load(reportRev, "place-order-flow.repaired.zfl", fixedRepair()))
         assertEquals(emptyList(), badAtRest(repaired).map { it.first to it.second.members })
@@ -120,8 +118,11 @@ class ArcadiaAcceptanceTest {
         assertTrue(found.has("E3", "Payment", "orderCancelled reached with Payment AUTHORIZED"))
         assertTrue(found.has("E3", "Order", "stockGone reached with Order CREATED"))
         assertTrue(badAtRest(repaired).isNotEmpty())
-        // the repair at the same revision, with D4 in place, still has the Payment states of D4
-        assertTrue(findings(explore(load(reportRev, "place-order-flow.repaired.zfl", repairedZdls))).has("E6", "state:Payment.AUTHORIZED"))
+        // what is left, bad state by bad state (see the triage report): the expiry start run alone (E1), D7 twice (E3 stockGone), Payment AUTHORIZED (E3 orderCancelled)
+        val bad = badAtRest(repaired).map { it.second }
+        assertTrue(bad.any { it.members["Order"] == "none" && it.members["Payment"] == "none" && it.ends.isEmpty() })
+        assertTrue(bad.any { it.ends.contains("StockUnavailableNotificationSent") && it.members["Order"] == "CREATED" })
+        assertTrue(bad.any { it.members["Payment"] == "AUTHORIZED" && it.members["Order"] == "CANCELLED" })
     }
 
     // ---- FX-AC3
@@ -143,17 +144,20 @@ class ArcadiaAcceptanceTest {
     }
 
     @Test
-    fun rowChainingStepsShowsThePaymentInFlightAndAlternativesLeavesItThereForEver() {
+    fun rowChainingStepsShowsThePaymentInFlightAndTheRowsOfAuthorizePaymentAreAllTaken() {
         val today = load("arcadia/today", "place-order-flow.experimental.zfl")
         val steps = explore(today)
         val alternatives = explore(today, Semantics(rowChaining = RowChaining.ALTERNATIVES))
+        // FX-G9: authorizePayment saves AUTHORIZATION_REQUESTED, and in a later step its outcome
         assertTrue(steps.starts.single().steps.any { it.kind == ZflStepKind.CONTINUATION && it.command == "authorizePayment" })
-        // FX-G9: under `alternatives` one authorizePayment leaves Payment AUTHORIZATION_REQUESTED, and capturePayment then finds it outside its from
-        assertTrue(findings(alternatives).has("E5", "Payment", "capturePayment reached while Payment is AUTHORIZATION_REQUESTED"))
-        assertTrue(findings(steps).none { it.check == "E5" && it.message.startsWith("capturePayment reached") })
-        // and the end `completed` is then never reached
-        assertTrue(findings(alternatives).has("E6", "end:completed"))
-        assertTrue(findings(steps).none { it.check == "E6" && it.subject == "end:completed" })
+        assertTrue(steps.starts.single().states.any { it.members["Payment"] == "AUTHORIZATION_REQUESTED" && it.continuations.isNotEmpty() })
+        assertTrue(alternatives.starts.single().steps.none { it.kind == ZflStepKind.CONTINUATION })
+        // FX-S5 now names AUTHORIZED from the event even under `alternatives`, so what remains of the difference is the second row,
+        // which only a chain takes, and the state it leaves
+        assertTrue(findings(alternatives).has("E6", containing = "authorizePayment from AUTHORIZATION_REQUESTED"))
+        assertTrue(findings(steps).none { it.check == "E6" && it.subject!!.startsWith("row:") })
+        assertTrue(findings(alternatives).has("E6", "state:Payment.AUTHORIZATION_REQUESTED"))
+        assertTrue(findings(steps).none { it.check == "E6" && it.subject == "state:Payment.AUTHORIZATION_REQUESTED" })
     }
 
     // ---- FV/7: the walk of FV-R4 on the experimental flow against today's ZDLs
@@ -203,7 +207,8 @@ class ArcadiaAcceptanceTest {
         val base = keys(mutated())
         val without = keys(
             mutated(zdl = "payments-processing-domain-model.zdl" to { zdl ->
-                zdl.replaceFirst(Regex("[ \\t]*@transition\\(from: AUTHORIZATION_REQUESTED, to: \\[AUTHORIZED, DECLINED, FAILED\\]\\)\\r?\\n"), "")
+                // the first row of reauthorizePayment (from FAILED): it then leaves only AUTHORIZATION_REQUESTED
+                zdl.replaceFirst(Regex("[ \\t]*@transition\\(from: FAILED, to: AUTHORIZATION_REQUESTED\\)\\r?\\n"), "")
             }),
         )
         assertTrue((without - base).any { it.first == "E5" || it.first == "E6" }, (without - base).toString())
@@ -220,7 +225,7 @@ class ArcadiaAcceptanceTest {
         // the first exploration of a process loads and warms the explorer (classes, JIT): it is not what the second asks of one flow
         explore(loaded.first())
         loaded.forEach { flow ->
-            val time = bestOf5 { explore(flow) }
+            val time = medianOf5 { explore(flow) }
             assertTrue(time.inWholeMilliseconds < 1000, "${flow.flow.name} explored in $time")
         }
     }

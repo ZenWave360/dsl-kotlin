@@ -232,9 +232,9 @@ class ZflFlowExplorerReviewTest {
                 start Retry { orderId String }
                 when Retry do reauthorizePayment {
                     service Shop.PaymentService
-                    emits PaymentReauthorized
+                    emits RetryDone
                 }
-                end { done: PaymentReauthorized }
+                end { done: RetryDone }
             }
         """
         val chained = explore(zfl, Semantics(rowChaining = RowChaining.CHAINED), zdl, enabled = only("E6")).findings

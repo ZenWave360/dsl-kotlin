@@ -54,6 +54,6 @@ internal object AcceptanceFixtures {
         "${finding.check} line ${finding.line} [${finding.subject.orEmpty()}] ${finding.message}\n      trace: " +
             finding.trace.joinToString(" > ") { (it.step.command ?: it.step.timer ?: it.step.trigger ?: "start") + (it.step.emits.takeIf { e -> e.isNotEmpty() }?.joinToString(",", "(", ")") ?: "") }
 
-    /** The fastest of five runs: what one exploration costs, without the pauses of the process (garbage collection, other tests). */
-    fun bestOf5(run: () -> Unit): kotlin.time.Duration = (1..5).minOf { kotlin.time.measureTime(run) }
+    /** What one exploration costs: the median of five runs, after the caller has warmed the explorer up with one (FX-AC6 is measured warm). */
+    fun medianOf5(run: () -> Unit): kotlin.time.Duration = (1..5).map { kotlin.time.measureTime(run) }.sorted()[2]
 }

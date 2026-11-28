@@ -290,25 +290,32 @@ class ZflLifecycleWalker(
         ): Set<String>? {
             val rows = transitions.filter { it !in done && (if (it.creating) first && start == NONE else start in it.from) }
             if (rows.isEmpty()) return null
-            val to = target(start, rows, run, taken, tracked)
-            val used = done + rows
-            // a state another unused row leaves is not at rest for this command: its next row runs
-            return to.flatMap { state -> rowsFrom(state, transitions, run, taken, tracked, used, first = false) ?: setOf(state) }.toSet()
+            fun follows(next: String) = transitions.any { other -> !other.creating && other !in done && other !in takenRows(rows, next) && next in other.from }
+            val to = target(start, rows, run, taken, tracked, ::follows)
+            // a state another row, not taken here, leaves: that row runs next, in the same command (the walk has no interleaving)
+            return to.flatMap { state -> rowsFrom(state, transitions, run, taken, tracked, done + takenRows(rows, state), first = false) ?: setOf(state) }.toSet()
         }
 
+        /** The rows that lead to [state]: the ones whose `to` has it, or that have none; all of them when the event names the state. */
+        private fun takenRows(rows: List<ZdlTransition>, state: String): List<ZdlTransition> = rows.filter { it.to.isEmpty() || state in it.to }.ifEmpty { rows }
+
         /**
-         * When several states are possible, the row whose `to` names a state the run matches wins; else the state the run's events
-         * name, as an assumption; when they name none, every `to` stays possible, also said in the result.
+         * The row whose `to` names a state the run matches wins; else the state the run's events name, as an assumption (also for a
+         * row with a single `to`: spec:dsl-kotlin/flow-explorer#fx-s5); a row `to` that no event names is kept, as an assumption, and
+         * several of them stay possible, said in the result. The state an earlier row of a chain leaves for another row is declared.
          */
-        private fun target(start: String, rows: List<ZdlTransition>, run: SequenceRun, taken: MutableList<ZflTakenTransition>, tracked: Tracked): Set<String> {
+        private fun target(
+            start: String, rows: List<ZdlTransition>, run: SequenceRun, taken: MutableList<ZflTakenTransition>, tracked: Tracked, follows: (String) -> Boolean,
+        ): Set<String> {
             val names = names(run)
             val candidates = rows.flatMap { it.to.ifEmpty { listOf(start) } }.distinct()
             val named = rows.filter { row -> row.to.any { nameMatches(it, names) } }
             val (to, assumption) = when {
-                candidates.size == 1 -> candidates.toSet() to null
+                rows.all { it.to.isEmpty() } -> setOf(start) to null
+                candidates.all(follows) -> candidates.toSet() to null
                 named.isNotEmpty() -> named.flatMap { row -> longestMatches(row.to, names) }.toSet() to null
                 else -> longestMatches(tracked.machine.states, names).takeIf { it.isNotEmpty() }?.let { it to ZflAssumption.NAMED_BY_EVENT }
-                    ?: (candidates.toSet() to ZflAssumption.OPEN)
+                    ?: (candidates.toSet() to if (candidates.size == 1 && names.isNotEmpty()) ZflAssumption.UNNAMED_BY_EVENT else if (candidates.size == 1) null else ZflAssumption.OPEN)
             }
             to.forEach { taken += ZflTakenTransition(run.command, start, it, assumption) }
             return to

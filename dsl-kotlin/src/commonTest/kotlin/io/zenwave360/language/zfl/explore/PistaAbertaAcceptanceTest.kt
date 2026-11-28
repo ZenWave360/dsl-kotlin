@@ -1,7 +1,7 @@
 package io.zenwave360.language.zfl.explore
 
 import io.zenwave360.language.zfl.explore.AcceptanceFixtures.explore
-import io.zenwave360.language.zfl.explore.AcceptanceFixtures.bestOf5
+import io.zenwave360.language.zfl.explore.AcceptanceFixtures.medianOf5
 import io.zenwave360.language.zfl.explore.AcceptanceFixtures.findings
 import io.zenwave360.language.zfl.explore.AcceptanceFixtures.load
 import io.zenwave360.language.zfl.explore.AcceptanceFixtures.pistaFlows
@@ -52,7 +52,7 @@ class PistaAbertaAcceptanceTest {
         // the first exploration of a process loads and warms the explorer (classes, JIT)
         explore(loaded.first().second)
         loaded.forEach { (name, flow) ->
-            val time = bestOf5 { explore(flow) }
+            val time = medianOf5 { explore(flow) }
             assertTrue(time.inWholeMilliseconds < 1000, "$name explored in $time")
         }
     }

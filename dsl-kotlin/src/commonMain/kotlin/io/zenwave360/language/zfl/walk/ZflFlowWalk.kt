@@ -91,6 +91,8 @@ data class ZflTakenTransition(val command: String, val from: String, val to: Str
 enum class ZflAssumption {
     /** No row's `to` names what the run says: the state its events name was taken (`PaymentCaptureFailed` is `CAPTURE_FAILED`). */
     NAMED_BY_EVENT,
+    /** The run names no state of the member: the `to` of its row is kept. */
+    UNNAMED_BY_EVENT,
     /** The run names no state: every `to` stays possible. */
     OPEN,
 }

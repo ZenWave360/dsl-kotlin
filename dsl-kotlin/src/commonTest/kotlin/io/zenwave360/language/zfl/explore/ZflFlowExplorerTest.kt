@@ -277,9 +277,9 @@ class ZflFlowExplorerTest {
             start Retry { orderId String }
             when Retry do reauthorizePayment {
                 service Shop.PaymentService
-                emits PaymentReauthorized
+                emits RetryDone
             }
-            end { done: PaymentReauthorized }
+            end { done: RetryDone }
         }
     """
 
@@ -290,7 +290,7 @@ class ZflFlowExplorerTest {
         val trace = start.traceTo(start.atRest.single().id)
         assertEquals(listOf(ZflStepKind.START, ZflStepKind.DELIVERY, ZflStepKind.CONTINUATION), trace.map { it.step.kind })
         // the first step saves REQUESTED and emits nothing; the continuation saves AUTHORIZED and emits the command's event
-        assertEquals(listOf(emptyList(), listOf("PaymentReauthorized")), trace.drop(1).map { it.step.emits })
+        assertEquals(listOf(emptyList(), listOf("RetryDone")), trace.drop(1).map { it.step.emits })
         assertEquals(mapOf("Payment" to "FAILED→REQUESTED"), trace[1].step.diff)
         assertEquals(mapOf("Payment" to "REQUESTED→AUTHORIZED"), trace[2].step.diff)
         assertEquals("reauthorizePayment", trace[2].step.command)
@@ -315,14 +315,14 @@ class ZflFlowExplorerTest {
     @Test
     fun aTimerCanFireBetweenTheRowsAndTheContinuationFindsTheMemberMovedOn() {
         val zfl = chainZfl.replace(
-            "end { done: PaymentReauthorized }",
+            "end { done: RetryDone }",
             """
             timer after Retry "1 minutes" do voidPayment {
                 service Shop.PaymentService
                 emits PaymentVoided
             }
             end {
-                done: PaymentReauthorized { Payment: AUTHORIZED }
+                done: RetryDone { Payment: AUTHORIZED }
                 voided: PaymentVoided { Payment: VOIDED }
             }
             """,
@@ -509,7 +509,7 @@ class ZflFlowExplorerTest {
     }
 
     private companion object {
-        const val PARITY_RESULT = "60f1d914"
-        const val PARITY_GRAPH = "b9d306c8"
+        const val PARITY_RESULT = "94f84ac2"
+        const val PARITY_GRAPH = "f35e037c"
     }
 }
