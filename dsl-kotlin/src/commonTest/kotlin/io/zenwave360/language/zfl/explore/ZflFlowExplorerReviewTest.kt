@@ -209,7 +209,7 @@ class ZflFlowExplorerReviewTest {
     }
 
     @Test
-    fun e6RowsAreRecordedWhenRowChainingIsChained() {
+    fun e6RowsAreRecordedWhenRowsChainInStepsOrInOneStep() {
         val zdl = """
             @aggregate
             @lifecycle(field: status, initial: FAILED)
@@ -239,7 +239,9 @@ class ZflFlowExplorerReviewTest {
         """
         val chained = explore(zfl, Semantics(rowChaining = RowChaining.CHAINED), zdl, enabled = only("E6")).findings
         assertTrue(chained.none { it.subject!!.startsWith("row:") }, "${chained.map { it.subject }}")
-        val alternatives = explore(zfl, Semantics(), zdl, enabled = only("E6")).findings
+        val steps = explore(zfl, Semantics(), zdl, enabled = only("E6")).findings
+        assertTrue(steps.none { it.subject!!.startsWith("row:") }, "${steps.map { it.subject }}")
+        val alternatives = explore(zfl, Semantics(rowChaining = RowChaining.ALTERNATIVES), zdl, enabled = only("E6")).findings
         assertTrue(alternatives.any { it.subject!!.startsWith("row:") })
     }
 

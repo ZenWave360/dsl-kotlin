@@ -71,6 +71,13 @@ class ZflTraceToMermaidTransformer(private val flow: ZflFlow) {
                     body += "    Note over ${target.alias}: ⏳ ${text(step.timer ?: step.command ?: "timer")}"
                     if (step.command != null) body += "    ${target.alias}->>${target.alias}: ${text(step.command!!)}"
                 }
+                ZflStepKind.CONTINUATION -> {
+                    // the next row of a command that an earlier step began: the same participant, in a step of its own
+                    val command = step.command ?: ""
+                    val target = seen(participantOfCommand(command, null, step.line))
+                    actor = target
+                    body += "    ${target.alias}->>${target.alias}: ${text("$command (next row)")}"
+                }
             }
             val owner = actor
             if (owner != null && step.kind != ZflStepKind.START) {

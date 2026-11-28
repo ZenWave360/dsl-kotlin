@@ -276,16 +276,31 @@ class ZflLifecycleWalker(
         }
 
         /**
-         * The rows of a method are alternatives (spec:dsl-kotlin/state-machines#fv-r4): those whose `from` holds [start], a
-         * creating row only for `none`. When several states are possible, the row whose `to` names a state the run matches
-         * wins; else the state the run's events name, as an assumption; when they name none, every `to` stays possible, also
-         * said in the result. Null when no row applies.
+         * The row of a method whose `from` holds [start], a creating row only for `none`; then, if its `to` is the `from` of another
+         * row of the same method, that one too, in order, as the walk has no interleaving (spec:dsl-kotlin/state-machines#fv-r4,
+         * spec:dsl-kotlin/flow-explorer#fx-g9). Null when no row applies.
          */
         private fun chain(
             start: String, transitions: List<ZdlTransition>, run: SequenceRun, taken: MutableList<ZflTakenTransition>, tracked: Tracked,
+        ): Set<String>? = rowsFrom(start, transitions, run, taken, tracked, emptySet(), first = true)
+
+        private fun rowsFrom(
+            start: String, transitions: List<ZdlTransition>, run: SequenceRun, taken: MutableList<ZflTakenTransition>, tracked: Tracked,
+            done: Set<ZdlTransition>, first: Boolean,
         ): Set<String>? {
-            val rows = transitions.filter { if (it.creating) start == NONE else start in it.from }
+            val rows = transitions.filter { it !in done && (if (it.creating) first && start == NONE else start in it.from) }
             if (rows.isEmpty()) return null
+            val to = target(start, rows, run, taken, tracked)
+            val used = done + rows
+            // a state another unused row leaves is not at rest for this command: its next row runs
+            return to.flatMap { state -> rowsFrom(state, transitions, run, taken, tracked, used, first = false) ?: setOf(state) }.toSet()
+        }
+
+        /**
+         * When several states are possible, the row whose `to` names a state the run matches wins; else the state the run's events
+         * name, as an assumption; when they name none, every `to` stays possible, also said in the result.
+         */
+        private fun target(start: String, rows: List<ZdlTransition>, run: SequenceRun, taken: MutableList<ZflTakenTransition>, tracked: Tracked): Set<String> {
             val names = names(run)
             val candidates = rows.flatMap { it.to.ifEmpty { listOf(start) } }.distinct()
             val named = rows.filter { row -> row.to.any { nameMatches(it, names) } }

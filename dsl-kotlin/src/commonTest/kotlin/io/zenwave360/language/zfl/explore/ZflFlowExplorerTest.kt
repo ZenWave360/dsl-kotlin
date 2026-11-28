@@ -252,39 +252,113 @@ class ZflFlowExplorerTest {
         assertTrue(default.steps.none { it.assumed.any { text -> text.startsWith("createWhenExists") } })
     }
 
+    private val chainZdl = """
+        @aggregate
+        @lifecycle(field: status, initial: FAILED)
+        entity Payment {
+            orderId String required unique
+            status PaymentStatus
+        }
+        enum PaymentStatus { FAILED, REQUESTED, AUTHORIZED, VOIDED }
+        input OrderInput { orderId String }
+        service PaymentService for (Payment) {
+            @transition(from: FAILED, to: REQUESTED)
+            @transition(from: REQUESTED, to: AUTHORIZED)
+            reauthorizePayment(OrderInput) Payment
+            @transition(from: REQUESTED, to: VOIDED)
+            voidPayment(OrderInput) Payment
+        }
+    """
+
+    private val chainZfl = """
+        systems { Shop { service PaymentService { commands: reauthorizePayment, voidPayment } } }
+        flow RetryFlow {
+            view RetryView by Payment.orderId { Payment }
+            start Retry { orderId String }
+            when Retry do reauthorizePayment {
+                service Shop.PaymentService
+                emits PaymentReauthorized
+            }
+            end { done: PaymentReauthorized }
+        }
+    """
+
     @Test
-    fun theRowsOfOneMethodAreAlternativesByCurrentStateAndRowChainingChainedRunsThemInOneStep() {
-        val zdl = """
-            @aggregate
-            @lifecycle(field: status, initial: FAILED)
-            entity Payment {
-                orderId String required unique
-                status PaymentStatus
-            }
-            enum PaymentStatus { FAILED, REQUESTED, AUTHORIZED }
-            input OrderInput { orderId String }
-            service PaymentService for (Payment) {
-                @transition(from: FAILED, to: REQUESTED)
-                @transition(from: REQUESTED, to: AUTHORIZED)
-                reauthorizePayment(OrderInput) Payment
-            }
-        """
-        val zfl = """
-            systems { Shop { service PaymentService { commands: reauthorizePayment } } }
-            flow RetryFlow {
-                view RetryView by Payment.orderId { Payment }
-                start Retry { orderId String }
-                when Retry do reauthorizePayment {
-                    service Shop.PaymentService
-                    emits PaymentReauthorized
-                }
-                end { done: PaymentReauthorized }
-            }
-        """
-        assertEquals("REQUESTED", explore(zfl, zdl = zdl).starts.single().atRest.single().members["Payment"])
-        val chained = explore(zfl, Semantics(rowChaining = RowChaining.CHAINED), zdl)
+    fun rowsThatChainRunInSeparateStepsByDefaultAndTheEventsComeWithTheLastOne() {
+        val start = explore(chainZfl, zdl = chainZdl).starts.single()
+        assertEquals("AUTHORIZED", start.atRest.single().members["Payment"])
+        val trace = start.traceTo(start.atRest.single().id)
+        assertEquals(listOf(ZflStepKind.START, ZflStepKind.DELIVERY, ZflStepKind.CONTINUATION), trace.map { it.step.kind })
+        // the first step saves REQUESTED and emits nothing; the continuation saves AUTHORIZED and emits the command's event
+        assertEquals(listOf(emptyList(), listOf("PaymentReauthorized")), trace.drop(1).map { it.step.emits })
+        assertEquals(mapOf("Payment" to "FAILED→REQUESTED"), trace[1].step.diff)
+        assertEquals(mapOf("Payment" to "REQUESTED→AUTHORIZED"), trace[2].step.diff)
+        assertEquals("reauthorizePayment", trace[2].step.command)
+        // the state in between has work pending, so it is not at rest
+        val between = start.state(trace[1].state)!!
+        assertEquals(listOf("reauthorizePayment on Payment (REQUESTED)"), between.continuations)
+        assertTrue(!between.atRest)
+        assertEquals(emptyMap(), explore(chainZfl, zdl = chainZdl).semantics)
+    }
+
+    @Test
+    fun alternativesRunOneRowPerRunAndChainedRunsAllInOneStep() {
+        val alternatives = explore(chainZfl, Semantics(rowChaining = RowChaining.ALTERNATIVES), chainZdl)
+        assertEquals("REQUESTED", alternatives.starts.single().atRest.single().members["Payment"])
+        assertEquals(mapOf("rowChaining" to "alternatives"), alternatives.semantics)
+        val chained = explore(chainZfl, Semantics(rowChaining = RowChaining.CHAINED), chainZdl)
         assertEquals("AUTHORIZED", chained.starts.single().atRest.single().members["Payment"])
+        assertTrue(chained.starts.single().steps.none { it.kind == ZflStepKind.CONTINUATION })
         assertEquals(mapOf("rowChaining" to "chained"), chained.semantics)
+    }
+
+    @Test
+    fun aTimerCanFireBetweenTheRowsAndTheContinuationFindsTheMemberMovedOn() {
+        val zfl = chainZfl.replace(
+            "end { done: PaymentReauthorized }",
+            """
+            timer after Retry "1 minutes" do voidPayment {
+                service Shop.PaymentService
+                emits PaymentVoided
+            }
+            end {
+                done: PaymentReauthorized { Payment: AUTHORIZED }
+                voided: PaymentVoided { Payment: VOIDED }
+            }
+            """,
+        )
+        val start = explore(zfl, zdl = chainZdl, enabled = setOf("E5")).starts.single()
+        // the timer fires while the payment is in flight (REQUESTED), voids it, and the continuation finds it VOIDED
+        val interleaved = start.steps.filter { it.kind == ZflStepKind.TIMER }.filter { start.state(it.from)!!.continuations.isNotEmpty() }
+        assertTrue(interleaved.isNotEmpty())
+        assertTrue(interleaved.all { it.diff == mapOf("Payment" to "REQUESTED→VOIDED") })
+        val lost = start.findings.single { it.message.startsWith("the next row of reauthorizePayment found Payment in VOIDED") }
+        assertEquals(ZflStepKind.CONTINUATION, lost.trace.last().step.kind)
+        assertEquals(emptyList(), lost.trace.last().step.emits)
+        // without interleaving the payment ends AUTHORIZED, and the voided outcome never carries the command's event
+        assertTrue(start.atRest.any { it.members["Payment"] == "AUTHORIZED" })
+    }
+
+    @Test
+    fun theGraphJsonCarriesTheContinuationStateAndEdge() {
+        val start = explore(chainZfl, zdl = chainZdl).starts.single()
+        val graph = Json.parseToJsonElement(start.graphJson("RetryFlow")).jsonObject
+        val edges = graph["edges"]!!.jsonArray.map { it.jsonObject }
+        assertTrue(edges.any { it["kind"]!!.jsonPrimitive.content == "continuation" && it["command"]!!.jsonPrimitive.content == "reauthorizePayment" })
+        val nodes = graph["nodes"]!!.jsonArray.map { it.jsonObject }
+        assertTrue(nodes.any { "continuations" in it && !it["atRest"]!!.jsonPrimitive.content.toBoolean() })
+    }
+
+    @Test
+    fun aChainThatLoopsBackStopsAtTheRowsAlreadyRun() {
+        val zdl = chainZdl.replace(
+            "@transition(from: REQUESTED, to: AUTHORIZED)",
+            "@transition(from: REQUESTED, to: FAILED)",
+        )
+        val start = explore(chainZfl, zdl = zdl).starts.single()
+        // FAILED → REQUESTED → FAILED: each row runs once, the chain does not go round again
+        assertEquals("FAILED", start.atRest.single().members["Payment"])
+        assertEquals(1, start.steps.count { it.kind == ZflStepKind.CONTINUATION })
     }
 
     @Test
