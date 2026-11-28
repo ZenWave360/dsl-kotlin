@@ -1,0 +1,90 @@
+config {
+    version "0.0.0"
+}
+
+systems {
+
+    @zdl("../models/accounts-domain-model.zdl")
+    Accounts {
+        service AccountService for (Citizen, Consent) {
+            commands: requestAccountErasure, eraseAccount
+        }
+    }
+
+    @zdl("../models/bookings-domain-model.zdl")
+    Bookings {
+        service BookingRetentionService for (Booking, SlotOccupancy) {
+            commands: releaseAccountBookings, anonymizeExpiredBookings, eraseExpiredGuestContacts
+        }
+    }
+}
+
+/**
+ * Baja de una cuenta y retención de datos.
+ *
+ * Al darse de baja, se cancelan las reservas futuras del ciudadano y se anonimizan
+ * las pasadas. Además, el sistema anonimiza las reservas de todo el mundo pasado un
+ * plazo. Los indicadores se conservan, porque cuentan reservas anónimas.
+ */
+flow AccountErasureFlow {
+
+    /** El ciudadano pide la baja de su cuenta. */
+    @actor(Citizen)
+    start RequestAccountClosure {
+        citizenId String
+    }
+
+    /**
+     * Registra la petición y confirma al ciudadano en pantalla, porque después no
+     * quedará un correo al que escribir. Retira sus roles y sus asociaciones a clubes.
+     */
+    when RequestAccountClosure do requestAccountErasure {
+        service Accounts.AccountService
+        emits response AccountErasureRequested
+    }
+
+    /**
+     * Cancela las reservas futuras del ciudadano, también las hechas a nombre de un
+     * club, libera sus plazas y anonimiza las pasadas. No envía avisos.
+     */
+    when AccountErasureRequested do releaseAccountBookings {
+        service Bookings.BookingRetentionService
+        emits AccountBookingsReleased
+    }
+
+    /** Borra los datos personales de la cuenta, cuando ya nada los necesita. */
+    when AccountBookingsReleased do eraseAccount {
+        service Accounts.AccountService
+        emits AccountErased
+    }
+
+    /** Retención. Plazo configurable por concello, con 2 años por defecto. */
+    @actor(Scheduler)
+    @time("daily, for bookings older than the Municipality retention period")
+    start BookingRetentionExpired {
+        municipalityId String
+    }
+
+    when BookingRetentionExpired do anonymizeExpiredBookings {
+        service Bookings.BookingRetentionService
+        emits ExpiredBookingsAnonymized
+    }
+
+    /** Persona sin cuenta. Su nombre y teléfono se borran pasado un plazo configurable por concello. */
+    @actor(Scheduler)
+    @time("daily, for guest contacts past their retention period")
+    start GuestContactRetentionExpired {
+        municipalityId String
+    }
+
+    when GuestContactRetentionExpired do eraseExpiredGuestContacts {
+        service Bookings.BookingRetentionService
+        emits ExpiredGuestContactsErased
+    }
+
+    end {
+        accountErased: AccountErased
+        bookingsAnonymized: ExpiredBookingsAnonymized
+        guestContactsErased: ExpiredGuestContactsErased
+    }
+}

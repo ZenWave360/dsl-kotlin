@@ -1,0 +1,120 @@
+/**
+ * Concellos y su configuración.
+ *
+ * Borrador pendiente de revisar los flujos ZFL.
+ */
+config {
+    id "urn:gal.pistaaberta:municipalities"
+    version "0.1.0"
+    title "PistaAberta - Municipalities"
+    moduleBasePackage "gal.pistaaberta.municipalities"
+    persistence jpa
+    layout SimpleDomainProjectLayout
+
+    plugins {
+        /** Generates an OpenAPI 3.0 specification from this ZDL model. */
+        ZDLToOpenAPIPlugin {
+            idType integer
+            idTypeFormat int64
+            targetFile "src/main/resources/public/apis/municipalities-openapi.yml"
+        }
+    }
+}
+
+/** Concello. Administración local que ofrece instalaciones deportivas en un despliegue. */
+@aggregate
+entity Municipality {
+    /** Código INE del concello. */
+    code String required unique maxlength(5)
+    name String required maxlength(120)
+    active Boolean required
+    /** Reglas de reserva por defecto. Cada unidad reservable puede sobrescribirlas. */
+    bookingPolicy BookingPolicy required {
+        /** Antelación máxima para reservar, en días. */
+        maxAdvanceDays Integer required min(0)
+        /** Reservas activas por persona en este concello. */
+        maxActiveBookingsPerCitizen Integer required min(1)
+        /** Reservas activas a nombre de un club en este concello. */
+        maxActiveBookingsPerClub Integer required min(1)
+        /** Plazo para cancelar o modificar, en horas antes de la franja. */
+        cancellationDeadlineHours Integer required min(0)
+        /** Máximo de integrantes por reserva en unidades con aforo. */
+        maxPartySize Integer = 6 required min(1)
+    }
+    /** Meses hasta anonimizar una reserva. */
+    bookingRetentionMonths Integer = 24 required min(1)
+    /** Días hasta borrar los datos de una persona sin cuenta. Sin valor por defecto. */
+    guestContactRetentionDays Integer required min(1)
+}
+
+input MunicipalityInput {
+    code String required maxlength(5)
+    name String required maxlength(120)
+}
+
+input MunicipalityConfigurationInput {
+    bookingPolicy BookingPolicyInput required {
+        maxAdvanceDays Integer required min(0)
+        maxActiveBookingsPerCitizen Integer required min(1)
+        maxActiveBookingsPerClub Integer required min(1)
+        cancellationDeadlineHours Integer required min(0)
+        maxPartySize Integer required min(1)
+    }
+    bookingRetentionMonths Integer required min(1)
+    guestContactRetentionDays Integer required min(1)
+}
+
+/** Datos del concello en formatos abiertos, para que pueda llevárselos. */
+output MunicipalityDataExport {
+    municipalityId String
+    format DataExportFormat
+    generatedAt Instant
+    file Blob
+}
+
+input ExportMunicipalityDataInput {
+    format DataExportFormat required
+}
+
+enum DataExportFormat {
+    CSV(1)
+    JSON(2)
+}
+
+@rest("/municipalities")
+service MunicipalityService for (Municipality) {
+
+    /** Solo el administrador de plataforma. */
+    @post
+    createMunicipality(MunicipalityInput) Municipality withEvents MunicipalityCreated
+
+    /** Solo el administrador de plataforma. */
+    @put("/{id}")
+    updateMunicipality(id, MunicipalityInput) Municipality?
+
+    @get("/{id}")
+    getMunicipality(id) Municipality?
+
+    @get
+    listMunicipalities() Municipality[]
+
+    /** Solo el gestor municipal de este concello. */
+    @put("/{id}/configuration")
+    updateMunicipalityConfiguration(id, MunicipalityConfigurationInput) Municipality? withEvents MunicipalityConfigurationChanged
+
+    /** Solo el gestor municipal. Excluye los datos de otros concellos. */
+    @post("/{id}/exports")
+    @filedownload("file")
+    exportMunicipalityData(id, ExportMunicipalityDataInput) MunicipalityDataExport
+}
+
+event MunicipalityCreated {
+    municipalityId String
+    code String
+    name String
+}
+
+event MunicipalityConfigurationChanged {
+    municipalityId String
+    changedAt Instant
+}

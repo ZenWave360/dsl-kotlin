@@ -1,0 +1,195 @@
+config {
+    version "0.0.0"
+}
+
+systems {
+
+    @zdl("../models/bookings-domain-model.zdl")
+    Bookings {
+        service SlotBlockService for (SlotBlock, SlotOccupancy, PendingGuestCall) {
+            commands: previewSlotBlock, createSlotBlocks, findBookingsOutsideSlots, cancelBlockedBookings, recordPendingGuestCall, recordGuestCall
+        }
+    }
+
+    @zdl("../models/facilities-domain-model.zdl")
+    Facilities {
+        service FacilityCatalogService for (Facility, BookableUnit) {
+            commands: listBookableUnits
+        }
+        service SlotTemplateService for (SlotTemplate) {
+            commands: previewSlotTemplateChange, activateSlotTemplate
+        }
+    }
+
+    @zdl("../models/notifications-domain-model.zdl")
+    Notifications {
+        service NotificationService for (Notification) {
+            commands: sendBookingCancellation
+        }
+    }
+
+    @zdl("../models/analytics-domain-model.zdl")
+    Analytics {
+        service AnalyticsService for (BookingRecord) {
+            commands: recordBookingCancellation
+        }
+    }
+}
+
+/**
+ * Bloquear franjas.
+ *
+ * Reúne tres decisiones del concello que chocan con reservas existentes: un
+ * bloqueo, un bloqueo de festivos y un cambio de plantilla de franjas. Las tres
+ * siguen la misma regla: el gestor municipal ve las reservas afectadas, confirma,
+ * se cancelan con motivo y se avisa a cada persona.
+ *
+ * Un bloqueo ocupa toda la unidad reservable. La temporada fija de un club es un
+ * bloqueo recurrente a nombre del club.
+ *
+ * Una persona sin cuenta no recibe correo. Queda en una lista de llamadas
+ * pendientes para que el personal de instalación la llame.
+ */
+flow BlockSlotsFlow {
+
+    /** Bloqueo de una unidad, por un club, mantenimiento, evento o cierre. */
+    @actor(MunicipalManager)
+    start RequestSlotBlock {
+        unitId String
+        from LocalDateTime
+        to LocalDateTime
+        reason SlotBlockReason
+        /** Opcional. Días de la semana, para un bloqueo recurrente. */
+        recurrence Weekday[]
+        /** Opcional. Solo si el bloqueo es a nombre de un club. */
+        clubId String
+    }
+
+    /**
+     * Bloqueo de festivos. El gestor introduce las fechas y el alcance. No se
+     * guarda un calendario de festivos.
+     */
+    @actor(MunicipalManager)
+    start RequestHolidayBlock {
+        dates LocalDate[]
+        /** Opcional. Si no se indica, el alcance es todo el concello. */
+        facilityId String
+    }
+
+    /**
+     * Muestra al gestor las reservas afectadas. No cambia nada todavía. En un
+     * bloqueo de festivos, se calcula para cada unidad y fecha del alcance.
+     */
+    when RequestSlotBlock, RequestHolidayBlock do previewSlotBlock {
+        service Bookings.SlotBlockService
+        call listBookableUnits
+        response SlotBlockImpactPreview
+    }
+
+    /** Devuelve las unidades reservables del alcance elegido por el gestor. */
+    do listBookableUnits {
+        service Facilities.FacilityCatalogService
+        response BookableUnitsResult
+    }
+
+    /** El gestor municipal confirma el bloqueo tras ver las reservas afectadas. */
+    @actor(MunicipalManager)
+    start ConfirmSlotBlock {
+        /** Las mismas unidades, fechas y motivo de la vista previa. */
+        blocks SlotBlockRequest[]
+    }
+
+    /**
+     * Crea un bloqueo por unidad y fecha, y ocupa la franja entera. Desde este
+     * momento nadie puede reservar esas franjas. Si entró una reserva nueva después
+     * de la vista previa, también queda afectada.
+     */
+    when ConfirmSlotBlock do createSlotBlocks {
+        service Bookings.SlotBlockService
+        emits SlotsBlocked
+    }
+
+    /**
+     * Cambio de plantilla de franjas. Una plantilla en vigor no se edita: se activa
+     * otra con fecha de inicio. La vista previa muestra las reservas que quedan
+     * fuera de las nuevas franjas.
+     */
+    @actor(MunicipalManager)
+    start RequestSlotTemplateChange {
+        templateId String
+        validFrom LocalDate
+    }
+
+    when RequestSlotTemplateChange do previewSlotTemplateChange {
+        service Facilities.SlotTemplateService
+        call findBookingsOutsideSlots
+        response SlotTemplateImpactPreview
+    }
+
+    /** Busca las reservas confirmadas que no encajan en las nuevas franjas. */
+    do findBookingsOutsideSlots {
+        service Bookings.SlotBlockService
+        response BookingsOutsideSlotsResult
+    }
+
+    /** El gestor municipal confirma el cambio tras ver las reservas afectadas. */
+    @actor(MunicipalManager)
+    start ConfirmSlotTemplateChange {
+        templateId String
+        validFrom LocalDate
+    }
+
+    when ConfirmSlotTemplateChange do activateSlotTemplate {
+        service Facilities.SlotTemplateService
+        emits SlotTemplateActivated
+    }
+
+    /**
+     * Cancela con motivo las reservas afectadas, una a una. Cada una emite su
+     * cancelación. Es una decisión del concello, así que no aplica el plazo de
+     * cancelación.
+     */
+    when SlotsBlocked, SlotTemplateActivated do cancelBlockedBookings {
+        service Bookings.SlotBlockService
+        emits BookingCancelled
+    }
+
+    /**
+     * Aviso de cancelación por correo, con el motivo. A una persona sin cuenta hay
+     * que llamarla. Si el correo falla, la cancelación se mantiene.
+     */
+    when BookingCancelled do sendBookingCancellation {
+        service Notifications.NotificationService
+        @outcome(sent)
+        emits NotificationSent
+        @outcome("no-account")
+        emits GuestCallRequired
+        @failure @outcome(failed)
+        emits NotificationFailed
+    }
+
+    /** Indicadores. Registra la cancelación y libera la ocupación contada. */
+    when BookingCancelled do recordBookingCancellation {
+        service Analytics.AnalyticsService
+        emits BookingCancellationRecorded
+    }
+
+    /** Llamada pendiente. Añade a la persona sin cuenta a la lista del personal. */
+    when GuestCallRequired do recordPendingGuestCall {
+        service Bookings.SlotBlockService
+        emits PendingGuestCallRecorded
+    }
+
+    /** El personal de instalación anota que ya ha llamado a esa persona. */
+    @actor(FacilityStaff)
+    when PendingGuestCallRecorded do recordGuestCall {
+        service Bookings.SlotBlockService
+        emits GuestCallCompleted
+    }
+
+    end {
+        notified: NotificationSent
+        guestNotified: GuestCallCompleted
+        cancelledWithoutNotice: NotificationFailed
+    }
+}

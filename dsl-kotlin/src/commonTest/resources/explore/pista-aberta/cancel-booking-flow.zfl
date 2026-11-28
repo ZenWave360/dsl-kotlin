@@ -1,0 +1,98 @@
+config {
+    version "0.0.0"
+}
+
+systems {
+
+    @zdl("../models/bookings-domain-model.zdl")
+    Bookings {
+        service BookingService for (Booking) {
+            commands: cancelBooking
+        }
+    }
+
+    @zdl("../models/notifications-domain-model.zdl")
+    Notifications {
+        service NotificationService for (Notification) {
+            commands: sendBookingCancellation
+        }
+    }
+
+    @zdl("../models/analytics-domain-model.zdl")
+    Analytics {
+        service AnalyticsService for (BookingRecord) {
+            commands: recordBookingCancellation
+        }
+    }
+}
+
+/**
+ * Cancelar una reserva.
+ *
+ * Cancelar afecta a toda la reserva y libera sus plazas. Reducir integrantes es
+ * una modificación, en ModifyBookingFlow.
+ *
+ * Aquí solo cancelan el titular o el personal. Las cancelaciones que provoca el
+ * concello están en BlockSlotsFlow y las de una baja en AccountErasureFlow.
+ */
+flow CancelBookingFlow {
+
+    /**
+     * Cancelación online. El ciudadano solo puede hacerla hasta el plazo de
+     * cancelación de las reglas de reserva.
+     */
+    @actor(Citizen)
+    start RequestBookingCancellation {
+        bookingId String
+    }
+
+    /**
+     * Cancelación atendida. El personal de instalación puede hacerla también
+     * después del plazo de cancelación.
+     */
+    @actor(FacilityStaff)
+    start RequestAssistedBookingCancellation {
+        bookingId String
+        /** Opcional. Motivo que anota el personal. */
+        reason String
+    }
+
+    /**
+     * Pasa la reserva a cancelada y libera sus plazas en la ocupación de franja, en
+     * una sola transacción. Solo se cancela una reserva confirmada.
+     */
+    when RequestBookingCancellation, RequestAssistedBookingCancellation do cancelBooking {
+        service Bookings.BookingService
+        @outcome(cancelled)
+        emits response BookingCancelled
+        @outcome(rejected)
+        response BookingCancellationRejected
+    }
+
+    /**
+     * Aviso de cancelación por correo. Una persona sin cuenta no recibe aviso,
+     * porque ella misma ha pedido la cancelación al personal. Si el correo falla,
+     * la cancelación se mantiene.
+     */
+    when BookingCancelled do sendBookingCancellation {
+        service Notifications.NotificationService
+        @outcome(sent)
+        emits NotificationSent
+        @outcome("no-account")
+        emits NotificationSkipped
+        @failure @outcome(failed)
+        emits NotificationFailed
+    }
+
+    /** Indicadores. Registra la cancelación y libera la ocupación contada. */
+    when BookingCancelled do recordBookingCancellation {
+        service Analytics.AnalyticsService
+        emits BookingCancellationRecorded
+    }
+
+    end {
+        completed: NotificationSent, NotificationSkipped
+        cancelledWithoutNotice: NotificationFailed
+        rejected: BookingCancellationRejected
+    }
+}

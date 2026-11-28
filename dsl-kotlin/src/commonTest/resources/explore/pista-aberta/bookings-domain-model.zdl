@@ -1,0 +1,651 @@
+/**
+ * Reservas, bloqueos y ocupación de franjas.
+ *
+ * Borrador pendiente de revisar los flujos ZFL.
+ */
+config {
+    id "urn:gal.pistaaberta:bookings"
+    version "0.1.0"
+    title "PistaAberta - Bookings"
+    moduleBasePackage "gal.pistaaberta.bookings"
+    persistence jpa
+    layout CleanHexagonalProjectLayout
+
+    plugins {
+        /** Generates an OpenAPI 3.0 specification from this ZDL model. */
+        ZDLToOpenAPIPlugin {
+            idType integer
+            idTypeFormat int64
+            targetFile "src/main/resources/public/apis/bookings-openapi.yml"
+        }
+    }
+}
+
+apis {
+    zdl client FacilitiesZdl "./facilities-domain-model.zdl"
+    zdl client AccountsZdl "./accounts-domain-model.zdl"
+    zdl client NotificationsZdl "./notifications-domain-model.zdl"
+}
+
+/**
+ * Reserva. Ocupación de una franja de una unidad reservable. Se confirma al instante,
+ * sin aprobación ni pago. El titular es un ciudadano o una persona sin cuenta.
+ */
+@aggregate
+@lifecycle(field: status, initial: CONFIRMED)
+entity Booking {
+    municipalityId String required
+    facilityId String required
+    unitId String required
+    startsAt LocalDateTime required
+    endsAt LocalDateTime required
+    status BookingStatus required
+    channel BookingChannel required
+    /** Vacío si el titular no tiene cuenta, y tras anonimizar. */
+    citizenId String
+    /** Persona sin cuenta. Se borra pasado el plazo configurado por el concello. */
+    guestContact GuestContact {
+        name String maxlength(120)
+        phone String maxlength(20)
+    }
+    /** Vacío si no se reserva a nombre de un club. */
+    clubId String
+    /** Integrantes. Solo el número, sin datos de los acompañantes. En uso exclusivo es 1. */
+    partySize Integer = 1 required min(1)
+    /** Versión de las normas de uso aceptada, o comunicada por el personal. */
+    usageRulesVersion Integer required
+    /**
+     * Declarado por el ciudadano en su cuenta. Lo deduce bookSlot: el concello de empadronamiento de la cuenta es el
+     * de la franja. Vacío si el titular no tiene cuenta. Solo para el indicador de vecinos y foráneos.
+     */
+    residentDeclared Boolean
+    confirmedAt Instant required
+    cancelledAt Instant
+    cancellationReason BookingCancellationReason
+    /** Motivo que anota el personal o el gestor. */
+    cancellationNote String maxlength(255)
+    completedAt Instant
+    noShowMarkedAt Instant
+    anonymizedAt Instant
+}
+
+policies (Booking) {
+    noBookingWithoutSeats "Reserva. No se reserva si no quedan plazas en la franja."
+    oneSlotPerBooking "Reserva. Ocupa exactamente una franja."
+    sameFacilityOnModify "Reserva. Modificar conserva la reserva dentro de la misma instalación."
+    deadlineForCitizens "Reserva. El ciudadano cancela o modifica hasta el plazo configurado. Después solo puede el personal."
+    noShowWindow "No presentada. El personal la marca durante las 24 horas siguientes al final de la franja, sin sanción automática."
+}
+
+enum BookingStatus {
+    /** Confirmada. */
+    CONFIRMED(1)
+    /** Cancelada. */
+    CANCELLED(2)
+    /** Completada. Terminó la franja y no consta que faltara nadie. */
+    COMPLETED(3)
+    /** No presentada. */
+    NO_SHOW(4)
+}
+
+enum BookingChannel {
+    ONLINE(1)
+    ASSISTED(2)
+}
+
+enum BookingCancellationReason {
+    HOLDER_REQUEST(1)
+    STAFF_REQUEST(2)
+    SLOT_BLOCKED(3)
+    TEMPLATE_CHANGED(4)
+    ACCOUNT_ERASED(5)
+}
+
+/**
+ * Ocupación de franja. Plazas ocupadas de una unidad en una franja concreta. Impide
+ * superar el aforo, con concurrencia optimista sobre la versión del agregado.
+ */
+@aggregate
+entity SlotOccupancy {
+    /** Unidad y hora de inicio. Sustituye a una unicidad compuesta. */
+    slotKey String required unique maxlength(80)
+    municipalityId String required
+    unitId String required
+    startsAt LocalDateTime required
+    capacity Integer required min(1)
+    occupiedSeats Integer = 0 required min(0)
+    /** Si hay un bloqueo, la franja no admite reservas sea cual sea el aforo. */
+    blocked Boolean required
+}
+
+/** Bloqueo. Ocupación de toda una unidad creada por el concello. */
+@aggregate
+entity SlotBlock {
+    municipalityId String required
+    unitId String required
+    startsAt LocalDateTime required
+    endsAt LocalDateTime required
+    reason SlotBlockReason required
+    /** Solo si el bloqueo es a nombre de un club. */
+    clubId String
+    note String maxlength(255)
+    createdAt Instant required
+}
+
+policies (SlotBlock) {
+    blockTakesWholeUnit "Bloqueo. Ocupa toda la unidad reservable."
+    blockCancelsBookings "Bloqueo. El gestor ve las reservas afectadas, confirma, se cancelan con motivo y se avisa a cada persona."
+}
+
+enum SlotBlockReason {
+    CLUB(1)
+    MAINTENANCE(2)
+    EVENT(3)
+    CLOSURE(4)
+    HOLIDAY(5)
+}
+
+/** Llamada pendiente. Aviso por teléfono a una persona sin cuenta. */
+@aggregate
+@lifecycle(field: status, initial: PENDING)
+entity PendingGuestCall {
+    municipalityId String required
+    facilityId String required
+    bookingId String required
+    /** Se borran con los datos de la persona sin cuenta. */
+    guestName String maxlength(120)
+    guestPhone String maxlength(20)
+    reason BookingCancellationReason required
+    status PendingGuestCallStatus required
+    createdAt Instant required
+    completedAt Instant
+}
+
+enum PendingGuestCallStatus {
+    PENDING(1)
+    COMPLETED(2)
+}
+
+input BookSlotInput {
+    unitId String required
+    startsAt LocalDateTime required
+    channel BookingChannel required
+    /** En el canal atendido, vacío si el titular no tiene cuenta. */
+    citizenId String
+    /** Solo en el canal atendido, si el titular no tiene cuenta. */
+    guestContact GuestContactInput {
+        name String required maxlength(120)
+        phone String required maxlength(20)
+    }
+    clubId String
+    partySize Integer min(1)
+    acceptedUsageRulesVersion Integer required
+}
+
+input ModifyBookingInput {
+    unitId String required
+    startsAt LocalDateTime required
+    channel BookingChannel required
+    partySize Integer min(1)
+    /** Solo si las normas de uso aplicables no son las ya aceptadas. */
+    acceptedUsageRulesVersion Integer
+}
+
+input CancelBookingInput {
+    channel BookingChannel required
+    note String maxlength(255)
+}
+
+enum BookSlotOutcome {
+    CONFIRMED(1)
+    REJECTED(2)
+    SLOT_FULL(3)
+    NOT_BOOKABLE(4)
+}
+
+enum BookingRejectionReason {
+    HOLDER_NOT_ELIGIBLE(1)
+    MAX_ADVANCE_EXCEEDED(2)
+    MAX_ACTIVE_BOOKINGS_REACHED(3)
+    MAX_PARTY_SIZE_EXCEEDED(4)
+    USAGE_RULES_NOT_ACCEPTED(5)
+}
+
+enum BookingModificationRejectionReason {
+    BOOKING_NOT_CONFIRMED(1)
+    DEADLINE_PASSED(2)
+    OTHER_FACILITY(3)
+    SLOT_NOT_BOOKABLE(4)
+    MAX_ADVANCE_EXCEEDED(5)
+    MAX_PARTY_SIZE_EXCEEDED(6)
+    USAGE_RULES_NOT_ACCEPTED(7)
+}
+
+enum BookingCancellationRejectionReason {
+    BOOKING_NOT_CONFIRMED(1)
+    DEADLINE_PASSED(2)
+}
+
+output BookingRejected {
+    unitId String
+    startsAt LocalDateTime
+    reason BookingRejectionReason
+}
+
+/** La franja no se puede reservar. Lo responde facilities al pedir las condiciones de la reserva. */
+output SlotNotBookable {
+    unitId String
+    startsAt LocalDateTime
+    reason SlotNotBookableReason
+}
+
+enum SlotNotBookableReason {
+    UNIT_NOT_FOUND(1)
+    UNIT_INACTIVE(2)
+    NO_SUCH_SLOT(3)
+}
+
+output SlotFull {
+    unitId String
+    startsAt LocalDateTime
+    availableSeats Integer
+}
+
+/**
+ * Agrupa las respuestas de bookSlot, porque ZDL no tiene un tipo de retorno alternativo.
+ * Según outcome, solo tiene valor el campo correspondiente.
+ */
+output BookSlotResult {
+    outcome BookSlotOutcome required
+    booking Booking
+    rejected BookingRejected
+    slotFull SlotFull
+    notBookable SlotNotBookable
+}
+
+output BookingModificationRejected {
+    bookingId String
+    reason BookingModificationRejectionReason
+}
+
+/**
+ * Agrupa las respuestas de modifyBooking. La reserva original sigue intacta salvo que
+ * outcome sea CONFIRMED.
+ */
+output ModifyBookingResult {
+    outcome BookSlotOutcome required
+    booking Booking
+    rejected BookingModificationRejected
+    slotFull SlotFull
+}
+
+output BookingCancellationRejected {
+    bookingId String
+    reason BookingCancellationRejectionReason
+}
+
+enum CancelBookingOutcome {
+    CANCELLED(1)
+    REJECTED(2)
+}
+
+/** Agrupa las respuestas de cancelBooking. */
+output CancelBookingResult {
+    outcome CancelBookingOutcome required
+    booking Booking
+    rejected BookingCancellationRejected
+}
+
+output NoShowRejected {
+    bookingId String
+    reason NoShowRejectionReason
+}
+
+enum NoShowRejectionReason {
+    BOOKING_NOT_COMPLETED(1)
+    WINDOW_CLOSED(2)
+}
+
+enum MarkBookingNoShowOutcome {
+    MARKED(1)
+    REJECTED(2)
+}
+
+/** Agrupa las respuestas de markBookingNoShow. */
+output MarkBookingNoShowResult {
+    outcome MarkBookingNoShowOutcome required
+    booking Booking
+    rejected NoShowRejected
+}
+
+input ListBookingsInput {
+    /** Historial de un ciudadano. */
+    citizenId String
+    /** Reservas del día de una instalación, para el personal. */
+    facilityId String
+    date LocalDate
+}
+
+input SlotAvailabilityInput {
+    unitId String required
+    from LocalDate required
+    to LocalDate required
+}
+
+/** Consulta pública de franjas libres de una unidad. */
+output SlotAvailability {
+    unitId String
+    startsAt LocalDateTime
+    endsAt LocalDateTime
+    availableSeats Integer
+    blocked Boolean
+}
+
+input OccupySeatsInput {
+    unitId String required
+    startsAt LocalDateTime required
+    capacity Integer required min(1)
+    seats Integer required min(1)
+}
+
+input ReleaseSeatsInput {
+    unitId String required
+    startsAt LocalDateTime required
+    seats Integer required min(1)
+}
+
+enum OccupySeatsOutcome {
+    OCCUPIED(1)
+    FULL(2)
+}
+
+/** Agrupa las respuestas de occupySeats. */
+output OccupySeatsResult {
+    outcome OccupySeatsOutcome required
+    occupancy SlotOccupancy
+    slotFull SlotFull
+}
+
+/**
+ * Ocupación de franja. Sus comandos se llaman desde BookingService en la misma
+ * transacción que la reserva.
+ */
+@rest("/slot-occupancies")
+service SlotOccupancyService for (SlotOccupancy) {
+
+    /** Al crear la ocupación de una franja, toma el concello de la unidad (P-04). */
+    @policy(noBookingWithoutSeats)
+    @calls(zdl: FacilitiesZdl, command: FacilityCatalogService.getBookableUnit)
+    occupySeats(OccupySeatsInput) OccupySeatsResult
+
+    releaseSeats(ReleaseSeatsInput) SlotOccupancy
+
+    @post("/availability")
+    getSlotAvailability(SlotAvailabilityInput) SlotAvailability[]
+}
+
+@rest("/bookings")
+service BookingService for (Booking) {
+
+    @post
+    @transition(to: CONFIRMED)
+    @policy(oneSlotPerBooking)
+    @calls(zdl: FacilitiesZdl, command: FacilityCatalogService.getBookingTerms)
+    @calls(zdl: AccountsZdl, command: AccountService.checkBookingHolder)
+    @calls(command: SlotOccupancyService.occupySeats)
+    bookSlot(BookSlotInput) BookSlotResult withEvents BookingConfirmed
+
+    @put("/{id}")
+    @transition(from: CONFIRMED, to: CONFIRMED)
+    @policy(sameFacilityOnModify)
+    @policy(deadlineForCitizens)
+    @calls(zdl: FacilitiesZdl, command: FacilityCatalogService.getBookingTerms)
+    @calls(command: SlotOccupancyService.occupySeats)
+    @calls(command: SlotOccupancyService.releaseSeats)
+    modifyBooking(id, ModifyBookingInput) ModifyBookingResult withEvents BookingModified
+
+    @post("/{id}/cancellations")
+    @transition(from: CONFIRMED, to: CANCELLED)
+    @policy(deadlineForCitizens)
+    @calls(command: SlotOccupancyService.releaseSeats)
+    cancelBooking(id, CancelBookingInput) CancelBookingResult withEvents BookingCancelled
+
+    @timer(api: SchedulerApi, channel: "booking-slot-ended-event-v1")
+    @transition(from: CONFIRMED, to: COMPLETED)
+    completeBooking(id) Booking withEvents BookingCompleted
+
+    @post("/{id}/no-shows")
+    @transition(from: COMPLETED, to: NO_SHOW)
+    @policy(noShowWindow)
+    markBookingNoShow(id) MarkBookingNoShowResult withEvents BookingMarkedNoShow
+
+    @get("/{id}")
+    getBooking(id) Booking?
+
+    @post("/searches")
+    listBookings(ListBookingsInput) Booking[]
+}
+
+input SlotBlockRequest {
+    unitId String required
+    startsAt LocalDateTime required
+    endsAt LocalDateTime required
+    reason SlotBlockReason required
+    clubId String
+    note String maxlength(255)
+}
+
+input PreviewSlotBlockInput {
+    municipalityId String required
+    /** Bloqueo de una unidad. */
+    block SlotBlockRequest
+    /** Días de la semana, para un bloqueo recurrente. Texto hasta decidir el tipo compartido. */
+    recurrence String[]
+    /** Bloqueo de festivos. */
+    holidayDates LocalDate[]
+    /** Alcance de un bloqueo de festivos. Vacío para todo el concello. */
+    facilityId String
+}
+
+output SlotBlockImpactPreview {
+    /** Un bloqueo por unidad y fecha, para confirmarlos tal cual. */
+    blocks SlotBlockPreviewLine[] {
+        unitId String
+        startsAt LocalDateTime
+        endsAt LocalDateTime
+    }
+    affectedBookings AffectedBookingLine[] {
+        bookingId String
+        unitId String
+        startsAt LocalDateTime
+        /** Si es verdadero, habrá que llamar a esa persona. */
+        guest Boolean
+    }
+}
+
+input CreateSlotBlocksInput {
+    blocks SlotBlockRequest[] required minlength(1)
+}
+
+input FindBookingsOutsideSlotsInput {
+    templateId String required
+    validFrom LocalDate required
+}
+
+output BookingsOutsideSlotsResult {
+    bookings BookingOutsideSlots[] {
+        bookingId String
+        unitId String
+        startsAt LocalDateTime
+    }
+}
+
+input CancelBlockedBookingsInput {
+    municipalityId String required
+    /** Solo si viene de un bloqueo. */
+    slotBlockIds String[]
+    /** Solo si viene de un cambio de plantilla de franjas. */
+    templateId String
+}
+
+input RecordPendingGuestCallInput {
+    bookingId String required
+    reason BookingCancellationReason required
+}
+
+input ListPendingGuestCallsInput {
+    facilityId String required
+}
+
+@rest("/slot-blocks")
+service SlotBlockService for (SlotBlock, SlotOccupancy, PendingGuestCall) {
+
+    /** Muestra al gestor las reservas afectadas. No cambia nada. */
+    @post("/previews")
+    @policy(blockCancelsBookings)
+    @calls(zdl: FacilitiesZdl, command: FacilityCatalogService.listBookableUnits)
+    previewSlotBlock(PreviewSlotBlockInput) SlotBlockImpactPreview
+
+    @post
+    @policy(blockTakesWholeUnit)
+    createSlotBlocks(CreateSlotBlocksInput) SlotBlock[] withEvents SlotsBlocked
+
+    /** Quita un bloqueo. Las reservas ya canceladas no vuelven. */
+    @entityForId(SlotBlock)
+    @delete("/{id}")
+    removeSlotBlock(id) withEvents SlotBlockRemoved
+
+    /** Llamada desde facilities para ver el efecto de un cambio de plantilla. */
+    findBookingsOutsideSlots(FindBookingsOutsideSlotsInput) BookingsOutsideSlotsResult
+
+    @listener(event: SlotsBlocked)
+    @listener(zdl: FacilitiesZdl, event: SlotTemplateActivated)
+    @policy(blockCancelsBookings)
+    cancelBlockedBookings(CancelBlockedBookingsInput) Booking[] withEvents BookingCancelled
+
+    @listener(zdl: NotificationsZdl, event: GuestCallRequired)
+    @transition(to: PENDING)
+    recordPendingGuestCall(RecordPendingGuestCallInput) PendingGuestCall withEvents PendingGuestCallRecorded
+
+    @post("/pending-guest-calls/{id}/completions")
+    @transition(from: PENDING, to: COMPLETED)
+    recordGuestCall(id) PendingGuestCall withEvents GuestCallCompleted
+
+    @post("/pending-guest-calls/searches")
+    listPendingGuestCalls(ListPendingGuestCallsInput) PendingGuestCall[]
+}
+
+input ReleaseAccountBookingsInput {
+    citizenId String required
+}
+
+input RetentionInput {
+    municipalityId String required
+}
+
+service BookingRetentionService for (Booking, SlotOccupancy) {
+
+    /** Cancela las reservas futuras, libera sus plazas y anonimiza las pasadas. No envía avisos. */
+    @listener(zdl: AccountsZdl, event: AccountErasureRequested)
+    releaseAccountBookings(ReleaseAccountBookingsInput) withEvents AccountBookingsReleased
+
+    @timer(api: SchedulerApi, channel: "booking-retention-expired-event-v1")
+    anonymizeExpiredBookings(RetentionInput) withEvents ExpiredBookingsAnonymized
+
+    @timer(api: SchedulerApi, channel: "guest-contact-retention-expired-event-v1")
+    eraseExpiredGuestContacts(RetentionInput) withEvents ExpiredGuestContactsErased
+}
+
+event BookingConfirmed {
+    bookingId String
+    municipalityId String
+    facilityId String
+    unitId String
+    startsAt LocalDateTime
+    endsAt LocalDateTime
+    channel BookingChannel
+    partySize Integer
+    /** Vacío si el titular no tiene cuenta. */
+    citizenId String
+    clubId String
+    residentDeclared Boolean
+    confirmedAt Instant
+}
+
+event BookingModified {
+    bookingId String
+    municipalityId String
+    facilityId String
+    unitId String
+    startsAt LocalDateTime
+    endsAt LocalDateTime
+    previousUnitId String
+    previousStartsAt LocalDateTime
+    partySize Integer
+    citizenId String
+}
+
+event BookingCancelled {
+    bookingId String
+    municipalityId String
+    facilityId String
+    unitId String
+    startsAt LocalDateTime
+    citizenId String
+    /** Si es verdadero, no hay a quien escribir y BlockSlotsFlow pide una llamada. */
+    guest Boolean
+    reason BookingCancellationReason
+    note String
+    cancelledAt Instant
+}
+
+event BookingCompleted {
+    bookingId String
+    municipalityId String
+    unitId String
+    completedAt Instant
+}
+
+event BookingMarkedNoShow {
+    bookingId String
+    municipalityId String
+    unitId String
+    markedAt Instant
+}
+
+event SlotsBlocked {
+    municipalityId String
+    slotBlockIds String[]
+}
+
+event SlotBlockRemoved {
+    slotBlockId String
+    municipalityId String
+}
+
+event PendingGuestCallRecorded {
+    pendingGuestCallId String
+    municipalityId String
+    facilityId String
+    bookingId String
+}
+
+event GuestCallCompleted {
+    pendingGuestCallId String
+    bookingId String
+    completedAt Instant
+}
+
+event AccountBookingsReleased {
+    citizenId String
+}
+
+event ExpiredBookingsAnonymized {
+    municipalityId String
+    count Integer
+}
+
+event ExpiredGuestContactsErased {
+    municipalityId String
+    count Integer
+}
