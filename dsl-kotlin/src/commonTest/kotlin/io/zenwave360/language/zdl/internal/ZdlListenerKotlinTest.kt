@@ -493,6 +493,14 @@ class ZdlListenerKotlinTest {
     }
 
     @Test
+    fun parseZdl_PatternKeepsWholeRegex() {
+        val model = ZdlParser().parseModel("entity Customer {\n  email String pattern(/^[a-z]+@[a-z]+\\.[a-z]{2,4}\$/)\n}\n")
+        // only the / delimiters are removed, the trailing $ is kept
+        assertEquals("^[a-z]+@[a-z]+\\.[a-z]{2,4}\$",
+            JSONPath.get(model, "\$.entities.Customer.fields.email.validations.pattern.value"))
+    }
+
+    @Test
     fun parseZdl_NestedId_Inputs_Outputs() {
         val model = parseZdl("nested-input-output-model.zdl")
         // println(model)
