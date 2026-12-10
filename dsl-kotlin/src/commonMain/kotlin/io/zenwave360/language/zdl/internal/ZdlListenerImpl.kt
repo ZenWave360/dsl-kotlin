@@ -375,7 +375,7 @@ class ZdlListenerImpl : ZdlBaseListener() {
             var value: Any? = first(getText(v.field_validation_value()), "")
             if ("pattern" == name && value != null) {
                 val s = value as String
-                value = s.substring(1, s.length - 2)
+                value = s.substring(1, s.length - 1)
             }
             validations.with(name, mapOf("name" to name, "value" to value))
         }
