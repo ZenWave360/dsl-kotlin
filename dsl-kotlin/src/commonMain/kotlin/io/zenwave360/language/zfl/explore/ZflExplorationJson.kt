@@ -104,6 +104,7 @@ internal object ZflExplorationJson {
         putJsonArray("emits") { step.emits.forEach { add(it) } }
         put("diff", strings(step.diff))
         if (step.assumed.isNotEmpty()) putJsonArray("assumed") { step.assumed.forEach { add(it) } }
+        if (step.outcomes.isNotEmpty()) putJsonArray("outcomes") { step.outcomes.forEach { add(it) } }
         putJsonArray("flowNodes") { step.flowNodes.forEach { add(it) } }
         putJsonArray("flowEdges") { step.flowEdges.forEach { add(it) } }
     }
@@ -130,6 +131,7 @@ internal object ZflExplorationJson {
         step.line?.let { put("line", it) }
         putJsonArray("emits") { step.emits.forEach { add(it) } }
         if (step.assumed.isNotEmpty()) putJsonArray("assumed") { step.assumed.forEach { add(it) } }
+        if (step.outcomes.isNotEmpty()) putJsonArray("outcomes") { step.outcomes.forEach { add(it) } }
     }
 
     private fun strings(map: Map<String, String>): JsonObject = JsonObject(map.mapValues { JsonPrimitive(it.value) })

@@ -606,7 +606,7 @@ class ZflFlowExplorer(
         private fun leaves(option: SequenceRunOutcome, ring: Set<String>): Boolean =
             option.events.none { event -> runner.consumersOf(event).any { it.command in ring } } && option.runs.drop(1).none { it.command in ring }
 
-        private fun ZflExploredStep.signature() = listOf(kind, command, timer, trigger, emits, assumed, diff, flowNodes).joinToString("|")
+        private fun ZflExploredStep.signature() = listOf(kind, command, timer, trigger, emits, assumed, outcomes, diff, flowNodes).joinToString("|")
 
         /** The runs of a step that did their work and went on: not silent, not under a silent one, not a caller of a silent one. */
         private fun keptRuns(option: SequenceRunOutcome, branch: Branch): List<Int> {
@@ -658,7 +658,8 @@ class ZflFlowExplorer(
             val diff = names.indices.filter { from.members[it] != to.members[it] }
                 .associate { names[it] to render(from.members[it], tracked[it]) + "→" + render(to.members[it], tracked[it]) }
             val (nodes, edges) = flowIds(command, trigger, runs, emittedRuns, consumer?.policy)
-            return ZflExploredStep("", "", kind, command, trigger, line, emits, assumed.distinct(), diff, nodes, edges, timer, found.distinct())
+            val (outcomes, assumptions) = assumed.distinct().partition { it.startsWith(OUTCOME_NOTE) }
+            return ZflExploredStep("", "", kind, command, trigger, line, emits, assumptions, diff, nodes, edges, timer, found.distinct(), outcomes.map { it.removePrefix(OUTCOME_NOTE) })
         }
 
         // ---- lifecycle effects
@@ -741,7 +742,7 @@ class ZflFlowExplorer(
         }
 
         /** [used] are the rows run when others follow in later steps (spec:dsl-kotlin/flow-explorer#fx-g9); null when this is the last. */
-        private class Target(val state: String, val assumption: String?, val used: List<String>? = null)
+        private class Target(val state: String, val assumption: String?, val used: List<String>? = null, val outcome: String? = null)
 
         private fun applyRun(branch: Branch, run: SequenceRun, runIndex: Int, line: Int?): List<Branch> {
             val (member, transitions) = lifecycles.transitions(run.command) ?: return listOf(branch)
@@ -763,13 +764,15 @@ class ZflFlowExplorer(
                 val targets = targetsFor(state, transitions, run, member, name, allowOverwrite = true)
                 if (targets == null) {
                     declaredRejection(state, transitions.first().outcomes)?.takeIf { semantics.outsideFromSyntax == OutsideFromSyntax.OUTCOMES }?.let { rejection ->
-                        return listOf(with(current, listOf("rejected: ${run.command} on $name in $state${rejection.error?.let { " ($it)" }.orEmpty()}, declared"), silent = true))
+                        // its events are emitted when the flow's branch emits them; otherwise the run does nothing (spec:dsl-kotlin/command-outcomes#co-r10)
+                        val emits = run.events.isNotEmpty() && rejection.events.containsAll(run.events)
+                        return listOf(with(current, listOf("rejected: ${run.command} on $name in $state${rejection.error?.let { " ($it)" }.orEmpty()}, declared", OUTCOME_NOTE + outcomeLabel(run.command, rejection)), silent = !emits))
                     }
                     val creatingOnly = transitions.all { it.creating }
                     val label = if (creatingOnly) "createWhenExists" else "outsideFrom"
                     return listOf(with(current, listOf("$label: ${run.command} on $name in $state; no state change, no event"), silent = true, found = if (creatingOnly) null else outside(state, transitions)))
                 }
-                return targets.map { with(listOf(it.state), listOfNotNull(it.assumption), pending = it.used) }
+                return targets.map { with(listOf(it.state), listOfNotNull(it.assumption, it.outcome?.let { o -> OUTCOME_NOTE + o }), pending = it.used) }
             }
 
             // a `[]` member: a creating row adds an instance, any other applies to every instance in one of its `from` states
@@ -781,7 +784,9 @@ class ZflFlowExplorer(
                 val rejections = current.map { declaredRejection(it, transitions.first().outcomes) }
                 if (current.isNotEmpty() && rejections.all { it != null } && semantics.outsideFromSyntax == OutsideFromSyntax.OUTCOMES) {
                     val errors = rejections.mapNotNull { it?.error }.distinct().joinToString(", ")
-                    return listOf(with(current, listOf("rejected: ${run.command} on a $name in $where${if (errors.isEmpty()) "" else " ($errors)"}, declared"), silent = true))
+                    val emits = run.events.isNotEmpty() && rejections.all { it!!.events.containsAll(run.events) }
+                    val labels = rejections.map { OUTCOME_NOTE + outcomeLabel(run.command, it!!) }.distinct()
+                    return listOf(with(current, listOf("rejected: ${run.command} on a $name in $where${if (errors.isEmpty()) "" else " ($errors)"}, declared") + labels, silent = !emits))
                 }
                 return listOf(with(current, listOf("outsideFrom: ${run.command} on a $name in $where; no state change, no event"), silent = true, found = outside(if (current.isEmpty()) NONE else where, transitions)))
             }
@@ -800,7 +805,7 @@ class ZflFlowExplorer(
                 val picked = listOfNotNull(created?.let(::pick)) + moved.mapNotNull { it?.let(::pick) }
                 val instances = current.mapIndexed { i, state -> moved[i]?.let { pick(it).state } ?: state } + listOfNotNull(created?.let { pick(it).state })
                 val pending = picked.mapNotNull { it.used }.flatten().distinct().takeIf { picked.any { target -> target.used != null } }
-                Triple(instances.sorted(), picked.mapNotNull { it.assumption }, pending)
+                Triple(instances.sorted(), picked.mapNotNull { it.assumption } + picked.mapNotNull { it.outcome?.let { o -> OUTCOME_NOTE + o } }.distinct(), pending)
             }
         }
 
@@ -852,7 +857,7 @@ class ZflFlowExplorer(
                 val taken = takenRows(rows, target.state)
                 taken.forEach { usedRows += it.path }
                 val used = (usedBefore + taken.map { it.path }).distinct()
-                if (semantics.rowChaining == RowChaining.STEPS && transitions.any { !it.creating && it.path !in used && target.state in it.from }) Target(target.state, target.assumption, used)
+                if (semantics.rowChaining == RowChaining.STEPS && transitions.any { !it.creating && it.path !in used && target.state in it.from }) Target(target.state, target.assumption, used, target.outcome)
                 else target
             }
         }
@@ -866,10 +871,12 @@ class ZflFlowExplorer(
         private fun pick(start: String, rows: List<ZdlTransition>, run: SequenceRun, member: Tracked, name: String, follows: (String) -> Boolean = { false }): List<Target> {
             val runNames = (listOfNotNull(run.outcome) + run.events + run.responses).map(::normalizedName)
             if (rows.all { it.to.isEmpty() }) return listOf(Target(start, null))
-            if (selectedRejection(start, rows.first().outcomes, run.events) != null) return listOf(Target(start, null))
+            selectedRejection(start, rows.first().outcomes, run.events)?.let { return listOf(Target(start, null, outcome = outcomeLabel(run.command, it))) }
             val candidates = rows.flatMap { it.to.ifEmpty { listOf(start) } }.distinct()
             if (semantics.rowChaining != RowChaining.ALTERNATIVES && candidates.all(follows)) return candidates.map { Target(it, null) }
-            outcomeTargets(start, candidates, rows.first().outcomes, run.events)?.let { declared -> return declared.map { Target(it, null) } }
+            outcomeChoices(start, candidates, rows.first().outcomes, run.events)?.let { declared ->
+                return declared.map { (state, outcome) -> Target(state, null, outcome = outcomeLabel(run.command, outcome)) }.distinctBy { it.state to it.outcome }
+            }
             val named = rows.filter { row -> row.to.any { nameMatches(it, runNames) } }
             if (named.isNotEmpty()) return named.flatMap { longestMatches(it.to, runNames) }.distinct().map { Target(it, null) }
             if (semantics.targetState == TargetState.ROW_THEN_NAME) {

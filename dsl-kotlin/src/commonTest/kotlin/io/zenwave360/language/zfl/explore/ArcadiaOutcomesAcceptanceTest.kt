@@ -10,11 +10,11 @@ import kotlin.test.assertTrue
 
 /**
  * spec:dsl-kotlin/command-outcomes#co-r9 on Arcadia today: the payments ZDL with `@success`/`@failure` taken from its javadoc
- * (`payments-processing-domain-model.outcomes.zdl`) against the same ZDL without them.
+ * (`payments-processing-domain-model.outcomes.zdl`, `orders-checkout-domain-model.outcomes.zdl`) against the same ZDL without them.
  */
 class ArcadiaOutcomesAcceptanceTest {
     private val flow = "place-order-flow.experimental.zfl"
-    private val withOutcomes = arcadiaZdls + ("PaymentsProcessing" to "payments-processing-domain-model.outcomes.zdl")
+    private val withOutcomes = arcadiaZdls + ("PaymentsProcessing" to "payments-processing-domain-model.outcomes.zdl") + ("OrdersCheckout" to "orders-checkout-domain-model.outcomes.zdl")
 
     private fun key(f: ZflExplorationFinding) = "${f.check} line ${f.line} [${f.subject.orEmpty()}] ${f.message}"
     private fun assumed(e: ZflExploration, kind: String) = e.starts.flatMap { it.steps }.flatMap { it.assumed }.count { it.startsWith("$kind:") }
@@ -22,7 +22,7 @@ class ArcadiaOutcomesAcceptanceTest {
     @Test
     fun theOutcomesOfThePaymentsZdlAreCompleteAndConsistent() {
         val loaded = load("arcadia/today", flow, withOutcomes)
-        assertEquals(emptyList(), loaded.zdls.getValue("PaymentsProcessing").getProblems().map { it["message"] })
+        listOf("PaymentsProcessing", "OrdersCheckout").forEach { assertEquals(emptyList(), loaded.zdls.getValue(it).getProblems().map { p -> p["message"] }, it) }
     }
 
     @Test
@@ -35,10 +35,18 @@ class ArcadiaOutcomesAcceptanceTest {
         val reauthorize = "E5 line 145 [Payment] reauthorizePayment reached while Payment is RETRY_EXHAUSTED, outside every from: FAILED, AUTHORIZATION_REQUESTED"
         assertTrue(reauthorize in findings(plain).map(::key))
         assertTrue(reauthorize !in findings(declared).map(::key))
-        // what remains is not about Payment's branches: the same findings, but for one stuck state that the open branches hid
+        // the Order outcomes declare that confirmOrder leaves a rejected Order CREATED, and the no-ops on CANCELLED: the stuck run and those E5 go
         val removed = findings(plain).map(::key).toSet() - findings(declared).map(::key).toSet()
         val added = findings(declared).map(::key).toSet() - findings(plain).map(::key).toSet()
-        assertEquals(2, removed.size, removed.toString())
-        assertEquals(listOf("E1 line 275 [] stuck: at rest no end was reached (Order CANCELLED, StockReservation [RELEASED], Payment VOIDED, Fulfillment none)"), added.toList())
+        assertEquals(
+            setOf(
+                reauthorize,
+                "E1 line 275 [] stuck: at rest no end was reached (Order CREATED, StockReservation [RELEASED], Payment RETRY_EXHAUSTED, Fulfillment none)",
+                "E5 line 155 [Order] confirmOrder reached while Order is CANCELLED, outside every from: CREATED",
+                "E5 line 294 [Order] cancelOrder reached while Order is CANCELLED, outside every from: CREATED, CONFIRMED",
+            ),
+            removed,
+        )
+        assertEquals(emptySet(), added)
     }
 }

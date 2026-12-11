@@ -69,6 +69,22 @@ class ZflOutcomesExplorerTest {
     }
 
     @Test
+    fun eachStepCarriesTheOutcomeItTook() {
+        val start = explore(zfl, zdl = zdl(outcomes)).starts.single()
+        assertEquals(setOf("voidPayment success", "voidPayment failure (VoidRejected)"), start.steps.flatMap { it.outcomes }.toSet())
+        assertTrue(start.steps.none { step -> step.assumed.any { it.startsWith("outcome:") } })
+    }
+
+    @Test
+    fun aDeclaredRejectionEmitsItsEventsWhenTheBranchEmitsThem() {
+        val rejection = outcomes.replace("@failure(from: VOIDED, error: AlreadyVoided)", "@failure(from: VOIDED, error: AlreadyVoided, events: GatewayDown)")
+        val start = explore(zfl, zdl = zdl(rejection, initial = "VOIDED"), enabled = setOf("E5")).starts.single()
+        // the GatewayDown branch emits it; the VoidAccepted branch is not the rejection's, so the run does nothing
+        val rejected = start.steps.filter { "voidPayment rejected (AlreadyVoided)" in it.outcomes }
+        assertEquals(setOf(listOf("GatewayDown"), emptyList()), rejected.map { it.emits }.toSet())
+    }
+
+    @Test
     fun withoutOutcomesTheSameFlowGuesses() {
         val start = explore(zfl, zdl = zdl("")).starts.single()
         assertTrue(start.steps.any { step -> step.assumed.any { it.startsWith("open") } }, start.steps.flatMap { it.assumed }.toString())

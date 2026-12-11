@@ -107,6 +107,8 @@ data class ZflExploredStep(
     val timer: String? = null,
     /** What the step itself found: E5, E7 and E8 are evaluated on the step where they happen (spec:dsl-kotlin/flow-explorer#fx-r6). */
     val found: List<ZflStepFinding> = emptyList(),
+    /** The declared outcomes the step took, as `voidPayment failure (VoidFailed)` (spec:dsl-kotlin/command-outcomes#co-r9). */
+    val outcomes: List<String> = emptyList(),
 )
 
 /** A finding of one step: the check, its message, the line it is anchored on and the member or event it is about. */

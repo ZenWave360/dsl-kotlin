@@ -64,13 +64,24 @@ internal class ZflLifecycles(val flow: ZflFlow, viewMembers: List<ZflViewMember>
  * emits, those whose events hold it; otherwise the outcomes that change state, or the rejections if none does. Null when the
  * method has no outcomes or none applies: the caller then picks as before.
  */
-internal fun outcomeTargets(start: String, candidates: List<String>, outcomes: List<ZdlCommandOutcome>, events: List<String>): Set<String>? {
+internal fun outcomeTargets(start: String, candidates: List<String>, outcomes: List<ZdlCommandOutcome>, events: List<String>): Set<String>? =
+    outcomeChoices(start, candidates, outcomes, events)?.map { it.first }?.toSet()
+
+/** [outcomeTargets] with the outcome that leads to each state. */
+internal fun outcomeChoices(start: String, candidates: List<String>, outcomes: List<ZdlCommandOutcome>, events: List<String>): List<Pair<String, ZdlCommandOutcome>>? {
     if (outcomes.isEmpty()) return null
     val applicable = outcomes.filter { o -> (o.from == null || start in o.from) && (o.to == null || o.to in candidates) }
     val chosen = if (events.isNotEmpty()) applicable.filter { it.events.containsAll(events) }
     else applicable.filter { it.to != null && it.to != start }.ifEmpty { applicable }
-    return chosen.map { it.to ?: start }.toSet().takeIf { it.isNotEmpty() }
+    return chosen.map { (it.to ?: start) to it }.takeIf { it.isNotEmpty() }
 }
+
+/** An outcome as a step shows it: `voidPayment success`, `voidPayment failure (VoidFailed)`, `voidPayment rejected`. */
+internal fun outcomeLabel(command: String, outcome: ZdlCommandOutcome): String =
+    command + " " + (if (outcome.success) "success" else if (outcome.to == null) "rejected" else "failure") + (outcome.error?.let { " ($it)" } ?: "")
+
+/** The prefix that keeps an outcome apart from the assumptions of a branch until the step is built. */
+internal const val OUTCOME_NOTE = "outcome: "
 
 /**
  * A rejection the flow's events select at [start], before any row runs: a `@failure` with no `to` whose `from` holds [start] and whose
