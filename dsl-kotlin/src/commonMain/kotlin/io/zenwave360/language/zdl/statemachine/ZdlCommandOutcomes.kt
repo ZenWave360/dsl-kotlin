@@ -108,7 +108,8 @@ object ZdlCommandOutcomes {
         // coverage, once a method has outcomes
         val methodPath = command.path
         rows.forEach { row ->
-            row.to.forEach { to ->
+            // a `to` another row of the method leaves is a step of a chain, not a result (spec:dsl-kotlin/flow-explorer#fx-g9)
+            row.to.filter { to -> rows.none { other -> other !== row && to in other.from } }.forEach { to ->
                 val starts = row.from.ifEmpty { listOf(null) }
                 starts.forEach { from ->
                     val covered = outcomes.any { o -> o.to == to && (o.from == null || (from != null && from in o.from)) }

@@ -23,6 +23,10 @@ The prototype is `ivangsa.com/src/content/articles/2026-11-12-...-findings-wild-
 `business-flows/` (the experimental one was untracked on 2026-11-27), and the five ZDLs of arcadia-editions-modulith-api at
 `2acc3a5`. No edits. The `@zdl` paths in the flows point to other folders; the tests map each system to its ZDL by name.
 
+`payments-processing-domain-model.outcomes.zdl` is `payments-processing-domain-model.zdl` above with `@success`/`@failure` on its five
+commands, written from their javadoc: each `to` with its event, and the "no-op, no event" states as rejections
+(spec:dsl-kotlin/command-outcomes#co-r4). The same edit is on arcadia-editions-modulith-api `feature/command-outcomes`.
+
 ## pista-aberta
 
 The six flows of `pista-aberta/architecture/business-flows/*.zfl` and the six ZDLs of `architecture/models/` at 62bbc04. No edits.
