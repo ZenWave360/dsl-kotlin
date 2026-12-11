@@ -777,6 +777,12 @@ class ZflFlowExplorer(
             val moved = current.map { targetsFor(it, transitions, run, member, name, allowOverwrite = false) }
             if (created == null && moved.all { it == null }) {
                 val where = current.sorted().joinToString(", ").ifEmpty { NONE }
+                // spec:dsl-kotlin/command-outcomes#co-r10: every instance in a state the method declares a rejection for
+                val rejections = current.map { declaredRejection(it, transitions.first().outcomes) }
+                if (current.isNotEmpty() && rejections.all { it != null } && semantics.outsideFromSyntax == OutsideFromSyntax.OUTCOMES) {
+                    val errors = rejections.mapNotNull { it?.error }.distinct().joinToString(", ")
+                    return listOf(with(current, listOf("rejected: ${run.command} on a $name in $where${if (errors.isEmpty()) "" else " ($errors)"}, declared"), silent = true))
+                }
                 return listOf(with(current, listOf("outsideFrom: ${run.command} on a $name in $where; no state change, no event"), silent = true, found = outside(if (current.isEmpty()) NONE else where, transitions)))
             }
             return combine(current, created, moved).map { (instances, assumptions, pending) -> with(instances, assumptions, pending = pending) }
@@ -860,6 +866,7 @@ class ZflFlowExplorer(
         private fun pick(start: String, rows: List<ZdlTransition>, run: SequenceRun, member: Tracked, name: String, follows: (String) -> Boolean = { false }): List<Target> {
             val runNames = (listOfNotNull(run.outcome) + run.events + run.responses).map(::normalizedName)
             if (rows.all { it.to.isEmpty() }) return listOf(Target(start, null))
+            if (selectedRejection(start, rows.first().outcomes, run.events) != null) return listOf(Target(start, null))
             val candidates = rows.flatMap { it.to.ifEmpty { listOf(start) } }.distinct()
             if (semantics.rowChaining != RowChaining.ALTERNATIVES && candidates.all(follows)) return candidates.map { Target(it, null) }
             outcomeTargets(start, candidates, rows.first().outcomes, run.events)?.let { declared -> return declared.map { Target(it, null) } }

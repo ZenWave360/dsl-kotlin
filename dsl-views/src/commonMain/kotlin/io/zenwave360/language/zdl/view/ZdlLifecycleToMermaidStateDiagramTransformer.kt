@@ -97,11 +97,25 @@ class ZdlLifecycleToMermaidStateDiagramTransformer {
         return found + outside + outcomeProblems(machine, model)
     }
 
-    /** The warnings of spec:dsl-kotlin/command-outcomes#co-r6 on the methods of this machine, listed with the FV-R3 ones. */
+    /**
+     * The warnings of spec:dsl-kotlin/command-outcomes#co-r6 on the methods that change this machine's entity, with or without
+     * `@transition`, listed with the FV-R3 ones.
+     */
     private fun outcomeProblems(machine: ZdlStateMachine, model: ZdlModel): List<LifecycleProblem> {
-        val methods = machine.transitions.map { it.path.substringBefore(".optionsList") }.toSet()
-        return ZdlCommandOutcomes.warnings(model).filter { warning -> methods.any { warning["path"].toString().startsWith(it) } }
-            .map { LifecycleProblem("OUTCOME", it["message"].toString(), null) }
+        val methods = mutableSetOf<String>()
+        (model["services"] as? Map<*, *>).orEmpty().forEach { (serviceName, service) ->
+            val aggregates = ((service as? Map<*, *>)?.get("aggregates") as? List<*>).orEmpty().map { it.toString() }
+            ((service as? Map<*, *>)?.get("methods") as? Map<*, *>).orEmpty().forEach { (name, method) ->
+                if (method is Map<*, *> && ZdlStateMachines.targetEntity(model, aggregates, method) == machine.entity) methods += "services.$serviceName.methods.$name"
+            }
+        }
+        model.getAggregates().filter { (_, aggregate) -> (aggregate as? Map<*, *>)?.get("aggregateRoot") == machine.entity }.forEach { (aggregateName, aggregate) ->
+            ((aggregate as? Map<*, *>)?.get("commands") as? Map<*, *>).orEmpty().keys.forEach { methods += "aggregates.$aggregateName.commands.$it" }
+        }
+        return ZdlCommandOutcomes.warnings(model).filter { warning ->
+            val path = warning["path"].toString()
+            methods.any { path == it || path.startsWith("$it.") }
+        }.map { LifecycleProblem("OUTCOME", it["message"].toString(), null) }
     }
 
     private fun styled(machine: ZdlStateMachine): String {

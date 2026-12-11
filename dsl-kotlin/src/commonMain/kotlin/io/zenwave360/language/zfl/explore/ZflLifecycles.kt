@@ -68,9 +68,17 @@ internal fun outcomeTargets(start: String, candidates: List<String>, outcomes: L
     if (outcomes.isEmpty()) return null
     val applicable = outcomes.filter { o -> (o.from == null || start in o.from) && (o.to == null || o.to in candidates) }
     val chosen = if (events.isNotEmpty()) applicable.filter { it.events.containsAll(events) }
-    else applicable.filter { it.to != null }.ifEmpty { applicable }
+    else applicable.filter { it.to != null && it.to != start }.ifEmpty { applicable }
     return chosen.map { it.to ?: start }.toSet().takeIf { it.isNotEmpty() }
 }
+
+/**
+ * A rejection the flow's events select at [start], before any row runs: a `@failure` with no `to` whose `from` holds [start] and whose
+ * events hold the run's. It wins over a chain of rows (spec:dsl-kotlin/command-outcomes#co-r9).
+ */
+internal fun selectedRejection(start: String, outcomes: List<ZdlCommandOutcome>, events: List<String>): ZdlCommandOutcome? =
+    if (events.isEmpty()) null
+    else outcomes.firstOrNull { !it.success && it.to == null && (it.from == null || start in it.from) && it.events.containsAll(events) }
 
 /** A rejection declared outside every row: a `@failure` with no `to` whose `from` holds [state] (spec:dsl-kotlin/command-outcomes#co-r10). */
 internal fun declaredRejection(state: String, outcomes: List<ZdlCommandOutcome>): ZdlCommandOutcome? =

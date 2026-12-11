@@ -91,7 +91,8 @@ object ZdlCommandOutcomes {
             if (!o.success && o.error != null && o.returns != null) found += at to "$name: a @failure has returns or error, not both."
             if (!command.service && (o.returns != null || o.error != null)) found += at to "$name: an aggregate command has no return type or errors."
             if (o.to != null) {
-                val fits = rows.any { row -> o.to in row.to && (o.from == null || o.from.all { it in row.from }) }
+                // each `from` may come from a different row (spec:dsl-kotlin/command-outcomes#co-r5)
+                val fits = if (o.from == null) rows.any { o.to in it.to } else o.from.all { f -> rows.any { row -> o.to in row.to && f in row.from } }
                 if (!fits) found += at to "$name: $kind ${o.from?.joinToString(prefix = "from ", postfix = " ").orEmpty()}to ${o.to} is not a pair of its @transition."
             }
             // without `to`, any `from` is valid: outside every row it declares a rejection (spec:dsl-kotlin/command-outcomes#co-r10)
@@ -119,7 +120,10 @@ object ZdlCommandOutcomes {
         errors.filter { e -> outcomes.none { !it.success && it.error == e } }.forEach { found += methodPath to "$name: error $it has no outcome." }
 
         outcomes.forEachIndexed { i, o ->
-            val same = outcomes.subList(0, i).any { it.from?.toSet() == o.from?.toSet() && it.to == o.to && it.events.toSet() == o.events.toSet() && it.error == o.error && it.returns == o.returns }
+            // overlapping `from` (an omitted one holds for every state), same `to` and events: two branches no run can tell apart;
+            // rejections (no `to`) are told apart by their error
+            fun overlaps(a: List<String>?, b: List<String>?) = a == null || b == null || a.any { it in b }
+            val same = outcomes.subList(0, i).any { overlaps(it.from, o.from) && it.to == o.to && it.events.toSet() == o.events.toSet() && (o.to != null || it.error == o.error) }
             if (same) found += o.path to "$name: two outcomes with the same from, to and events."
         }
         return found.distinct()

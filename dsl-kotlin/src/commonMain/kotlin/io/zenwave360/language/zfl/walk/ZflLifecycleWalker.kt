@@ -13,6 +13,7 @@ import io.zenwave360.language.zfl.explore.declaredRejection
 import io.zenwave360.language.zfl.explore.longestMatches
 import io.zenwave360.language.zfl.explore.nameMatches
 import io.zenwave360.language.zfl.explore.outcomeTargets
+import io.zenwave360.language.zfl.explore.selectedRejection
 import io.zenwave360.language.zfl.explore.normalizedName
 import io.zenwave360.language.zfl.semantic.Severity
 import io.zenwave360.language.zfl.semantic.ZflEndVariant
@@ -316,6 +317,7 @@ class ZflLifecycleWalker(
             val declared = outcomeTargets(start, candidates, rows.first().outcomes, run.events)
             val (to, assumption) = when {
                 rows.all { it.to.isEmpty() } -> setOf(start) to null
+                selectedRejection(start, rows.first().outcomes, run.events) != null -> setOf(start) to null
                 candidates.all(follows) -> candidates.toSet() to null
                 declared != null -> declared to null
                 named.isNotEmpty() -> named.flatMap { row -> longestMatches(row.to, names) }.toSet() to null
