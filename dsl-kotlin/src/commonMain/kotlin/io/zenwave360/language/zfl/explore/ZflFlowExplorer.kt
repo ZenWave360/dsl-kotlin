@@ -762,6 +762,9 @@ class ZflFlowExplorer(
                 val state = current.single()
                 val targets = targetsFor(state, transitions, run, member, name, allowOverwrite = true)
                 if (targets == null) {
+                    declaredRejection(state, transitions.first().outcomes)?.takeIf { semantics.outsideFromSyntax == OutsideFromSyntax.OUTCOMES }?.let { rejection ->
+                        return listOf(with(current, listOf("rejected: ${run.command} on $name in $state${rejection.error?.let { " ($it)" }.orEmpty()}, declared"), silent = true))
+                    }
                     val creatingOnly = transitions.all { it.creating }
                     val label = if (creatingOnly) "createWhenExists" else "outsideFrom"
                     return listOf(with(current, listOf("$label: ${run.command} on $name in $state; no state change, no event"), silent = true, found = if (creatingOnly) null else outside(state, transitions)))
@@ -859,6 +862,7 @@ class ZflFlowExplorer(
             if (rows.all { it.to.isEmpty() }) return listOf(Target(start, null))
             val candidates = rows.flatMap { it.to.ifEmpty { listOf(start) } }.distinct()
             if (semantics.rowChaining != RowChaining.ALTERNATIVES && candidates.all(follows)) return candidates.map { Target(it, null) }
+            outcomeTargets(start, candidates, rows.first().outcomes, run.events)?.let { declared -> return declared.map { Target(it, null) } }
             val named = rows.filter { row -> row.to.any { nameMatches(it, runNames) } }
             if (named.isNotEmpty()) return named.flatMap { longestMatches(it.to, runNames) }.distinct().map { Target(it, null) }
             if (semantics.targetState == TargetState.ROW_THEN_NAME) {

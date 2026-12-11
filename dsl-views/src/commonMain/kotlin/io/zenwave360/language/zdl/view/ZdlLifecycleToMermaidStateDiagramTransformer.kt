@@ -1,6 +1,7 @@
 package io.zenwave360.language.zdl.view
 
 import io.zenwave360.language.zdl.ZdlModel
+import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcomes
 import io.zenwave360.language.zdl.statemachine.ZdlStateMachine
 import io.zenwave360.language.zdl.statemachine.ZdlStateMachineCheck
 import io.zenwave360.language.zdl.statemachine.ZdlStateMachineSeverity
@@ -31,7 +32,7 @@ class ZdlLifecycleToMermaidStateDiagramTransformer {
             domain.aggregates.mapNotNull { aggregate ->
                 transform(domain, aggregate)?.let { plain ->
                     val machine = machines[aggregate.root] ?: return@let plain
-                    plain.copy(styledMermaid = styled(machine), problems = problemsOf(machine))
+                    plain.copy(styledMermaid = styled(machine), problems = problemsOf(machine, model))
                 }
             }
         }
@@ -86,14 +87,21 @@ class ZdlLifecycleToMermaidStateDiagramTransformer {
     private fun leavingTwice(machine: ZdlStateMachine) = machine.findings
         .filter { it.check == ZdlStateMachineCheck.SAME_STATE_LEFT_TWICE }.map { it.path }.toSet()
 
-    private fun problemsOf(machine: ZdlStateMachine): List<LifecycleProblem> {
+    private fun problemsOf(machine: ZdlStateMachine, model: ZdlModel): List<LifecycleProblem> {
         val found = machine.findings.filter { it.severity == ZdlStateMachineSeverity.WARNING }
             .map { LifecycleProblem(it.check.name, it.message, it.value) }
         // states outside the enum in the last `@transition` of a method are errors of the validator, not findings, but are drawn red
         val outside = machine.transitions.flatMap { it.from + it.to }.filter { it !in machine.states }.distinct()
             .filter { state -> found.none { it.state == state } }
             .map { LifecycleProblem(ZdlStateMachineCheck.STATE_NOT_IN_ENUM.name, "$it is not a state of ${machine.entity} (${machine.enumName}).", it) }
-        return found + outside
+        return found + outside + outcomeProblems(machine, model)
+    }
+
+    /** The warnings of spec:dsl-kotlin/command-outcomes#co-r6 on the methods of this machine, listed with the FV-R3 ones. */
+    private fun outcomeProblems(machine: ZdlStateMachine, model: ZdlModel): List<LifecycleProblem> {
+        val methods = machine.transitions.map { it.path.substringBefore(".optionsList") }.toSet()
+        return ZdlCommandOutcomes.warnings(model).filter { warning -> methods.any { warning["path"].toString().startsWith(it) } }
+            .map { LifecycleProblem("OUTCOME", it["message"].toString(), null) }
     }
 
     private fun styled(machine: ZdlStateMachine): String {
@@ -105,8 +113,13 @@ class ZdlLifecycleToMermaidStateDiagramTransformer {
             for (from in t.from.ifEmpty { listOf(null) }) for (to in t.to) {
                 val key = from to to
                 val labels = edges.getOrPut(key) { mutableListOf() }
-                if (t.method !in labels) labels += t.method
+                // spec:dsl-kotlin/command-outcomes#co-r11: with outcomes, one label per outcome of this pair; a pair none covers is faulty
+                val covering = t.outcomes.filter { it.to == to && it.from.let { f -> f == null || (from != null && from in f) } }
+                val named = if (t.outcomes.isEmpty()) listOf(t.method)
+                else covering.map { o -> if (o.success) "${t.method} ✓" else "${t.method} ✗" + (o.error?.let { " $it" } ?: "") }.distinct().ifEmpty { listOf(t.method) }
+                named.filter { it !in labels }.forEach { labels += it }
                 if (t.path in twice || from?.let { it !in machine.states } == true || to !in machine.states) faultyEdges += key
+                if (t.outcomes.isNotEmpty() && covering.isEmpty()) faultyEdges += key
             }
         }
         val initial = machine.initial?.takeIf { it in machine.states }

@@ -1,6 +1,7 @@
 package io.zenwave360.language.zfl.explore
 
 import io.zenwave360.language.zdl.ZdlModel
+import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcome
 import io.zenwave360.language.zdl.statemachine.ZdlStateMachine
 import io.zenwave360.language.zdl.statemachine.ZdlStateMachines
 import io.zenwave360.language.zdl.statemachine.ZdlTransition
@@ -56,6 +57,24 @@ internal class ZflLifecycles(val flow: ZflFlow, viewMembers: List<ZflViewMember>
     /** The members some command of the flow creates; the others exist from the start, at their lifecycle's `initial` (FX-S11). */
     val created: Set<String> = members.keys.filter { aggregate -> flow.commands.any { creates(it.name, aggregate) } }.toSet()
 }
+
+/**
+ * The states a command with outcomes takes [start] to, among the [candidates] of its rows (spec:dsl-kotlin/command-outcomes#co-r9):
+ * the outcomes whose `from` holds [start] and whose `to` is a candidate, or none (a rejection). When the flow says what the run
+ * emits, those whose events hold it; otherwise the outcomes that change state, or the rejections if none does. Null when the
+ * method has no outcomes or none applies: the caller then picks as before.
+ */
+internal fun outcomeTargets(start: String, candidates: List<String>, outcomes: List<ZdlCommandOutcome>, events: List<String>): Set<String>? {
+    if (outcomes.isEmpty()) return null
+    val applicable = outcomes.filter { o -> (o.from == null || start in o.from) && (o.to == null || o.to in candidates) }
+    val chosen = if (events.isNotEmpty()) applicable.filter { it.events.containsAll(events) }
+    else applicable.filter { it.to != null }.ifEmpty { applicable }
+    return chosen.map { it.to ?: start }.toSet().takeIf { it.isNotEmpty() }
+}
+
+/** A rejection declared outside every row: a `@failure` with no `to` whose `from` holds [state] (spec:dsl-kotlin/command-outcomes#co-r10). */
+internal fun declaredRejection(state: String, outcomes: List<ZdlCommandOutcome>): ZdlCommandOutcome? =
+    outcomes.firstOrNull { !it.success && it.to == null && it.from?.contains(state) == true }
 
 /** A name as the matching of states to events sees it: lower case, letters and digits only (`PaymentVoidFailed` ends `VOID_FAILED`). */
 internal fun normalizedName(name: String) = name.lowercase().filter { it.isLetterOrDigit() }

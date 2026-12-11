@@ -14,7 +14,7 @@ enum class EmitsWithoutOutcome(override val label: String) : SemanticsValue { AL
 enum class TargetState(override val label: String) : SemanticsValue { ROW_THEN_NAME("rowThenName"), ROW_ONLY("rowOnly") }
 enum class RowChaining(override val label: String) : SemanticsValue { STEPS("steps"), ALTERNATIVES("alternatives"), CHAINED("chained") }
 enum class OutsideFrom(override val label: String) : SemanticsValue { SILENT("silent") }
-enum class OutsideFromSyntax(override val label: String) : SemanticsValue { NONE("none"), TRANSITION_ROW_WITHOUT_TO("transitionRowWithoutTo") }
+enum class OutsideFromSyntax(override val label: String) : SemanticsValue { NONE("none"), TRANSITION_ROW_WITHOUT_TO("transitionRowWithoutTo"), OUTCOMES("outcomes") }
 enum class CreateWhenExists(override val label: String) : SemanticsValue { SILENT("silent"), OVERWRITE("overwrite") }
 enum class Timers(override val label: String) : SemanticsValue { ZFL_X2("zflX2") }
 enum class AtTimerArming(override val label: String) : SemanticsValue { ON_CREATE("onCreate") }
@@ -48,7 +48,8 @@ data class Semantics(
     val targetState: TargetState = TargetState.ROW_THEN_NAME,
     val rowChaining: RowChaining = RowChaining.STEPS,
     val outsideFrom: OutsideFrom = OutsideFrom.SILENT,
-    val outsideFromSyntax: OutsideFromSyntax = OutsideFromSyntax.NONE,
+    /** `outcomes`: a `@failure` with no `to` declares a rejection (spec:dsl-kotlin/command-outcomes#co-r10). */
+    val outsideFromSyntax: OutsideFromSyntax = OutsideFromSyntax.OUTCOMES,
     val createWhenExists: CreateWhenExists = CreateWhenExists.SILENT,
     val timers: Timers = Timers.ZFL_X2,
     val atTimerArming: AtTimerArming = AtTimerArming.ON_CREATE,
@@ -110,7 +111,7 @@ data class Semantics(
         if (chainedCall != ChainedCall.SAME_STEP_THEN_CONTINUE) add("chainedCall=${chainedCall.label}")
         if (chainedUnhandled != ChainedUnhandled.CONTINUE) add("chainedUnhandled=${chainedUnhandled.label}")
         if (emitsWithoutOutcome != EmitsWithoutOutcome.ALTERNATIVES) add("emitsWithoutOutcome=${emitsWithoutOutcome.label}")
-        if (outsideFromSyntax != OutsideFromSyntax.NONE) add("outsideFromSyntax=${outsideFromSyntax.label}")
+        if (outsideFromSyntax != OutsideFromSyntax.OUTCOMES) add("outsideFromSyntax=${outsideFromSyntax.label}")
         if (initialMembers == InitialMembers.EVERY_STATE) add("initialMembers=${initialMembers.label}")
     }
 

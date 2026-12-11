@@ -1,11 +1,13 @@
 package io.zenwave360.language.zdl.statemachine
 
 import io.zenwave360.language.zdl.ZdlModel
+import kotlinx.serialization.Serializable
 
 /**
  * One `@success` or `@failure` of a service method or aggregate command (spec:dsl-kotlin/command-outcomes#co-r4).
  * [from] null holds for every `from` of the method's `@transition` rows; [to] null leaves the state unchanged.
  */
+@Serializable
 data class ZdlCommandOutcome(
     val success: Boolean,
     val from: List<String>?,

@@ -9,8 +9,10 @@ import io.zenwave360.language.zdl.ZdlModel
 import io.zenwave360.language.zdl.statemachine.ZdlTransition
 import io.zenwave360.language.zfl.explore.Tracked
 import io.zenwave360.language.zfl.explore.ZflLifecycles
+import io.zenwave360.language.zfl.explore.declaredRejection
 import io.zenwave360.language.zfl.explore.longestMatches
 import io.zenwave360.language.zfl.explore.nameMatches
+import io.zenwave360.language.zfl.explore.outcomeTargets
 import io.zenwave360.language.zfl.explore.normalizedName
 import io.zenwave360.language.zfl.semantic.Severity
 import io.zenwave360.language.zfl.semantic.ZflEndVariant
@@ -240,7 +242,8 @@ class ZflLifecycleWalker(
                 states.indices.forEach { index ->
                     val next = states[index].map { chain(it, transitions, run, taken, tracked) }
                     if (next.all { it == null }) {
-                        if (!creates) wrong += states[index]
+                        // spec:dsl-kotlin/command-outcomes#co-r10: a rejection declared for every state of this instance keeps it
+                        if (!creates && states[index].any { declaredRejection(it, transitions.first().outcomes) == null }) wrong += states[index]
                     } else states[index] = next.filterNotNull().flatten().toSet()
                 }
                 created?.let { states += it }
@@ -310,9 +313,11 @@ class ZflLifecycleWalker(
             val names = names(run)
             val candidates = rows.flatMap { it.to.ifEmpty { listOf(start) } }.distinct()
             val named = rows.filter { row -> row.to.any { nameMatches(it, names) } }
+            val declared = outcomeTargets(start, candidates, rows.first().outcomes, run.events)
             val (to, assumption) = when {
                 rows.all { it.to.isEmpty() } -> setOf(start) to null
                 candidates.all(follows) -> candidates.toSet() to null
+                declared != null -> declared to null
                 named.isNotEmpty() -> named.flatMap { row -> longestMatches(row.to, names) }.toSet() to null
                 else -> longestMatches(tracked.machine.states, names).takeIf { it.isNotEmpty() }?.let { it to ZflAssumption.NAMED_BY_EVENT }
                     ?: (candidates.toSet() to if (candidates.size == 1) null else ZflAssumption.OPEN)

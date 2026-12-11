@@ -39,6 +39,8 @@ data class ZdlTransition(
     /** Model path of this `@transition`, a key of the model's locations. */
     val path: String,
     val aggregate: Boolean = false,
+    /** The `@success`/`@failure` of the method, the same on each of its rows (spec:dsl-kotlin/command-outcomes#co-r9). */
+    val outcomes: List<ZdlCommandOutcome> = emptyList(),
 ) {
     val creating: Boolean get() = from.isEmpty()
 }
@@ -170,11 +172,12 @@ object ZdlStateMachines {
 
     private fun transitions(method: Map<*, *>, owner: String, ownerPath: String, aggregate: Boolean): List<ZdlTransition> {
         val methodName = method["name"].toString()
+        val outcomes = ZdlCommandOutcomes.outcomesOf(method, "$ownerPath.$methodName")
         return (method["optionsList"] as? List<*>).orEmpty().mapIndexedNotNull { index, option ->
             val option = option as? Map<*, *> ?: return@mapIndexedNotNull null
             if (option["name"] != "transition") return@mapIndexedNotNull null
             val value = option["value"] as? Map<*, *> ?: return@mapIndexedNotNull null
-            ZdlTransition(owner, methodName, states(value["from"]), states(value["to"]), "$ownerPath.$methodName.optionsList.$index", aggregate)
+            ZdlTransition(owner, methodName, states(value["from"]), states(value["to"]), "$ownerPath.$methodName.optionsList.$index", aggregate, outcomes)
         }
     }
 

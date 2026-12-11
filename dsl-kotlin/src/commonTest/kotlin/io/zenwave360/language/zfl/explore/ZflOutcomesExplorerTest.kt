@@ -1,0 +1,92 @@
+package io.zenwave360.language.zfl.explore
+
+import io.zenwave360.language.zdl.ZdlParser
+import io.zenwave360.language.zfl.explore.ExplorerFixtures.explore
+import io.zenwave360.language.zfl.explore.ExplorerFixtures.parse
+import io.zenwave360.language.zfl.walk.ZflLifecycleWalker
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * spec:dsl-kotlin/command-outcomes#co-r9 and spec:dsl-kotlin/command-outcomes#co-r10: the walk and the explorer take a command's branch
+ * from its outcomes, and a rejection declared outside `from` is not E5.
+ */
+class ZflOutcomesExplorerTest {
+
+    private fun zdl(outcomes: String, initial: String = "AUTHORIZED") = """
+        @aggregate
+        @lifecycle(field: status, initial: $initial)
+        entity Payment {
+            orderId String required unique
+            status PaymentStatus
+        }
+        enum PaymentStatus { AUTHORIZED, VOIDED, VOID_FAILED }
+
+        input PaymentInput { orderId String }
+
+        event VoidAccepted { orderId String }
+        event GatewayDown { orderId String }
+
+        service PaymentService for (Payment) {
+            $outcomes
+            @transition(from: AUTHORIZED, to: [VOIDED, VOID_FAILED])
+            voidPayment(PaymentInput) Payment | VoidRejected | AlreadyVoided withEvents [VoidAccepted | GatewayDown]
+        }
+    """
+
+    private val outcomes = """
+            @commitOn(VoidRejected)
+            @success(to: VOIDED, returns: Payment, events: VoidAccepted)
+            @failure(to: VOID_FAILED, error: VoidRejected, events: GatewayDown)
+            @failure(from: VOIDED, error: AlreadyVoided)
+    """
+
+    /** Event names that do not name the states, so only the outcomes can tell which `to` each one goes with. */
+    private val zfl = """
+        systems { Shop { service PaymentService { commands: voidPayment } } }
+        flow VoidFlow {
+            view VoidView by Payment.orderId { Payment }
+            start Go { orderId String }
+            when Go do voidPayment {
+                service Shop.PaymentService
+                emits VoidAccepted
+                emits GatewayDown
+            }
+            end {
+                voided: VoidAccepted { Payment: VOIDED }
+                failed: GatewayDown { Payment: VOID_FAILED }
+            }
+        }
+    """
+
+    @Test
+    fun outcomesPickTheStateOfEachBranchWithoutAssumptions() {
+        val start = explore(zfl, zdl = zdl(outcomes)).starts.single()
+        assertEquals(emptyList(), start.findings.map { it.message })
+        assertEquals(setOf("VOIDED", "VOID_FAILED"), start.atRest.map { it.members["Payment"] }.toSet())
+        assertTrue(start.steps.none { step -> step.assumed.any { it.startsWith("open") || it.startsWith("namedByEvent") } }, start.steps.flatMap { it.assumed }.toString())
+    }
+
+    @Test
+    fun withoutOutcomesTheSameFlowGuesses() {
+        val start = explore(zfl, zdl = zdl("")).starts.single()
+        assertTrue(start.steps.any { step -> step.assumed.any { it.startsWith("open") } }, start.steps.flatMap { it.assumed }.toString())
+    }
+
+    @Test
+    fun theWalkTakesTheSameBranches() {
+        val walk = ZflLifecycleWalker().walk(parse(zfl), mapOf("Shop" to ZdlParser().parseModel(zdl(outcomes))))!!
+        assertEquals(emptyList(), walk.findings.map { it.message })
+    }
+
+    @Test
+    fun aDeclaredRejectionOutsideFromIsNotE5() {
+        val declared = explore(zfl, zdl = zdl(outcomes, initial = "VOIDED"), enabled = setOf("E5")).starts.single()
+        assertEquals(emptyList(), declared.findings.map { it.message })
+        assertTrue(declared.steps.any { step -> step.assumed.any { it.startsWith("rejected: voidPayment on Payment in VOIDED (AlreadyVoided)") } })
+
+        val undeclared = explore(zfl, zdl = zdl(outcomes.replace("@failure(from: VOIDED, error: AlreadyVoided)", ""), initial = "VOIDED"), enabled = setOf("E5")).starts.single()
+        assertTrue(undeclared.findings.any { it.check == "E5" }, undeclared.findings.map { it.message }.toString())
+    }
+}

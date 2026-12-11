@@ -258,4 +258,31 @@ class ZdlLifecycleToMermaidStateDiagramTransformerTest {
         assertEquals(true, styled.contains("    [*] --> OPEN\n"), styled)
         assertEquals(true, styled.contains("    OPEN --> [*]\n"), styled)
     }
+
+    /** spec:dsl-kotlin/command-outcomes#co-r11: edges labelled by outcome, an uncovered pair faulty, the outcome warnings listed. */
+    @Test
+    fun styledDiagramLabelsEdgesByOutcome() {
+        val zdl = """
+            @aggregate
+            @lifecycle(field: status, initial: AUTHORIZED)
+            entity Payment { status PaymentStatus }
+            enum PaymentStatus { AUTHORIZED, CAPTURE_FAILED, VOIDED, VOID_FAILED }
+            service PaymentService for (Payment) {
+                @transition(from: AUTHORIZED, to: CAPTURE_FAILED)
+                capture(id) Payment
+                @commitOn(VoidFailed)
+                @success(to: VOIDED)
+                @failure(from: AUTHORIZED, to: VOID_FAILED, error: VoidFailed)
+                @transition(from: [AUTHORIZED, CAPTURE_FAILED], to: [VOIDED, VOID_FAILED])
+                voidPayment(id) Payment | VoidFailed
+            }
+        """.trimIndent()
+        val lifecycle = transform(zdl).single()
+        val styled = lifecycle.styledMermaid
+        assertEquals(true, styled.contains("    AUTHORIZED --> VOIDED : voidPayment ✓\n"), styled)
+        assertEquals(true, styled.contains("    AUTHORIZED --> VOID_FAILED : voidPayment ✗ VoidFailed\n"), styled)
+        assertEquals(true, styled.contains("    CAPTURE_FAILED --> VOID_FAILED : voidPayment ⚠\n"), styled)
+        assertEquals(true, styled.contains("    AUTHORIZED --> CAPTURE_FAILED : capture\n"), styled)
+        assertEquals(listOf("voidPayment: VOID_FAILED from CAPTURE_FAILED has no outcome."), lifecycle.problems.filter { it.check == "OUTCOME" }.map { it.message })
+    }
 }
