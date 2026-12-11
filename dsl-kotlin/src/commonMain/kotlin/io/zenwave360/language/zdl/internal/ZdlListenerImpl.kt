@@ -658,6 +658,7 @@ class ZdlListenerImpl : ZdlBaseListener() {
     }
 
     override fun exitAggregate_command(ctx: ZdlParser.Aggregate_commandContext) {
+        readCommandResults(currentStack.last(), service = false)
         // Extract from/to transition from @transition annotation (after options have been merged)
         val transitionOption = JSONPath.get<Map<*, *>>(currentStack.last(), "options.transition")
         if (transitionOption != null) {
@@ -680,6 +681,37 @@ class ZdlListenerImpl : ZdlBaseListener() {
         currentStack.removeLast()
         val aggregateName = getText((ctx.getParent() as ZdlParser.AggregateContext).aggregate_name())!!
         currentParentLocation = "aggregates.$aggregateName"
+    }
+
+    /**
+     * `@commitOn(A, B)` into `commitOn`, and every `@success`/`@failure` into `outcomes`, in the order written
+     * (spec:dsl-kotlin/command-outcomes#co-r3, spec:dsl-kotlin/command-outcomes#co-r7). Aggregate commands have no
+     * union, so no `commitOn`.
+     */
+    private fun readCommandResults(method: MutableMap<String, Any?>, service: Boolean) {
+        val options = method["options"] as? Map<*, *>
+        if (service) method["commitOn"] = names(options?.get("commitOn")).toMutableList()
+        val optionsList = method["optionsList"] as? List<*> ?: emptyList<Any?>()
+        method["outcomes"] = optionsList.mapIndexedNotNull { index, option ->
+            val name = (option as? Map<*, *>)?.get("name")
+            if (name != "success" && name != "failure") return@mapIndexedNotNull null
+            val value = option["value"] as? Map<*, *> ?: emptyMap<String, Any?>()
+            val from = value["from"]?.let { names(it) }
+            buildMap()
+                .with("kind", name)
+                .with("from", from)
+                .with("to", value["to"]?.toString())
+                .with("returns", value["returns"]?.toString())
+                .with("error", value["error"]?.toString())
+                .with("events", names(value["events"]))
+                .with("optionIndex", index)
+        }.toMutableList()
+    }
+
+    private fun names(value: Any?): List<String> = when (value) {
+        null, true -> emptyList()
+        is List<*> -> value.filterNotNull().map { it.toString() }
+        else -> listOf(value.toString())
     }
 
     override fun enterService(ctx: ZdlParser.ServiceContext) {
@@ -719,9 +751,14 @@ class ZdlListenerImpl : ZdlBaseListener() {
         val methodParamIdIsOptional = ctx.service_method_parameter_id()?.OPTIONAL() != null
         val methodParameter = ctx.service_method_parameter()?.ID()?.text
         val methodParameterIsOptional = ctx.service_method_parameter()?.OPTIONAL() != null
-        val returnType = ctx.service_method_return()?.ID()?.text
-        val returnTypeIsArray = ctx.service_method_return()?.ARRAY() != null
-        val returnTypeIsOptional = ctx.service_method_return()?.OPTIONAL() != null
+        val returnTypeCtx = ctx.service_method_return()?.service_method_return_type()
+        // spec:dsl-kotlin/command-outcomes#co-r1: `void` is no return type, as an absent one
+        val returnType = returnTypeCtx?.ID()?.text?.takeIf { it != "void" }
+        val returnTypeIsArray = returnTypeCtx?.ARRAY() != null
+        val returnTypeIsOptional = returnTypeCtx?.OPTIONAL() != null
+        val errorCtxs = ctx.service_method_return()?.service_method_error().orEmpty()
+        // `output` is set by the post processor, once every output is known
+        val errors = errorCtxs.mapNotNull { it.ID()?.text }.map { buildMap().with("name", it).with("output", false) }.toMutableList()
         val withEvents = getServiceMethodEvents(location, ctx.with_events())
         val jd = javadoc(first(ctx.javadoc(), ctx.suffix_javadoc()))
 
@@ -736,6 +773,9 @@ class ZdlListenerImpl : ZdlBaseListener() {
             .with("returnType", returnType)
             .with("returnTypeIsArray", returnTypeIsArray)
             .with("returnTypeIsOptional", returnTypeIsOptional)
+            .with("errors", errors)
+            .with("commitOn", mutableListOf<String>())
+            .with("outcomes", mutableListOf<Any?>())
             .with("transition", null)
             .with("withEvents", withEvents)
             .with("javadoc", jd)
@@ -746,7 +786,8 @@ class ZdlListenerImpl : ZdlBaseListener() {
         model.setLocation(location, getLocations(ctx))
         model.setLocation("$location.name", getLocations(ctx.service_method_name()))
         model.setLocation("$location.parameter", getLocations(ctx.service_method_parameter()))
-        model.setLocation("$location.returnType", getLocations(ctx.service_method_return()))
+        model.setLocation("$location.returnType", getLocations(returnTypeCtx))
+        errorCtxs.forEachIndexed { i, errorCtx -> model.setLocation("$location.errors.$i", getLocations(errorCtx)) }
     }
 
     /**
@@ -819,6 +860,7 @@ class ZdlListenerImpl : ZdlBaseListener() {
 
     override fun exitService_method(ctx: ZdlParser.Service_methodContext) {
         mirrorRulesAsPolicyOption(currentStack.last())
+        readCommandResults(currentStack.last(), service = true)
         // Extract from/to transition from @transition annotation (after options have been merged)
         val transitionOption = JSONPath.get<Map<*, *>>(currentStack.last(), "options.transition")
         if (transitionOption != null) {

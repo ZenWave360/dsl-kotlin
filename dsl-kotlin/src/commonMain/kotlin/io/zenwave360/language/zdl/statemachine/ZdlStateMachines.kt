@@ -200,14 +200,6 @@ object ZdlStateMachines {
         return aggregate?.let { "aggregates.$it.options.lifecycle" } ?: "entities.$entity"
     }
 
-    private fun ZdlModel.locationOf(path: String): IntArray? {
-        var candidate = path
-        while (candidate.isNotEmpty()) {
-            (getLocations()[candidate] as? IntArray)?.let { return it }
-            candidate = candidate.substringBeforeLast('.', "")
-        }
-        return null
-    }
 
     private fun states(value: Any?): List<String> = when (value) {
         is List<*> -> value.map { it.toString() }
@@ -217,4 +209,14 @@ object ZdlStateMachines {
 
     /** The state of an entity that does not exist yet, before a creating transition. */
     const val NONE = "none"
+}
+
+/** The location of [path], or of its nearest parent that has one. */
+internal fun ZdlModel.locationOf(path: String): IntArray? {
+    var candidate = path
+    while (candidate.isNotEmpty()) {
+        (getLocations()[candidate] as? IntArray)?.let { return it }
+        candidate = candidate.substringBeforeLast('.', "")
+    }
+    return null
 }

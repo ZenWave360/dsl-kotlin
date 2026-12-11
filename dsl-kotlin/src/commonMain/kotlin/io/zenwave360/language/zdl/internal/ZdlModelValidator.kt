@@ -392,9 +392,11 @@ class ZdlModelValidator {
                     model.addProblem(path("services", key, "methods", methodName ?: "", "parameter"), parameter, "%s is not an entity or input")
                 }
                 val returnType = JSONPath.get(method, "$.returnType") as? String
-                if (returnType != null && !isEntity(model, returnType) && !isInput(model, returnType) && !isOutput(model, returnType)) {
-                    model.addProblem(path("services", key, "methods", methodName ?: "", "returnType"), returnType, "%s is not an entity, input or output")
+                // spec:dsl-kotlin/command-outcomes#co-r2: a standard field type is a valid return type
+                if (returnType != null && !isEntity(model, returnType) && !isInput(model, returnType) && !isOutput(model, returnType) && !isStandardFieldType(returnType)) {
+                    model.addProblem(path("services", key, "methods", methodName ?: "", "returnType"), returnType, "%s is not an entity, input, output or standard type")
                 }
+                validateMethodErrors(model, path("services", key, "methods", methodName ?: ""), method)
                 @Suppress("UNCHECKED_CAST")
                 val withEvents = (method["withEvents"] ?: emptyList<Any>()) as List<Any>
                 for ((i, event) in withEvents.withIndex()) {
@@ -415,6 +417,25 @@ class ZdlModelValidator {
             }
         }
         return null
+    }
+
+    /**
+     * The errors of a method's union and its `@commitOn` (spec:dsl-kotlin/command-outcomes#co-r1,
+     * spec:dsl-kotlin/command-outcomes#co-r3): an error is an output or a name declared nowhere, listed once; `@commitOn`
+     * names errors of the union.
+     */
+    private fun validateMethodErrors(model: ZdlModel, methodPath: String, method: Map<String, Any?>) {
+        val errors = (method["errors"] as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.get("name") as? String }
+        errors.forEachIndexed { i, error ->
+            when {
+                errors.indexOf(error) != i -> model.addProblem(path(methodPath, "errors", "$i"), error, "%s is listed twice")
+                isEntity(model, error) || isInput(model, error) || isEvent(model, error) || isEnum(model, error) || isStandardFieldType(error) ->
+                    model.addProblem(path(methodPath, "errors", "$i"), error, "%s is not an output: an error is an output or a name declared nowhere")
+            }
+        }
+        (method["commitOn"] as? List<*>).orEmpty().map { it.toString() }.filter { it !in errors }.forEach { name ->
+            model.addProblem(path(methodPath, "options", "commitOn"), name, "%s is not an error of this method")
+        }
     }
 
     /**
