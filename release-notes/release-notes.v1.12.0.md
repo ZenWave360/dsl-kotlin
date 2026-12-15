@@ -2,8 +2,6 @@
 
 Release **1.12.0** of `dsl-kotlin`, `dsl-views` and `dsl-docs` (`io.zenwave360.dsl`), and of the `@zenwave360/dsl` npm package.
 
-<!-- DRAFT 2026-12-11: not released. "Command results" is filled in as CO-A and CO-B land (spec: zenwave-specs dsl-kotlin/command-outcomes.md). -->
-
 ## What's New
 
 ### Command results: return type, errors and commit policy
@@ -19,6 +17,8 @@ Release **1.12.0** of `dsl-kotlin`, `dsl-views` and `dsl-docs` (`io.zenwave360.d
 - `@success` and `@failure` declare the branches of a command: `from`, `to`, `returns` or `error`, and the events emitted together. They narrow `@transition`, which stays the product of its `from` and `to`. They are optional and are read only by the checks, the walk, the explorer and the diagrams, never by code generators.
 - Warnings when an outcome does not fit the signature, the transition or `withEvents`, when a method with outcomes leaves a state pair, event or error uncovered, and when a failure that changes state rolls back.
 - The walk and the explorer take a command's branch from its outcomes; a `@failure` with no `to` declares what a command does outside its `from`.
+- A branch that emits nothing takes an outcome that declares no events; a declared rejection emits the events its branch emits.
+- Each explored step and graph edge carries the outcomes it took, as `voidPayment failure (VoidFailed)`.
 - The state machine diagram labels edges by outcome.
 
 ### Experimental: state machines

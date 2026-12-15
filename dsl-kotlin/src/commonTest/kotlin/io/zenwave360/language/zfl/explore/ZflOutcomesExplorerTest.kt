@@ -105,4 +105,56 @@ class ZflOutcomesExplorerTest {
         val undeclared = explore(zfl, zdl = zdl(outcomes.replace("@failure(from: VOIDED, error: AlreadyVoided)", ""), initial = "VOIDED"), enabled = setOf("E5")).starts.single()
         assertTrue(undeclared.findings.any { it.check == "E5" }, undeclared.findings.map { it.message }.toString())
     }
+    /** A branch that emits nothing takes the outcome that declares no events, never a state change that would emit one (the Arcadia reservation timer). */
+    @Test
+    fun aSilentBranchTakesTheOutcomeWithNoEvents() {
+        val zdl = """
+            @aggregate
+            @lifecycle(field: status, initial: AUTHORIZED)
+            entity Payment {
+                orderId String required unique
+                status PaymentStatus
+            }
+            enum PaymentStatus { AUTHORIZED, VOIDED }
+
+            input PaymentInput { orderId String }
+            output NoneResult { orderId String }
+            output StartedResult { orderId String }
+
+            event VoidAccepted { orderId String }
+
+            service PaymentService for (Payment) {
+                getStatus(PaymentInput) NoneResult
+
+                @success(to: VOIDED, events: VoidAccepted)
+                @failure(from: AUTHORIZED)
+                @transition(from: AUTHORIZED, to: VOIDED)
+                voidPayment(PaymentInput) Payment withEvents VoidAccepted
+            }
+        """
+        val zfl = """
+            systems { Shop { service PaymentService { commands: voidPayment, getStatus } } }
+            flow VoidFlow {
+                view VoidView by Payment.orderId { Payment }
+                start Go { orderId String }
+                when Go do voidPayment {
+                    service Shop.PaymentService
+                    call getStatus
+                    on NoneResult emits VoidAccepted
+                }
+                do getStatus {
+                    service Shop.PaymentService
+                    response NoneResult
+                    response StartedResult
+                }
+                end {
+                    voided: VoidAccepted { Payment: VOIDED }
+                }
+            }
+        """
+        val start = explore(zfl, zdl = zdl).starts.single()
+        val voidSteps = start.steps.filter { it.command == "voidPayment" }
+        assertTrue(voidSteps.none { it.emits.isEmpty() && it.diff["Payment"]?.endsWith("VOIDED") == true }, voidSteps.map { it.diff to it.outcomes }.toString())
+        assertTrue(voidSteps.any { it.emits.isEmpty() && "voidPayment rejected" in it.outcomes }, voidSteps.map { it.diff to it.outcomes }.toString())
+    }
 }
