@@ -14,11 +14,6 @@ on:
         required: false
         type: string
         default: ""
-      publishNpm:
-        description: "Publish @zenwave360/dsl to npm (requires npm-publish environment approval)"
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -38,7 +33,7 @@ jobs:
       development-version: ${{ inputs.developmentVersion }}
       artifact-id: dsl-kotlin
       publish-npm: true
-      dispatch-publish-npm: ${{ inputs.publishNpm }}
+      dispatch-publish-npm: true
       npm-package: "@zenwave360/dsl"
       npm-package-dir: build/js/packages/dsl-kotlin
     secrets:
