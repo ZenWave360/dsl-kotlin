@@ -25,15 +25,15 @@ artifact. `dsl-views` depends on `dsl-kotlin`; `dsl-docs` depends on
    intended release changes to `main`.
 2. Run the **Release** workflow from `main` with the semantic `version` (no
    `v` prefix). `developmentVersion` is optional; otherwise the workflow uses
-   the next patch `-SNAPSHOT`. Every release also publishes
-   `@zenwave360/dsl` to npm (trusted publishing).
+   the next patch `-SNAPSHOT`. `publishNpm` defaults to `true`
+   (publishes `@zenwave360/dsl` to npm by trusted publishing); set it to `false` to skip npm.
 3. The shared release workflow prepares the version change and tag, then runs
    the root Gradle build and Maven publication. Root `build` and
    `publishToMavenCentral` include all three modules.
 4. Review the Maven deployment or deployments in the Sonatype Central Portal
    and publish them there. The deployment includes artifacts that depend on
    one another, so publish the complete set for the release.
-5. Approve the `npm-publish` environment. The
+5. Unless `publishNpm` was `false`, approve the `npm-publish` environment. The
    workflow publishes only the `dsl-kotlin` generated package,
    `@zenwave360/dsl`.
 
