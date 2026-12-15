@@ -272,7 +272,10 @@ service_method_name: ID;
 service_method_parameter_natural: '@natural';
 service_method_parameter_id: PARAM_ID | PARAM_ID OPTIONAL;
 service_method_parameter: ID | ID OPTIONAL;
-service_method_return: ID | ID ARRAY | ID OPTIONAL;
+// spec:dsl-kotlin/command-outcomes#co-r1: the return type, or void, then the errors
+service_method_return: service_method_return_type service_method_error*;
+service_method_return_type: ID | ID ARRAY | ID OPTIONAL;
+service_method_error: OR ID;
 
 
 with_events: WITH_EVENTS (with_events_events)*;

@@ -7,6 +7,11 @@ import kotlinx.serialization.Serializable
 data class ZflPolicy(
     val description: String?,
     val triggers: List<String>,
+    /**
+     * The groups of `when A, B and C | D`, one list of events per `and` operand; empty unless the `when` has an `and` join
+     * (spec:dsl-kotlin/flow-explorer#fx-a6). [triggers] holds their events, flat.
+     */
+    val joinGroups: List<List<String>> = emptyList(),
     val condition: String?,
     val compensates: String? = null,
     val command: String,

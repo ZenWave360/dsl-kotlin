@@ -1,0 +1,159 @@
+/**
+ * Indicadores básicos para el gestor municipal.
+ *
+ * Borrador pendiente de revisar los flujos ZFL.
+ */
+config {
+    id "urn:gal.pistaaberta:analytics"
+    version "0.1.0"
+    title "PistaAberta - Analytics"
+    moduleBasePackage "gal.pistaaberta.analytics"
+    persistence jpa
+    layout SimpleDomainProjectLayout
+
+    plugins {
+        /** Generates an OpenAPI 3.0 specification from this ZDL model. */
+        ZDLToOpenAPIPlugin {
+            idType integer
+            idTypeFormat int64
+            targetFile "src/main/resources/public/apis/analytics-openapi.yml"
+        }
+    }
+}
+
+apis {
+    zdl client BookingsZdl "./bookings-domain-model.zdl"
+}
+
+/** Registro de reserva. Copia anónima de una reserva, para calcular indicadores. */
+@aggregate
+entity BookingRecord {
+    bookingId String required unique
+    municipalityId String required
+    facilityId String required
+    unitId String required
+    startsAt LocalDateTime required
+    channel BookingChannel required
+    partySize Integer required
+    status BookingRecordStatus required
+    clubBooking Boolean required
+    /** Vecino o foráneo, según el dato declarado. */
+    residentDeclared Boolean
+    cancellationReason String maxlength(40)
+}
+
+policies (BookingRecord) {
+    anonymousByDesign "Registro de reserva. No guarda datos del titular. Se conserva tras anonimizar la reserva."
+    noShowIsIncomplete "No presentada. El dato es incompleto porque depende de que el personal lo marque."
+}
+
+enum BookingChannel {
+    ONLINE(1)
+    ASSISTED(2)
+}
+
+enum BookingRecordStatus {
+    CONFIRMED(1)
+    CANCELLED(2)
+    COMPLETED(3)
+    NO_SHOW(4)
+}
+
+input RecordBookingInput {
+    bookingId String required
+    municipalityId String required
+    facilityId String required
+    unitId String required
+    startsAt LocalDateTime required
+    channel BookingChannel required
+    partySize Integer required
+    clubId String
+    residentDeclared Boolean
+}
+
+input RecordBookingModificationInput {
+    bookingId String required
+    unitId String required
+    startsAt LocalDateTime required
+    partySize Integer required
+}
+
+input RecordBookingCancellationInput {
+    bookingId String required
+    reason String required
+}
+
+input RecordBookingStatusInput {
+    bookingId String required
+}
+
+input IndicatorsInput {
+    municipalityId String required
+    /** Vacío para todo el concello. */
+    facilityId String
+    from LocalDate required
+    to LocalDate required
+}
+
+/** Indicadores. Se consultan en pantalla, sin exportación programada. */
+output MunicipalityIndicators {
+    municipalityId String
+    from LocalDate
+    to LocalDate
+    bookings Integer
+    cancellations Integer
+    noShows Integer
+    onlineBookings Integer
+    assistedBookings Integer
+    residentBookings Integer
+    nonResidentBookings Integer
+    occupancy UnitOccupancy[] {
+        unitId String
+        startsAt LocalDateTime
+        occupiedSeats Integer
+        capacity Integer
+    }
+}
+
+@rest("/indicators")
+service AnalyticsService for (BookingRecord) {
+
+    @listener(zdl: BookingsZdl, event: BookingConfirmed)
+    recordBooking(RecordBookingInput) BookingRecord withEvents BookingRecorded
+
+    @listener(zdl: BookingsZdl, event: BookingModified)
+    recordBookingModification(RecordBookingModificationInput) BookingRecord withEvents BookingModificationRecorded
+
+    @listener(zdl: BookingsZdl, event: BookingCancelled)
+    recordBookingCancellation(RecordBookingCancellationInput) BookingRecord withEvents BookingCancellationRecorded
+
+    @listener(zdl: BookingsZdl, event: BookingCompleted)
+    recordBookingCompletion(RecordBookingStatusInput) BookingRecord withEvents BookingCompletionRecorded
+
+    @listener(zdl: BookingsZdl, event: BookingMarkedNoShow)
+    recordBookingNoShow(RecordBookingStatusInput) BookingRecord withEvents BookingNoShowRecorded
+
+    /** Solo el gestor municipal de este concello. */
+    @post("/searches")
+    getMunicipalityIndicators(IndicatorsInput) MunicipalityIndicators
+}
+
+event BookingRecorded {
+    bookingId String
+}
+
+event BookingModificationRecorded {
+    bookingId String
+}
+
+event BookingCancellationRecorded {
+    bookingId String
+}
+
+event BookingCompletionRecorded {
+    bookingId String
+}
+
+event BookingNoShowRecorded {
+    bookingId String
+}

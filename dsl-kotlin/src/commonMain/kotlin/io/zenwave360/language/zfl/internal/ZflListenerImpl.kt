@@ -471,6 +471,7 @@ class ZflListenerImpl : ZflBaseListener() {
     override fun enterFlow_do_call(ctx: ZflParser.Flow_do_callContext) {
         appendStep(currentStack.last(), buildMap()
             .with("type", "call")
+            .with("line", ctx.start?.line)
             .with("async", ctx.ASYNC() != null)
             .with("action", getText(ctx.flow_command_name())))
     }
@@ -480,6 +481,7 @@ class ZflListenerImpl : ZflBaseListener() {
         val endOutcome = endOutcomes.firstOrNull()
         val step = buildMap()
             .with("type", "on")
+            .with("line", ctx.start?.line)
             // Keep endOutcome for consumers of the pre-list grammar; endOutcomes is authoritative.
             .with("endOutcome", endOutcome)
             .with("endOutcomes", endOutcomes)
@@ -516,6 +518,7 @@ class ZflListenerImpl : ZflBaseListener() {
         eventNames.forEachIndexed { index, endOutcome ->
             appendStep(action, buildMap()
                 .with("type", "signal")
+                .with("line", ctx.start?.line)
                 .with("endOutcome", endOutcome)
                 .with("emits", signalBody.EMITS() != null)
                 .with("response", signalBody.RESPONSE() != null)

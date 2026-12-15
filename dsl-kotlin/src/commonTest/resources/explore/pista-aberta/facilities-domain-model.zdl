@@ -1,0 +1,347 @@
+/**
+ * Instalaciones deportivas, unidades reservables, plantillas de franjas, normas de uso y tarifas.
+ *
+ * Borrador pendiente de revisar los flujos ZFL.
+ */
+config {
+    id "urn:gal.pistaaberta:facilities"
+    version "0.1.0"
+    title "PistaAberta - Facilities"
+    moduleBasePackage "gal.pistaaberta.facilities"
+    persistence jpa
+    layout LayeredProjectLayout
+
+    plugins {
+        /** Generates an OpenAPI 3.0 specification from this ZDL model. */
+        ZDLToOpenAPIPlugin {
+            idType integer
+            idTypeFormat int64
+            targetFile "src/main/resources/public/apis/facilities-openapi.yml"
+        }
+    }
+}
+
+apis {
+    zdl client BookingsZdl "./bookings-domain-model.zdl"
+    zdl client MunicipalitiesZdl "./municipalities-domain-model.zdl"
+}
+
+/** Instalación deportiva. Sitio físico de un concello. No se reserva directamente. */
+@aggregate
+entity Facility {
+    municipalityId String required
+    name String required maxlength(120)
+    description String maxlength(1000)
+    address String required maxlength(255)
+    active Boolean required
+}
+
+/** Unidad reservable. Lo que se reserva dentro de una instalación. */
+@aggregate
+entity BookableUnit {
+    municipalityId String required
+    name String required maxlength(120)
+    description String maxlength(1000)
+    /** Aforo. Plazas de la unidad en cada franja. El uso exclusivo es un aforo de 1. */
+    capacity Integer = 1 required min(1)
+    active Boolean required
+    /** Tarifa. Precio informativo. La plataforma no cobra. */
+    tariff Tariff {
+        standardAmount BigDecimal
+        /** Tarifa de vecino. La comprueba el personal, no la plataforma. */
+        residentAmount BigDecimal
+        currency String = "EUR" maxlength(3)
+        notes String maxlength(255)
+    }
+    /** Reglas de reserva que sobrescriben las del concello. Un valor vacío se hereda. */
+    bookingPolicyOverride BookingPolicyOverride {
+        maxAdvanceDays Integer
+        maxActiveBookingsPerCitizen Integer
+        maxActiveBookingsPerClub Integer
+        cancellationDeadlineHours Integer
+        maxPartySize Integer
+    }
+}
+
+relationship ManyToOne {
+    BookableUnit{facility required} to Facility
+}
+
+/**
+ * Plantilla de franjas. Franjas por día de la semana con fechas de vigencia.
+ * Pertenece a una instalación o, si indica unidad, solo a esa unidad.
+ */
+@aggregate
+@lifecycle(field: status, initial: DRAFT)
+entity SlotTemplate {
+    municipalityId String required
+    facilityId String required
+    /** Vacío si es la plantilla genérica de la instalación. */
+    unitId String
+    name String required maxlength(120)
+    status SlotTemplateStatus required
+    validFrom LocalDate required
+    /** Vacío si no tiene fecha de fin. */
+    validTo LocalDate
+    /** Duración de cada franja, en minutos. */
+    slotDurationMinutes Integer required min(5)
+    @json dailySchedules DailySchedule[] required minlength(1) {
+        dayOfWeek Weekday required
+        /** Hora de la primera franja, en formato HH:mm. */
+        opensAt String required pattern(/^([01][0-9]|2[0-3]):[0-5][0-9]$/)
+        /** Hora en la que termina la última franja, en formato HH:mm. */
+        closesAt String required pattern(/^([01][0-9]|2[0-3]):[0-5][0-9]$/)
+    }
+}
+
+policies (SlotTemplate) {
+    templateInForceIsNotEditable "Plantilla de franjas. Una plantilla en vigor no se edita: se activa otra con fecha de inicio."
+    unitTemplateOverridesFacility "Plantilla de franjas. La unidad hereda la de su instalación, salvo que tenga una propia."
+}
+
+enum SlotTemplateStatus {
+    DRAFT(1)
+    ACTIVE(2)
+    RETIRED(3)
+}
+
+enum Weekday {
+    MONDAY(1)
+    TUESDAY(2)
+    WEDNESDAY(3)
+    THURSDAY(4)
+    FRIDAY(5)
+    SATURDAY(6)
+    SUNDAY(7)
+}
+
+/**
+ * Normas de uso. Texto que escribe el gestor por instalación o unidad. El sistema no
+ * las aplica. Cada publicación es una versión nueva, para guardar la que se aceptó.
+ */
+@aggregate
+entity UsageRules {
+    municipalityId String required
+    facilityId String required
+    /** Vacío si son las normas de la instalación. */
+    unitId String
+    /** Revisión: número de la publicación. Es el que acepta el ciudadano al reservar. */
+    revision Integer required min(1)
+    text String required maxlength(10000)
+    publishedAt Instant required
+}
+
+input GetBookingTermsInput {
+    unitId String required
+    startsAt LocalDateTime required
+}
+
+/** Lo necesario para decidir una reserva sobre una franja que existe. */
+output BookingTermsResult {
+    municipalityId String
+    facilityId String
+    unitId String
+    startsAt LocalDateTime
+    endsAt LocalDateTime
+    capacity Integer
+    /** Reglas de reserva efectivas: las del concello o las que sobrescribe la unidad. */
+    bookingPolicy EffectiveBookingPolicy {
+        maxAdvanceDays Integer
+        maxActiveBookingsPerCitizen Integer
+        maxActiveBookingsPerClub Integer
+        cancellationDeadlineHours Integer
+        maxPartySize Integer
+    }
+    usageRulesVersion Integer
+}
+
+output SlotNotBookable {
+    unitId String
+    startsAt LocalDateTime
+    reason SlotNotBookableReason
+}
+
+enum SlotNotBookableReason {
+    UNIT_NOT_FOUND(1)
+    UNIT_INACTIVE(2)
+    NO_SUCH_SLOT(3)
+}
+
+enum GetBookingTermsOutcome {
+    BOOKABLE(1)
+    NOT_BOOKABLE(2)
+}
+
+/**
+ * Agrupa las dos respuestas de getBookingTerms, porque ZDL no tiene un tipo de retorno
+ * alternativo. Según outcome, solo una de las dos tiene valor.
+ */
+output GetBookingTermsResult {
+    outcome GetBookingTermsOutcome required
+    terms BookingTermsResult
+    notBookable SlotNotBookable
+}
+
+input ListBookableUnitsInput {
+    municipalityId String required
+    /** Vacío para todo el concello. */
+    facilityId String
+}
+
+output BookableUnitsResult {
+    units BookableUnitSummary[] {
+        unitId String
+        facilityId String
+        name String
+    }
+}
+
+input FacilityInput {
+    municipalityId String required
+    name String required maxlength(120)
+    description String maxlength(1000)
+    address String required maxlength(255)
+}
+
+input BookableUnitInput {
+    facilityId String required
+    name String required maxlength(120)
+    description String maxlength(1000)
+    capacity Integer required min(1)
+    tariff TariffInput {
+        standardAmount BigDecimal
+        residentAmount BigDecimal
+        currency String maxlength(3)
+        notes String maxlength(255)
+    }
+    bookingPolicyOverride BookingPolicyOverrideInput {
+        maxAdvanceDays Integer
+        maxActiveBookingsPerCitizen Integer
+        maxActiveBookingsPerClub Integer
+        cancellationDeadlineHours Integer
+        maxPartySize Integer
+    }
+}
+
+input SlotTemplateInput {
+    facilityId String required
+    unitId String
+    name String required maxlength(120)
+    validFrom LocalDate required
+    validTo LocalDate
+    slotDurationMinutes Integer required min(5)
+    dailySchedules DailyScheduleInput[] required minlength(1) {
+        dayOfWeek Weekday required
+        opensAt String required
+        closesAt String required
+    }
+}
+
+/** Crea otra plantilla en borrador a partir de una existente, para otra temporada. */
+input CloneSlotTemplateInput {
+    name String required maxlength(120)
+    validFrom LocalDate required
+    validTo LocalDate
+}
+
+input ChangeSlotTemplateInput {
+    templateId String required
+    validFrom LocalDate required
+}
+
+output SlotTemplateImpactPreview {
+    templateId String
+    validFrom LocalDate
+    /** Reservas confirmadas que quedan fuera de las nuevas franjas. */
+    affectedBookings AffectedBooking[] {
+        bookingId String
+        unitId String
+        startsAt LocalDateTime
+    }
+}
+
+input UsageRulesInput {
+    facilityId String required
+    unitId String
+    text String required maxlength(10000)
+}
+
+@rest("/facilities")
+service FacilityCatalogService for (Facility, BookableUnit) {
+
+    @post
+    createFacility(FacilityInput) Facility
+
+    @put("/{id}")
+    updateFacility(id, FacilityInput) Facility?
+
+    @get("/{id}")
+    getFacility(id) Facility?
+
+    @get
+    listFacilities() Facility[]
+
+    @post("/units")
+    createBookableUnit(BookableUnitInput) BookableUnit
+
+    @put("/units/{id}")
+    updateBookableUnit(id, BookableUnitInput) BookableUnit?
+
+    @get("/units/{id}")
+    getBookableUnit(id) BookableUnit?
+
+    /** Llamada desde bookings al reservar o modificar. */
+    @calls(zdl: MunicipalitiesZdl, command: MunicipalityService.getMunicipality)
+    getBookingTerms(GetBookingTermsInput) GetBookingTermsResult
+
+    /** Llamada desde bookings para calcular el alcance de un bloqueo. */
+    listBookableUnits(ListBookableUnitsInput) BookableUnitsResult
+}
+
+@rest("/slot-templates")
+service SlotTemplateService for (SlotTemplate) {
+
+    @post
+    @transition(to: DRAFT)
+    createSlotTemplate(SlotTemplateInput) SlotTemplate
+
+    @post("/{id}/clones")
+    @transition(to: DRAFT)
+    cloneSlotTemplate(id, CloneSlotTemplateInput) SlotTemplate
+
+    @policy(templateInForceIsNotEditable)
+    @put("/{id}")
+    @transition(from: DRAFT, to: DRAFT)
+    updateSlotTemplate(id, SlotTemplateInput) SlotTemplate?
+
+    @get("/{id}")
+    getSlotTemplate(id) SlotTemplate?
+
+    /** Muestra al gestor las reservas afectadas. No cambia nada. */
+    @post("/change-previews")
+    @calls(zdl: BookingsZdl, command: SlotBlockService.findBookingsOutsideSlots)
+    previewSlotTemplateChange(ChangeSlotTemplateInput) SlotTemplateImpactPreview
+
+    @post("/activations")
+    @transition(from: DRAFT, to: ACTIVE)
+    activateSlotTemplate(ChangeSlotTemplateInput) SlotTemplate withEvents SlotTemplateActivated
+}
+
+@rest("/usage-rules")
+service UsageRulesService for (UsageRules) {
+
+    @post
+    publishUsageRules(UsageRulesInput) UsageRules
+
+    @get("/{id}")
+    getUsageRules(id) UsageRules?
+}
+
+event SlotTemplateActivated {
+    templateId String
+    municipalityId String
+    facilityId String
+    /** Vacío si es la plantilla genérica de la instalación. */
+    unitId String
+    validFrom LocalDate
+}

@@ -7,6 +7,9 @@ Arcadia Editions - Fulfillment Shipping
 
 Source: `fulfillment-shipping-domain-model.zdl`
 
+> **Problems** (this section may be incomplete):
+> - line 24:0: State FAILED of Fulfillment cannot be reached from SCHEDULED.
+
 Back to the [architecture](../architecture.md).
 
 ## Contents

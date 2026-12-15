@@ -1,0 +1,107 @@
+config {
+    version "0.0.0"
+}
+
+systems {
+
+    @zdl("../models/bookings-domain-model.zdl")
+    Bookings {
+        service BookingService for (Booking) {
+            commands: completeBooking, markBookingNoShow
+        }
+    }
+
+    @zdl("../models/notifications-domain-model.zdl")
+    Notifications {
+        service NotificationService for (Notification) {
+            commands: sendBookingReminder
+        }
+    }
+
+    @zdl("../models/analytics-domain-model.zdl")
+    Analytics {
+        service AnalyticsService for (BookingRecord) {
+            commands: recordBookingCompletion, recordBookingNoShow
+        }
+    }
+}
+
+/**
+ * Ciclo de vida de una reserva tras confirmarse.
+ *
+ * Cubre el recordatorio, el paso a completada y la marca de no presentada.
+ *
+ * Completada no garantiza que alguien acudiera. Significa que no consta que
+ * faltara nadie. El personal no marca a los presentes, y por eso el dato de no
+ * presentados es incompleto.
+ */
+flow BookingLifecycleFlow {
+
+    /** El recordatorio solo sale si la reserva sigue confirmada. */
+    @actor(Scheduler)
+    @time("24 hours before the slot starts and Booking is CONFIRMED")
+    start BookingReminderDue {
+        bookingId String
+    }
+
+    /**
+     * Recordatorio por correo. Una persona sin cuenta no lo recibe. Si el correo
+     * falla, la reserva no cambia.
+     */
+    when BookingReminderDue do sendBookingReminder {
+        service Notifications.NotificationService
+        @outcome(sent)
+        emits NotificationSent
+        @outcome("no-account")
+        emits NotificationSkipped
+        @failure @outcome(failed)
+        emits NotificationFailed
+    }
+
+    /** Al terminar la franja, la reserva confirmada pasa a completada. */
+    @actor(Scheduler)
+    @time("when the slot ends and Booking is CONFIRMED")
+    start BookingSlotEnded {
+        bookingId String
+    }
+
+    when BookingSlotEnded do completeBooking {
+        service Bookings.BookingService
+        emits BookingCompleted
+    }
+
+    /** Indicadores. Registra la reserva como usada. */
+    when BookingCompleted do recordBookingCompletion {
+        service Analytics.AnalyticsService
+        emits BookingCompletionRecorded
+    }
+
+    /**
+     * No presentada. El personal de instalación la marca durante las 24 horas
+     * siguientes al final de la franja. Se registra sin sanción automática.
+     */
+    @actor(FacilityStaff)
+    start MarkNoShow {
+        bookingId String
+    }
+
+    when MarkNoShow do markBookingNoShow {
+        service Bookings.BookingService
+        @outcome(marked)
+        emits response BookingMarkedNoShow
+        @outcome("window-closed")
+        response NoShowRejected
+    }
+
+    /** Indicadores. Registra la reserva como no presentada. */
+    when BookingMarkedNoShow do recordBookingNoShow {
+        service Analytics.AnalyticsService
+        emits BookingNoShowRecorded
+    }
+
+    end {
+        completed: BookingCompletionRecorded
+        noShow: BookingNoShowRecorded
+        rejected: NoShowRejected
+    }
+}

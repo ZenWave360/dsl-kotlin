@@ -72,6 +72,12 @@ class ZdlModelPostProcessor {
             allEntitiesAndEnums.putAll(outputs)
             model["allEntitiesAndEnums"] = allEntitiesAndEnums
 
+            // spec:dsl-kotlin/command-outcomes#co-r7: an error that names an output carries it
+            val errors = JSONPath.get(model, "$.services[*].methods[*].errors[*]", listOf<MutableMap<String, Any?>>())
+            for (error in errors) {
+                error["output"] = outputs.containsKey(error["name"])
+            }
+
             return model
         }
     }

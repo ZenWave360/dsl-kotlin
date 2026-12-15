@@ -31,3 +31,14 @@ Version 0.1.0
 | `orders-checkout-domain-model.zdl` | ZDL | `2bcf402624596e153c97fde086d2d421d0c401bea41c21ab26246d80304bef29` |
 | `payments-processing-domain-model.zdl` | ZDL | `874b4c3fee2456d375efa391f27537269d92e130d77051f6d67629ccc43e19bd` |
 
+## Problems
+
+- fulfillment-shipping-domain-model.zdl: line 24:0: State FAILED of Fulfillment cannot be reached from SCHEDULED.
+- notifications-consumer-domain-model.zdl: line 25:0: State SENT of Notification cannot be reached from PENDING.
+- notifications-consumer-domain-model.zdl: line 25:0: State FAILED of Notification cannot be reached from PENDING.
+- payments-processing-domain-model.zdl: line 25:0: State AUTHORIZED of Payment cannot be reached from AUTHORIZATION_REQUESTED.
+- payments-processing-domain-model.zdl: line 25:0: State DECLINED of Payment cannot be reached from AUTHORIZATION_REQUESTED.
+- payments-processing-domain-model.zdl: line 25:0: State FAILED of Payment cannot be reached from AUTHORIZATION_REQUESTED.
+- payments-processing-domain-model.zdl: line 25:0: State RETRY_EXHAUSTED of Payment cannot be reached from AUTHORIZATION_REQUESTED.
+- payments-processing-domain-model.zdl: line 25:0: State CAPTURED of Payment cannot be reached from AUTHORIZATION_REQUESTED.
+

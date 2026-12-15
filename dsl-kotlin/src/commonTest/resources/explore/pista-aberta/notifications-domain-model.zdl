@@ -1,0 +1,165 @@
+/**
+ * Avisos por correo.
+ *
+ * Borrador pendiente de revisar los flujos ZFL.
+ */
+config {
+    id "urn:gal.pistaaberta:notifications"
+    version "0.1.0"
+    title "PistaAberta - Notifications"
+    moduleBasePackage "gal.pistaaberta.notifications"
+    persistence jpa
+    layout HexagonalProjectLayout
+}
+
+apis {
+    zdl client BookingsZdl "./bookings-domain-model.zdl"
+    zdl client AccountsZdl "./accounts-domain-model.zdl"
+}
+
+/**
+ * Aviso. Correo a un ciudadano sobre una reserva. No guarda la dirección de correo: se
+ * obtiene de accounts al enviar, para no conservar datos personales tras una baja.
+ */
+@aggregate
+@lifecycle(field: status, initial: PENDING)
+entity Notification {
+    municipalityId String required
+    bookingId String required
+    citizenId String
+    type NotificationType required
+    status NotificationStatus required
+    createdAt Instant required
+    sentAt Instant
+    failedAt Instant
+    failureReason String maxlength(255)
+}
+
+policies (Notification) {
+    noAccountNoEmail "Aviso. Una persona sin cuenta no recibe correo."
+    emailFailureKeepsBooking "Aviso. Si el correo falla, la reserva no cambia."
+}
+
+enum NotificationType {
+    BOOKING_CONFIRMATION(1)
+    BOOKING_MODIFICATION(2)
+    BOOKING_CANCELLATION(3)
+    BOOKING_REMINDER(4)
+}
+
+enum NotificationStatus {
+    PENDING(1)
+    SENT(2)
+    SKIPPED(3)
+    FAILED(4)
+}
+
+/** La confirmación lleva un iCalendar adjunto. */
+input SendBookingConfirmationInput {
+    bookingId String required
+    municipalityId String required
+    facilityId String required
+    unitId String required
+    startsAt LocalDateTime required
+    endsAt LocalDateTime required
+    citizenId String
+}
+
+input SendBookingModificationInput {
+    bookingId String required
+    municipalityId String required
+    facilityId String required
+    unitId String required
+    startsAt LocalDateTime required
+    endsAt LocalDateTime required
+    citizenId String
+}
+
+input SendBookingCancellationInput {
+    bookingId String required
+    municipalityId String required
+    startsAt LocalDateTime required
+    citizenId String
+    /** Titular sin cuenta. */
+    guest Boolean
+    reason String required
+    note String
+}
+
+input SendBookingReminderInput {
+    bookingId String required
+}
+
+service NotificationService for (Notification) {
+
+    @listener(zdl: BookingsZdl, event: BookingConfirmed)
+    @calls(zdl: AccountsZdl, command: AccountService.getNotificationContact)
+    @calls(command: NotificationService.queueNotification)
+    @policy(noAccountNoEmail)
+    @policy(emailFailureKeepsBooking)
+    @transition(to: PENDING)
+    sendBookingConfirmation(SendBookingConfirmationInput) Notification
+
+    @listener(zdl: BookingsZdl, event: BookingModified)
+    @calls(zdl: AccountsZdl, command: AccountService.getNotificationContact)
+    @calls(command: NotificationService.queueNotification)
+    @policy(noAccountNoEmail)
+    @policy(emailFailureKeepsBooking)
+    @transition(to: PENDING)
+    sendBookingModification(SendBookingModificationInput) Notification
+
+    /**
+     * Si el titular no tiene cuenta, no hay correo. Si además canceló el concello
+     * (SLOT_BLOCKED, TEMPLATE_CHANGED), emite GuestCallRequired para pedir una llamada.
+     */
+    @listener(zdl: BookingsZdl, event: BookingCancelled)
+    @calls(zdl: AccountsZdl, command: AccountService.getNotificationContact)
+    @calls(command: NotificationService.queueNotification)
+    @policy(noAccountNoEmail)
+    @policy(emailFailureKeepsBooking)
+    @transition(to: PENDING)
+    sendBookingCancellation(SendBookingCancellationInput) Notification withEvents GuestCallRequired
+
+    @timer(api: SchedulerApi, channel: "booking-reminder-due-event-v1")
+    @calls(zdl: BookingsZdl, command: BookingService.getBooking)
+    @calls(zdl: AccountsZdl, command: AccountService.getNotificationContact)
+    @calls(command: NotificationService.queueNotification)
+    @policy(noAccountNoEmail)
+    @policy(emailFailureKeepsBooking)
+    @transition(to: PENDING)
+    sendBookingReminder(SendBookingReminderInput) Notification
+
+    @transition(from: PENDING, to: [SENT, SKIPPED, FAILED])
+    queueNotification(Notification) withEvents [NotificationSent | NotificationSkipped | NotificationFailed]
+}
+
+/** Aviso enviado. El tipo dice de qué reserva y por qué motivo. */
+event NotificationSent {
+    notificationId String
+    bookingId String
+    type NotificationType
+    sentAt Instant
+}
+
+/** Aviso sin enviar: el titular no tiene cuenta. */
+event NotificationSkipped {
+    notificationId String
+    bookingId String
+    type NotificationType
+}
+
+/** El correo falló. La reserva no cambia. */
+event NotificationFailed {
+    notificationId String
+    bookingId String
+    type NotificationType
+    reason String
+    failedAt Instant
+}
+
+/** Llamada pendiente. El concello canceló la reserva de una persona sin cuenta. */
+event GuestCallRequired {
+    bookingId String
+    municipalityId String
+    reason String
+}

@@ -7,6 +7,10 @@ Arcadia Editions - Notifications Consumer
 
 Source: `notifications-consumer-domain-model.zdl`
 
+> **Problems** (this section may be incomplete):
+> - line 25:0: State SENT of Notification cannot be reached from PENDING.
+> - line 25:0: State FAILED of Notification cannot be reached from PENDING.
+
 Back to the [architecture](../architecture.md).
 
 ## Contents

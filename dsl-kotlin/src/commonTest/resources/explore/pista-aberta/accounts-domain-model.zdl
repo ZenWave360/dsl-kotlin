@@ -1,0 +1,329 @@
+/**
+ * Ciudadanos, clubes, roles y consentimiento.
+ *
+ * Borrador pendiente de revisar los flujos ZFL.
+ */
+config {
+    id "urn:gal.pistaaberta:accounts"
+    version "0.1.0"
+    title "PistaAberta - Accounts"
+    moduleBasePackage "gal.pistaaberta.accounts"
+    persistence jpa
+    layout LayeredProjectLayout
+
+    plugins {
+        /** Generates an OpenAPI 3.0 specification from this ZDL model. */
+        ZDLToOpenAPIPlugin {
+            idType integer
+            idTypeFormat int64
+            targetFile "src/main/resources/public/apis/accounts-openapi.yml"
+        }
+    }
+}
+
+apis {
+    zdl client BookingsZdl "./bookings-domain-model.zdl"
+}
+
+/** Ciudadano. Persona con cuenta. Es global a todos los concellos de su despliegue. */
+@aggregate
+@lifecycle(field: status, initial: ACTIVE)
+entity Citizen {
+    /** Identificador del proveedor OIDC. */
+    subject String required unique maxlength(255)
+    email String required unique maxlength(254) pattern(/^[^@ ]+@[^@ ]+[.][^@ ]+$/)
+    displayName String required maxlength(120)
+    phone String maxlength(20)
+    /** Idioma de los avisos. */
+    preferredLanguage PreferredLanguage required
+    /** Concello de empadronamiento. Opcional y declarado. */
+    registeredMunicipalityId String
+    status CitizenStatus required
+    /** Momento en el que declaró cumplir la edad mínima. */
+    minimumAgeDeclaredAt Instant required
+    erasureRequestedAt Instant
+}
+
+policies (Citizen) {
+    minimumAge "Ciudadano. Hace falta declarar 14 años o más. No se guarda la fecha de nacimiento."
+    registeredMunicipalityIsDeclared "Concello de empadronamiento. Declarado y sin verificar. No da prioridad ni más antelación."
+}
+
+enum PreferredLanguage {
+    GL(1)
+    ES(2)
+}
+
+enum CitizenStatus {
+    ACTIVE(1)
+    ERASURE_REQUESTED(2)
+}
+
+/** Consentimiento. Aceptación por parte del ciudadano de una versión de un texto legal. */
+@aggregate
+entity Consent {
+    purpose ConsentPurpose required
+    policyVersion String required maxlength(20)
+    grantedAt Instant required
+    revokedAt Instant
+}
+
+enum ConsentPurpose {
+    PRIVACY_POLICY(1)
+    REGISTERED_MUNICIPALITY(2)
+}
+
+relationship ManyToOne {
+    Consent{citizen required} to Citizen
+}
+
+/** Club. Entidad de un concello, dada de alta por el gestor municipal. */
+@aggregate
+entity Club {
+    municipalityId String required
+    name String required maxlength(120)
+    active Boolean required
+}
+
+/** Asociación a un club. Una cuenta puede estar en varios clubes. */
+@aggregate
+@lifecycle(field: status, initial: REQUESTED)
+entity ClubMembership {
+    status ClubMembershipStatus required
+    requestedAt Instant required
+    decidedAt Instant
+}
+
+policies (ClubMembership) {
+    managerApprovesMembership "Asociación a un club. La aprueba el gestor municipal."
+}
+
+enum ClubMembershipStatus {
+    REQUESTED(1)
+    APPROVED(2)
+    REJECTED(3)
+    REMOVED(4)
+}
+
+relationship ManyToOne {
+    ClubMembership{club required} to Club
+    ClubMembership{citizen required} to Citizen
+}
+
+/** Asignación de rol. Rol de una cuenta en un concello y, para el personal, en instalaciones. */
+@aggregate
+entity RoleAssignment {
+    role AccountRole required
+    /** Vacío solo para el administrador de plataforma. */
+    municipalityId String
+    /** Instalaciones del personal. Vacío para los otros roles. */
+    facilityIds String[]
+}
+
+enum AccountRole {
+    FACILITY_STAFF(1)
+    MUNICIPAL_MANAGER(2)
+    PLATFORM_ADMIN(3)
+}
+
+relationship ManyToOne {
+    RoleAssignment{citizen required} to Citizen
+}
+
+input RegisterCitizenInput {
+    subject String required maxlength(255)
+    email String required maxlength(254) pattern(/^[^@ ]+@[^@ ]+[.][^@ ]+$/)
+    displayName String required maxlength(120)
+    phone String maxlength(20)
+    preferredLanguage PreferredLanguage required
+    registeredMunicipalityId String
+    minimumAgeDeclared Boolean required
+    privacyPolicyVersion String required
+}
+
+input UpdateCitizenProfileInput {
+    displayName String required maxlength(120)
+    phone String maxlength(20)
+    preferredLanguage PreferredLanguage required
+    registeredMunicipalityId String
+}
+
+input CheckBookingHolderInput {
+    /** Vacío si el titular no tiene cuenta. */
+    citizenId String
+    clubId String
+}
+
+output HolderEligibleResult {
+    citizenId String
+    /** Para el indicador de vecinos y foráneos. */
+    registeredMunicipalityId String
+}
+
+output HolderNotEligible {
+    citizenId String
+    reason HolderNotEligibleReason
+}
+
+enum HolderNotEligibleReason {
+    CITIZEN_NOT_ACTIVE(1)
+    NOT_CLUB_MEMBER(2)
+}
+
+enum CheckBookingHolderOutcome {
+    ELIGIBLE(1)
+    NOT_ELIGIBLE(2)
+}
+
+/** Agrupa las dos respuestas de checkBookingHolder. */
+output CheckBookingHolderResult {
+    outcome CheckBookingHolderOutcome required
+    eligible HolderEligibleResult
+    notEligible HolderNotEligible
+}
+
+/** Datos para escribir un aviso. Sin correo si la cuenta ya no existe. */
+output NotificationContact {
+    citizenId String
+    email String
+    displayName String
+    preferredLanguage PreferredLanguage
+}
+
+/** Datos del ciudadano en JSON, para ejercer la portabilidad. */
+output CitizenDataExport {
+    citizenId String
+    generatedAt Instant
+    file Blob
+}
+
+input EraseAccountInput {
+    citizenId String required
+}
+
+input ConsentInput {
+    purpose ConsentPurpose required
+    policyVersion String required maxlength(20)
+}
+
+@rest("/accounts")
+service AccountService for (Citizen, Consent) {
+
+    @post
+    @policy(minimumAge)
+    @policy(registeredMunicipalityIsDeclared)
+    @transition(to: ACTIVE)
+    registerCitizen(RegisterCitizenInput) Citizen withEvents CitizenRegistered
+
+    @put("/{id}")
+    updateCitizenProfile(id, UpdateCitizenProfileInput) Citizen?
+
+    @get("/{id}")
+    getCitizen(id) Citizen?
+
+    /** Llamada desde bookings al reservar. */
+    checkBookingHolder(CheckBookingHolderInput) CheckBookingHolderResult
+
+    /** Llamada desde notifications antes de enviar un aviso. */
+    @entityForId(Citizen)
+    getNotificationContact(id) NotificationContact?
+
+    @post("/{id}/consents")
+    grantConsent(id, ConsentInput) Consent
+
+    @post("/{id}/consent-revocations")
+    revokeConsent(id, ConsentInput) Consent
+
+    @get("/{id}/exports")
+    @entityForId(Citizen)
+    @filedownload("file")
+    exportCitizenData(id) CitizenDataExport
+
+    /** Retira sus roles y sus asociaciones a clubes, y confirma en pantalla. */
+    @post("/{id}/erasures")
+    @transition(from: ACTIVE, to: ERASURE_REQUESTED)
+    requestAccountErasure(id) Citizen withEvents AccountErasureRequested
+
+    /** Borra la cuenta y su consentimiento. No queda ningún registro con datos personales. */
+    @listener(zdl: BookingsZdl, event: AccountBookingsReleased)
+    eraseAccount(EraseAccountInput) withEvents AccountErased
+}
+
+input ClubInput {
+    municipalityId String required
+    name String required maxlength(120)
+}
+
+input RequestClubMembershipInput {
+    clubId String required
+    citizenId String required
+}
+
+@rest("/clubs")
+service ClubService for (Club, ClubMembership) {
+
+    @post
+    createClub(ClubInput) Club
+
+    @put("/{id}")
+    updateClub(id, ClubInput) Club?
+
+    @get("/{id}")
+    getClub(id) Club?
+
+    @get
+    listClubs() Club[]
+
+    @post("/memberships")
+    @transition(to: REQUESTED)
+    requestClubMembership(RequestClubMembershipInput) ClubMembership
+
+    @post("/memberships/{id}/approvals")
+    @policy(managerApprovesMembership)
+    @transition(from: REQUESTED, to: APPROVED)
+    approveClubMembership(id) ClubMembership
+
+    @post("/memberships/{id}/rejections")
+    @policy(managerApprovesMembership)
+    @transition(from: REQUESTED, to: REJECTED)
+    rejectClubMembership(id) ClubMembership
+
+    @delete("/memberships/{id}")
+    @transition(from: APPROVED, to: REMOVED)
+    removeClubMembership(id) ClubMembership
+}
+
+input RoleAssignmentInput {
+    citizenId String required
+    role AccountRole required
+    municipalityId String
+    facilityIds String[]
+}
+
+@rest("/role-assignments")
+service RoleAssignmentService for (RoleAssignment) {
+
+    @post
+    assignRole(RoleAssignmentInput) RoleAssignment
+
+    @delete("/{id}")
+    removeRoleAssignment(id)
+
+    @get
+    listRoleAssignments() RoleAssignment[]
+}
+
+event CitizenRegistered {
+    citizenId String
+    registeredAt Instant
+}
+
+event AccountErasureRequested {
+    citizenId String
+    requestedAt Instant
+}
+
+event AccountErased {
+    citizenId String
+    erasedAt Instant
+}
