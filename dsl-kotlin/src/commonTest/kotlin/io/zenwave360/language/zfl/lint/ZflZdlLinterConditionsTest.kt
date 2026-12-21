@@ -192,4 +192,23 @@ class ZflZdlLinterConditionsTest {
         assertTrue("Call 'getNothing' returns 'Payment', but its ZDL method returns nothing." in messages, messages.toString())
         assertTrue(messages.none { "'getStock'" in it }, messages.toString())
     }
+
+    @Test
+    fun theMethodOfACallIsTheOneOfItsServiceAndNoOtherSystem() {
+        // three services have a getPayment: another of the same system, declared first, and one of another system
+        val payments = paymentsZdl.replace("service PaymentsService", "service AuditService for (Payment) {\n getPayment(QueryInput) Payment? | AuditFailed\n }\n service PaymentsService")
+            .replace("getPayment(QueryInput) Payment?\n            getPayments", "getPayment(QueryInput) Payment? | PaymentLookupFailed\n            getPayments")
+        fun found(payments: String) = lint(flow("service Inventory.InventoryService\ncall getPayment returns Payment\nemits StockReleased"), payments, Severity.INFO).filter { "may fail" in it }
+        assertEquals(listOf("'expireReservation' calls 'getPayment', which may fail: PaymentLookupFailed, and no 'on' of the call handles it."), found(payments))
+        // its own service does not have it: nothing is said of the method of another one
+        assertEquals(emptyList(), found(payments.replace("getPayment(QueryInput) Payment? | PaymentLookupFailed", "")))
+    }
+
+    @Test
+    fun theMethodOfACallIsNotLookedForInAnotherSystem() {
+        val inventory = inventoryZdl.replace("service InventoryService", "service LookupService for (StockReservation) {\n getPayment(ExpireInput) StockReservation? | StockLookupFailed\n }\n service InventoryService")
+        val zdls = mapOf("Inventory" to ZdlParser().parseModel(inventory), "Payments" to ZdlParser().parseModel(paymentsZdl.replace("getPayment(QueryInput) Payment?", "")))
+        val model = ZflLinter().lint(flow("service Inventory.InventoryService\ncall getPayment returns Payment\nemits StockReleased"), "flow.zfl").model
+        assertEquals(emptyList(), ZflZdlLinter().lint(model, zdls).map { it.message }.filter { "getPayment'" in it && ("may fail" in it || "returns" in it) })
+    }
 }

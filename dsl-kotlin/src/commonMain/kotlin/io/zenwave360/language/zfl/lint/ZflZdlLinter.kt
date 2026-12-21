@@ -256,8 +256,12 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
             }
         }
 
-        private fun methodOf(call: ZflCallStep): Map<*, *>? =
-            call.target?.let { zdl.method(it) } ?: if (call.target != null) null else zdl.method(flow.commands.firstOrNull { it.name == call.action }?.system, call.action)
+        /** The ZDL method that [call] runs: the one its qualified name says, or the one of the system and service of the command of the flow. */
+        private fun methodOf(call: ZflCallStep): Map<*, *>? {
+            call.target?.let { return zdl.method(it) }
+            val command = flow.commands.firstOrNull { it.name == call.action } ?: return null
+            return zdl.method(command.system, command.service, command.name)
+        }
 
         private fun checkReturns(call: ZflCallStep) {
             val returns = call.returns ?: return
@@ -305,11 +309,11 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
 
         fun entityIn(system: String, name: String): Boolean = zdls[system]?.getEntities()?.map(name) != null
 
-        /** A service method of [command] in the ZDL of [system], else in any ZDL. */
-        fun method(system: String?, command: String): Map<*, *>? {
-            val models = listOfNotNull(system?.let(zdls::get)) + zdls.values
+        /** The method [command] of [service] in the ZDL of [system]; of any service, or of any system, when the flow does not say which. */
+        fun method(system: String?, service: String?, command: String): Map<*, *>? {
+            val models = if (system == null) zdls.values else listOfNotNull(zdls[system])
             return models.firstNotNullOfOrNull { model ->
-                (model["services"] as? Map<*, *>).orEmpty().values
+                (model["services"] as? Map<*, *>).orEmpty().filterKeys { service == null || it == service }.values
                     .firstNotNullOfOrNull { (((it as? Map<*, *>)?.get("methods")) as? Map<*, *>)?.get(command) as? Map<*, *> }
             }
         }
