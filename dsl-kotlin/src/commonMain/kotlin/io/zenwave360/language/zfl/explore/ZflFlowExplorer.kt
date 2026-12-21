@@ -143,17 +143,10 @@ class ZflFlowExplorer(
         /** The commands some step ran past their conditions. */
         private val passedCommands = mutableSetOf<String>()
 
-        /** The line of a ZDL element: the location of [path], else of the nearest enclosing one, else of [fallback]. */
+        /** The line of a ZDL element: the one of [path], else of the nearest enclosing one, else of [fallback]. */
         private fun zdlLine(system: String?, path: String, fallback: String? = null): Int? {
             val model = system?.let { zdls[it] } ?: return null
-            for (start in listOfNotNull(path, fallback)) {
-                var candidate = start
-                while (candidate.isNotEmpty()) {
-                    (model.getLocations()[candidate] as? IntArray)?.let { return it.getOrNull(2) }
-                    candidate = candidate.substringBeforeLast('.', "")
-                }
-            }
-            return null
+            return model.lineOf(path) ?: fallback?.let(model::lineOf)
         }
 
         /** E6: what no trace of any start reached. It says nothing while a start is incomplete, as that start may reach it. */

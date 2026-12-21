@@ -69,6 +69,23 @@ class ZdlModel(private val delegate: MutableMap<String, Any?> = buildMap()) : Mu
         return appendTo("locations", location, positions)
     }
 
+    /** Line of an element after its doc comment and annotations, which its range in `locations` starts at. */
+    private val declarations = mutableMapOf<String, Int>()
+
+    internal fun setDeclaration(path: String, line: Int) {
+        declarations[path] = line
+    }
+
+    /** The line where the element at [path], or the nearest one that holds it, is declared: after its doc comment and annotations. */
+    internal fun lineOf(path: String): Int? {
+        var candidate = path
+        while (candidate.isNotEmpty()) {
+            (declarations[candidate] ?: (getLocations()[candidate] as? IntArray)?.getOrNull(2))?.let { return it }
+            candidate = candidate.substringBeforeLast('.', "")
+        }
+        return null
+    }
+
     fun clearProblems() = getProblems().clear()
 
     fun addProblem(path: String, value: String?, error: String) {
