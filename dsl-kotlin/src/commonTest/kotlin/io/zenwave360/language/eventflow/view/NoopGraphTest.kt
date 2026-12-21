@@ -88,4 +88,38 @@ class NoopGraphTest {
             lanes.nodes.first { it.type == FlowNodeType.NOOP }.lane
         )
     }
+
+    @Test
+    fun aNoopOfAnOnLineIsAnExitOfTheCommandToo() {
+        val zfl = """
+            systems { Catalog { service InventoryService { commands: find, query } } }
+            flow F {
+                start Go { }
+                when Go do find {
+                    service Catalog.InventoryService
+                    call query
+                    on Found noop("already there")
+                    on Lost noop("already there")
+                    on rules(r) noop("late")
+                    emits Done
+                }
+                do query {
+                    service Catalog.InventoryService
+                    response Found
+                    response Lost
+                    response Missing
+                }
+                rules { r "a rule" }
+                end { done: Done }
+            }
+        """.trimIndent()
+        val graph = ZflToFlowGraphTransformer().transform(ZflSemanticAnalyzer().analyze(ZflParser().parseModel(zfl)))
+        val noops = graph.nodes.filter { it.type == FlowGraphNodeType.NOOP }
+        // the lines of the command first, as before, then the ones of its calls
+        assertEquals(listOf("noop:find:1" to "late", "noop:find:2" to "already there", "noop:find:3" to "already there"), noops.map { it.id to it.reason })
+        val edges = graph.edges.filter { it.target.startsWith("noop:") }
+        assertEquals(listOf("rules(r)", "Found", "Lost"), edges.map { it.label })
+        assertEquals(setOf(FlowGraphEdgeType.CONDITIONAL), edges.map { it.type }.toSet())
+        assertEquals(setOf("command:find"), edges.map { it.source }.toSet())
+    }
 }

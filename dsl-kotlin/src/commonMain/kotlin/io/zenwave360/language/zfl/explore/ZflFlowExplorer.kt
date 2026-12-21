@@ -12,6 +12,7 @@ import io.zenwave360.language.eventflow.view.SequenceRunOutcome
 import io.zenwave360.language.eventflow.view.ZflSequencePaths
 import io.zenwave360.language.eventflow.view.ZflToFlowGraphTransformer
 import io.zenwave360.language.eventflow.view.flowPolicyNodeId
+import io.zenwave360.language.eventflow.view.noopExits
 import io.zenwave360.language.zdl.ZdlModel
 import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcome
 import io.zenwave360.language.zdl.statemachine.ZdlTransition
@@ -1289,11 +1290,11 @@ class ZflFlowExplorer(
 
         private val flowIdsCache = HashMap<List<Any?>, Pair<List<String>, List<String>>>()
 
-        /** The NOOP node of the graph for [noop]: one per distinct `noop` line of the command, in order. */
-        private fun noopNodeId(command: String, noop: SequenceNoop): String {
-            val lines = linesOf(command).filterIsInstance<ZflNoopStep>().map { it.condition?.text to it.reason }.distinct()
-            return "noop:$command:${lines.indexOf(noop.condition to noop.reason) + 1}"
-        }
+        private val noopExits = flow.commands.associate { it.name to it.noopExits() }
+
+        /** The NOOP node of the graph for [noop], the exit written at its line. */
+        private fun noopNodeId(command: String, noop: SequenceNoop): String? =
+            noopExits[command].orEmpty().let { exits -> exits.firstOrNull { noop.line != null && noop.line in it.lines && it.reason == noop.reason } ?: exits.firstOrNull { it.condition == noop.condition && it.reason == noop.reason } }?.id
 
         /** [runs] are the commands the step ran, [emittedRuns] the ones whose events it emits. */
         private fun flowIds(command: String?, trigger: String?, runs: List<SequenceRun>, emittedRuns: List<SequenceRun>, policy: ZflPolicy?, caller: String?): Pair<List<String>, List<String>> =
@@ -1325,7 +1326,7 @@ class ZflFlowExplorer(
                     edge("command:${run.command}", readModel)
                     edge(readModel, outcome)
                 }
-                run.noop?.let { noop -> edge("command:${run.command}", node(noopNodeId(run.command, noop))) }
+                run.noop?.let { noop -> edge("command:${run.command}", noopNodeId(run.command, noop)?.let(::node)) }
             }
             return nodes.toList() to edges.toList()
         }

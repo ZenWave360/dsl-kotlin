@@ -3,7 +3,6 @@ package io.zenwave360.language.eventflow.view
 import io.zenwave360.language.source.SourceRef
 import io.zenwave360.language.zfl.semantic.ZflCallStep
 import io.zenwave360.language.zfl.semantic.ZflCommand
-import io.zenwave360.language.zfl.semantic.ZflNoopStep
 import io.zenwave360.language.zfl.semantic.ZflPolicy
 import io.zenwave360.language.zfl.semantic.ZflSignalStep
 import io.zenwave360.language.zfl.semantic.ZflSemanticModel
@@ -223,17 +222,14 @@ class ZflToFlowGraphTransformer {
         }
     }
 
-    /** One NOOP node per distinct `noop` exit of [command] (ZFL-X5), hanging from it; its edge carries the condition. */
+    /** One NOOP node per distinct `noop` exit of [command] (ZFL-X5), hanging from it; its edge carries the condition, or the answer of an `on`. */
     private fun connectNoopExits(
         nodeMap: MutableMap<String, FlowGraphNode>,
         edgeMap: MutableMap<String, FlowGraphEdge>,
         command: ZflCommand
     ) {
-        val noops = command.occurrences.flatMap { it.steps }.ifEmpty { command.steps }
-            .filterIsInstance<ZflNoopStep>()
-            .distinctBy { it.condition?.text to it.reason }
-        noops.forEachIndexed { index, noop ->
-            val id = "noop:${command.name}:${index + 1}"
+        command.noopExits().forEach { noop ->
+            val id = noop.id
             val ref = noop.sourceRef ?: command.sourceRef
             nodeMap[id] = FlowGraphNode(
                 id = id,
@@ -244,7 +240,7 @@ class ZflToFlowGraphTransformer {
                 sourceRef = ref,
                 reason = noop.reason
             )
-            val condition = noop.condition?.text
+            val condition = noop.condition
             addEdge(
                 edgeMap,
                 FlowGraphEdge(

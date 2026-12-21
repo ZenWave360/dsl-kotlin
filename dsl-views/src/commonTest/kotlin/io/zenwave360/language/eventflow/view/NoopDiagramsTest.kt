@@ -98,4 +98,27 @@ class NoopDiagramsTest {
         assertTrue(sequence.mermaid.lines().any { it.trim() == "Note over Svc: noop when rules(r) (nothing to do)" }, sequence.mermaid)
         assertTrue("Done" in sequence.mermaid, sequence.mermaid)
     }
+
+    @Test
+    fun theFlowchartDrawsTheNoopOfAnOnLineWithTheAnswerThatLeadsToIt() {
+        val handled = """
+            flow F {
+                start Go { }
+                when Go do find {
+                    service S.Svc
+                    call query
+                    on Lost noop("down")
+                    emits Done
+                }
+                do query {
+                    service S.Svc
+                    response Lost
+                }
+                end { done: Done }
+            }
+        """.trimIndent()
+        val lines = ZflToMermaidDiagramsTransformer().transform(ZflSemanticAnalyzer().analyze(ZflParser().parseModel(handled))).flowchart.lines().map { it.trim() }
+        assertTrue("""noop_find_1(["noop: down"])""" in lines, "$lines")
+        assertTrue("""action_find -.->|"Lost"| noop_find_1""" in lines, "$lines")
+    }
 }

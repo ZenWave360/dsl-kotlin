@@ -545,4 +545,13 @@ class ZflNoopExplorerTest {
         val nodes = graph(run(flow(readsPayment)).graphJson("F"))["nodes"]!!.jsonArray
         assertTrue(nodes.all { it.jsonObject["members"]!!.jsonObject.keys.toList() == listOf("Reservation", "Payment") })
     }
+
+    @Test
+    fun theNoopOfAnOnLineCrossesItsNodeOfTheGraph() {
+        val start = run(flow("call getPayment\non Found noop(\"found\")\non Lost noop(\"lost\")\non rules(r) noop(\"rule\")", getPayment = "response Found\nresponse Lost").replace("start Go", "rules { r \"a rule\" }\nstart Go"))
+        val steps = start.steps.filter { it.noop != null }.associateBy { it.noop!!.reason }
+        assertEquals(setOf<String?>("found", "lost"), steps.keys)
+        assertTrue("noop:expire:2" in steps.getValue("found").flowNodes, "${steps.getValue("found").flowNodes}")
+        assertTrue(steps.getValue("lost").flowEdges.any { "noop:expire:3" in it }, "${steps.getValue("lost").flowEdges}")
+    }
 }
