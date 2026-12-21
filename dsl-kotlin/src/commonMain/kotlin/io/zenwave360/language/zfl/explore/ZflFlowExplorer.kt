@@ -132,6 +132,8 @@ class ZflFlowExplorer(
         private val reachedOn = mutableSetOf<String>()
         private val answers = DeclaredAnswers(flow)
         private val reachedNoops = mutableSetOf<Pair<String, SequenceNoop>>()
+        /** The lines of the `on { … }` and `on rules(x)` that some step found holding, by command. */
+        private val reachedConditions = mutableSetOf<Pair<String, Int?>>()
         /** The commands some step ran past their conditions. */
         private val passedCommands = mutableSetOf<String>()
 
@@ -190,6 +192,9 @@ class ZflFlowExplorer(
             flow.commands.filter { it.name in ranCommands }.forEach { command ->
                 val dead = linesAfterAsync(command.name)
                 dead.forEach { (line, call) -> add(line, "the line after async call ${call.action} in ${command.name} never runs: the async call ends the step", "afterAsync:${command.name}|$line") }
+                conditionedLines(command.name).filter { (line, _) -> command.name to line !in reachedConditions && dead.none { it.first == line } }.forEach { (line, text) ->
+                    add(line ?: lineOfCommand(command.name), "$text in ${command.name} is never reached", "condition:${command.name}|$line")
+                }
                 val noops = noopsOf(command.name).filter { noop -> dead.none { it.first == noop.line } }
                 noops.filter { command.name to it !in reachedNoops }.forEach {
                     add(it.line ?: lineOfCommand(command.name), "${noopText(it)} in ${command.name} is never reached", "noop:${command.name}|${it.line}|${it.condition.orEmpty()}")
@@ -207,6 +212,22 @@ class ZflFlowExplorer(
         private fun noopsOf(command: String): List<SequenceNoop> =
             (linesOf(command).filterIsInstance<ZflNoopStep>().map { SequenceNoop(it.reason, it.condition?.text, it.line) } +
                 callSteps(command).flatMap { it.handlers }.filter { it.signal?.noop == true }.map { SequenceNoop(it.signal?.noopReason, null, it.line) }).distinct()
+
+        /** The lines of [command] that call or emit on a condition, each with its text. */
+        private fun conditionedLines(command: String): List<Pair<Int?, String>> {
+            fun on(condition: ZflCondition) = if (condition.rule != null) "on ${condition.text}" else "on { ${condition.text} }"
+            val steps = linesOf(command)
+            return steps.mapNotNull { step ->
+                when (step) {
+                    is ZflCallStep -> step.condition?.let { step.line to "${on(it)} ${if (step.async) "async call" else "call"} ${step.action}" }
+                    is ZflSignalStep -> step.condition?.takeIf { step.eventIndex == 0 }?.let { condition ->
+                        val events = steps.filterIsInstance<ZflSignalStep>().filter { it.line == step.line }.map { it.endOutcome }.distinct().joinToString(", ")
+                        step.line to "${on(condition)} ${listOfNotNull("emits".takeIf { step.emits }, "response".takeIf { step.response }).joinToString(" ")} $events"
+                    }
+                    else -> null
+                }
+            }.distinct()
+        }
 
         /** With `afterAsyncCall=unreachable`, the lines after an `async call` of [command], each with that call (spec:dsl-kotlin/flow-explorer#fx-b2). */
         private fun linesAfterAsync(command: String): List<Pair<Int, ZflCallStep>> {
@@ -668,6 +689,8 @@ class ZflFlowExplorer(
             val muted: Set<Int> = emptySet(),
             /** For each run that found a state its method declares rejections for, by its place, that state and the rejection, how well the branch is what it declares. */
             val declared: Map<String, DeclaredAnswer> = emptyMap(),
+            /** The rows taken, with the run that took each. */
+            val rows: List<Pair<Int, String>> = emptyList(),
         )
 
         /** Set by [successors] when the retry bound blocks a delivery that no outcome lets leave its cycle: an endless loop of the policies. */
@@ -891,8 +914,11 @@ class ZflFlowExplorer(
                     ),
                 )
             }
-            return combine(current, null, moved).map { (instances, assumptions, pending) ->
-                initial.copy(members = s.members.toMutableList().also { it[index] = instances }, assumed = assumptions, pause = pending?.let { Pause(cont.op, cont.owner, index, it) })
+            return combine(current, null, moved).map { to ->
+                initial.copy(
+                    members = s.members.toMutableList().also { it[index] = to.instances }, assumed = to.assumptions, pause = to.pending?.let { Pause(cont.op, cont.owner, index, it) },
+                    rows = to.rows.map { cont.owner to it },
+                )
             }
         }
 
@@ -977,7 +1003,7 @@ class ZflFlowExplorer(
                             is SequenceAnswer -> listOfNotNull(answer(branch, mark))
                         }
                     }
-                }.distinctBy { listOf(it.members, it.assumed, it.silent, it.pause?.op, it.pause?.used, it.noops, it.rules, it.reads, it.muted, it.declared) }
+                }.distinctBy { listOf(it.members, it.assumed, it.silent, it.pause?.op, it.pause?.used, it.noops, it.rules, it.reads, it.muted, it.declared, it.rows) }
             }
             branches = branches.filter { branch -> branch.pause?.let { plan.contradicts(it) } != true }
             return branches
@@ -989,6 +1015,13 @@ class ZflFlowExplorer(
             val started = plan.ops.take((branch.pause?.op ?: (plan.ops.size - 1)) + 1).count { it is OutcomeOp.Enter }
             option.runs.forEachIndexed { index, run -> if (index < started && !skipped(index, option, branch) && index !in branch.silent) markRan(index, run, option) }
             branch.noops.forEach { index -> option.runs[index].noop?.let { reachedNoops += option.runs[index].command to it } }
+            // a row that a `noop` or a caller that did nothing took back was not taken
+            branch.rows.filter { (run, _) -> run !in branch.silent && !skipped(run, option, branch) && branch.noops.none { isUnder(run, it, option) && !isForeign(run, it, option) } }
+                .forEach { (_, row) -> usedRows += row }
+            plan.ops.take((branch.pause?.op ?: (plan.ops.size - 1)) + 1).forEach { op ->
+                val decision = (op as? OutcomeOp.Mark)?.mark as? SequenceDecision ?: return@forEach
+                if (decision.holds && decision.noop == null && decision.run !in branch.silent && !skipped(decision.run, option, branch)) reachedConditions += option.runs[decision.run].command to decision.line
+            }
         }
 
         /**
@@ -1120,8 +1153,8 @@ class ZflFlowExplorer(
             return scan(flowCommand.steps) ?: flowCommand.occurrences.firstNotNullOfOrNull { scan(it.steps) }
         }
 
-        /** [used] are the rows run when others follow in later steps (spec:dsl-kotlin/flow-explorer#fx-g9); null when this is the last. */
-        private class Target(val state: String, val assumption: String?, val used: List<String>? = null, val outcome: String? = null)
+        /** [used] are the rows run when others follow in later steps (spec:dsl-kotlin/flow-explorer#fx-g9); null when this is the last. [rows] are the ones taken here. */
+        private class Target(val state: String, val assumption: String?, val used: List<String>? = null, val outcome: String? = null, val rows: List<String> = emptyList())
 
         private fun applyRun(branch: Branch, option: SequenceRunOutcome, runIndex: Int, op: Int, line: Int?): List<Branch> {
             val run = option.runs[runIndex]
@@ -1131,11 +1164,11 @@ class ZflFlowExplorer(
             val current = branch.members[index]
             // outside its `from` a command does nothing: the calls it made to its own bounded context are undone with it
             val untouched by lazy { undone(branch, runIndex, option) }
-            fun with(state: List<String>, assumption: List<String>, silent: Boolean = false, found: ZflStepFinding? = null, pending: List<String>? = null) =
+            fun with(state: List<String>, assumption: List<String>, silent: Boolean = false, found: ZflStepFinding? = null, pending: List<String>? = null, rows: List<String> = emptyList()) =
                 branch.copy(
                     members = if (silent) untouched else branch.members.toMutableList().also { it[index] = state }, assumed = branch.assumed + assumption,
                     silent = if (silent) branch.silent + runIndex else branch.silent, found = branch.found + listOfNotNull(found),
-                    pause = pending?.let { Pause(op, runIndex, index, it) },
+                    pause = pending?.let { Pause(op, runIndex, index, it) }, rows = branch.rows + rows.map { runIndex to it },
                 )
             // a command of another system that answers a failure: the state its `@failure` says, else the one it has (spec:dsl-kotlin/zfl-language#zfl-x8)
             // where one of its rows applies; elsewhere it does what its ZDL declares, as any other
@@ -1184,7 +1217,7 @@ class ZflFlowExplorer(
                     val label = if (creatingOnly) "createWhenExists" else "outsideFrom"
                     return listOf(with(current, listOf("$label: ${run.command} on $name in $state; no state change, no event"), silent = true, found = if (creatingOnly) null else outside(state, transitions)))
                 }
-                return targets.map { with(listOf(it.state), listOfNotNull(it.assumption, it.outcome?.let { o -> OUTCOME_NOTE + o }), pending = it.used) }
+                return targets.map { with(listOf(it.state), listOfNotNull(it.assumption, it.outcome?.let { o -> OUTCOME_NOTE + o }), pending = it.used, rows = it.rows) }
             }
 
             // a `[]` member: a creating row adds an instance, any other applies to every instance in one of its `from` states
@@ -1199,7 +1232,7 @@ class ZflFlowExplorer(
                 }
                 return listOf(with(current, listOf("outsideFrom: ${run.command} on a $name in $where; no state change, no event"), silent = true, found = outside(if (current.isEmpty()) NONE else where, transitions)))
             }
-            return combine(current, created, moved).map { (instances, assumptions, pending) -> with(instances, assumptions, pending = pending) }
+            return combine(current, created, moved).map { with(it.instances, it.assumptions, pending = it.pending, rows = it.rows) }
         }
 
         /** The failures of [command] that have an outcome of their own where the run [index] is called: the ones an `on` handles, and all of them when the call reads a member. */
@@ -1209,19 +1242,21 @@ class ZflFlowExplorer(
             return known.failures.filter { failure -> calls.any { call -> call.returns != null || call.handlers.any { it.endOutcome == failure } } }
         }
 
+        private class Moved(val instances: List<String>, val assumptions: List<String>, val pending: List<String>?, val rows: List<String>)
+
         /**
          * One outcome for every instance of a `[]` member that moves: the distinct states they can reach, each a branch, with what the
          * picked targets assumed and, when some picked row is followed by another, the rows taken so far (the whole member then
          * waits for its next row as one unit).
          */
-        private fun combine(current: List<String>, created: List<Target>?, moved: List<List<Target>?>): List<Triple<List<String>, List<String>, List<String>?>> {
+        private fun combine(current: List<String>, created: List<Target>?, moved: List<List<Target>?>): List<Moved> {
             val labels = (created.orEmpty() + moved.flatMap { it.orEmpty() }).map { it.state }.distinct()
             return labels.map { label ->
                 fun pick(options: List<Target>) = options.firstOrNull { it.state == label } ?: options.first()
                 val picked = listOfNotNull(created?.let(::pick)) + moved.mapNotNull { it?.let(::pick) }
                 val instances = current.mapIndexed { i, state -> moved[i]?.let { pick(it).state } ?: state } + listOfNotNull(created?.let { pick(it).state })
                 val pending = picked.mapNotNull { it.used }.flatten().distinct().takeIf { picked.any { target -> target.used != null } }
-                Triple(instances.sorted(), picked.mapNotNull { it.assumption } + picked.mapNotNull { it.outcome?.let { o -> OUTCOME_NOTE + o } }.distinct(), pending)
+                Moved(instances.sorted(), picked.mapNotNull { it.assumption } + picked.mapNotNull { it.outcome?.let { o -> OUTCOME_NOTE + o } }.distinct(), pending, picked.flatMap { it.rows }.distinct())
             }
         }
 
@@ -1242,13 +1277,12 @@ class ZflFlowExplorer(
                             any = true
                             val others = transitions.filter { it !== row }
                             pick(target.state, listOf(row), run, member, name) { next -> others.any { !it.creating && next in it.from } }.map { picked ->
-                                usedRows += takenRows(listOf(row), picked.state).map { it.path }
-                                Target(picked.state, picked.assumption ?: target.assumption)
+                                Target(picked.state, picked.assumption ?: target.assumption, rows = target.rows + row.path)
                             }
                         }
                     }
                 }
-                return if (any) frontier.distinctBy { it.state to it.assumption } else null
+                return if (any) frontier.distinctBy { Triple(it.state, it.assumption, it.rows) } else null
             }
             val rows = transitions.filter { applicable(it, state, allowOverwrite) }
             if (rows.isEmpty()) return null
@@ -1271,10 +1305,9 @@ class ZflFlowExplorer(
             val picked = pick(state, rows, run, member, name, ::follows)
             return picked.map { target ->
                 val taken = takenRows(rows, target.state)
-                taken.forEach { usedRows += it.path }
                 val used = (usedBefore + taken.map { it.path }).distinct()
-                if (semantics.rowChaining == RowChaining.STEPS && transitions.any { !it.creating && it.path !in used && target.state in it.from }) Target(target.state, target.assumption, used, target.outcome)
-                else target
+                if (semantics.rowChaining == RowChaining.STEPS && transitions.any { !it.creating && it.path !in used && target.state in it.from }) Target(target.state, target.assumption, used, target.outcome, taken.map { it.path })
+                else Target(target.state, target.assumption, null, target.outcome, taken.map { it.path })
             }
         }
 

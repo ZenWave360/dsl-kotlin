@@ -174,4 +174,10 @@ class ZflFindingStoriesTest {
         assertEquals(listOf("what", "how", "expected"), finding["story"]!!.jsonObject.keys.toList())
         assertEquals(explore(zfl, enabled = setOf("E3")).toJson(), explore(zfl, enabled = setOf("E3")).toJson())
     }
+
+    @Test
+    fun aJoinThatOnlyWaitsIsNotToldAsItsCommandRunning() {
+        fun step(command: String, join: String?) = ZflTraceStep("s1", ZflExploredStep("s0", "s1", ZflStepKind.DELIVERY, command, "A", 1, emptyList(), emptyList(), emptyMap(), emptyList(), emptyList(), join = join))
+        assertEquals("close (waits for B) → close", ZflFindingStories.how(listOf(step("close", "waits for B"), step("close", null))))
+    }
 }

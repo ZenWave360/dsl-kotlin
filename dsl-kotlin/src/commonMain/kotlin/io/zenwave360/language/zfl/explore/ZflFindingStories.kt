@@ -21,12 +21,13 @@ internal object ZflFindingStories {
             "end" -> "a trace that reaches this end"
             "timer" -> "a trace in which the timer fires"
             "afterAsync" -> "no line after an async call"
+            "condition" -> "a trace in which the condition holds"
             "noop", "noops" -> "a trace that takes the noop and one that does not"
             else -> "a trace that reaches it"
         },
     )
 
-    /** The commands and timers of the steps after the start, in one line; a `noop` taken and a rule branch assumed are said where they happen. */
+    /** The commands and timers of the steps after the start, in one line; a `noop` taken, a join that only waits and a rule branch assumed are said where they happen. */
     fun how(trace: List<ZflTraceStep>): String {
         val steps = trace.map { it.step }.filter { it.kind != ZflStepKind.START }
         if (steps.isEmpty()) return "right after the start"
@@ -36,7 +37,7 @@ internal object ZflFindingStories {
                 ZflStepKind.ASYNC_CALL -> "async call ${step.command}"
                 ZflStepKind.CONTINUATION -> reached(step)?.let { "${step.command} → $it" } ?: "${step.command} (no change)"
                 else -> step.command ?: step.trigger.orEmpty()
-            }
+            } + step.join?.let { " ($it)" }.orEmpty()
             val noop = step.noop?.let { " (noop${it.reason?.let { reason -> ": $reason" }.orEmpty()})" }.orEmpty()
             val rules = step.assumed.filter { it.startsWith("rules(") || it.startsWith("condition: ") }.takeIf { it.isNotEmpty() }?.joinToString(", ", " (assuming ", ")").orEmpty()
             name + noop + rules

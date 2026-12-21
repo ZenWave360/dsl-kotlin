@@ -656,6 +656,27 @@ class ZflNoopExplorerTest {
         assertEquals(emptyMap(), slow("call getPayment returns Payment\non { Payment: none } noop", stale).steps.last().diff)
     }
 
+    // ---- what is never reached
+
+    @Test
+    fun e6FindsAnOnConditionLineThatNeverHolds() {
+        val zfl = flow("on { Payment: DONE } emits Never\non { Payment: DONE } call getPayment\non { Payment: STARTED } emits Sometimes", end = "$bothEnds\nnever: Never\nsometimes: Sometimes")
+        val found = explore(zfl, enabled = setOf("E6")).findings.filter { it.subject!!.startsWith("condition:") }
+        assertEquals(
+            listOf("on { Payment: DONE } emits Never in expire is never reached" to lineOf(zfl, "emits Never"), "on { Payment: DONE } call getPayment in expire is never reached" to lineOf(zfl, "call getPayment")),
+            found.map { it.message to it.line },
+        )
+    }
+
+    @Test
+    fun e6FindsARowThatIsOnlyTakenToBeUndone() {
+        val zfl = flow("call undo\non { Reservation: RELEASED } noop", giveUp.replace("do release", "do other"), end = "other: Released\nexpired: Expired") .replace("do getPayment", "do undo {\nservice Stock.StockService\ncall release2\n}\ndo release2 { service Stock.StockService }\ndo getPayment")
+        val zdl = stockZdl.replace("release(StockInput) Reservation", "release2(StockInput) Reservation").replace("@transition(from: RESERVED, to: RELEASED)\n            expire(StockInput)", "expire(StockInput)")
+        val found = ZflFlowExplorer(enabled = setOf("E6")).explore(parse(zfl), mapOf("Stock" to ZdlParser().parseModel(zdl), "Pay" to ZdlParser().parseModel(payZdl))).findings.map { it.message }
+        assertTrue("Reservation state RELEASED is never reached" in found, "$found")
+        assertTrue("Reservation: the @transition of release2 from RESERVED to RELEASED is never taken" in found, "$found")
+    }
+
     @Test
     fun theNoopOfAnOnLineCrossesItsNodeOfTheGraph() {
         val start = run(flow("call getPayment\non Found noop(\"found\")\non Lost noop(\"lost\")\non rules(r) noop(\"rule\")", getPayment = "response Found\nresponse Lost").replace("start Go", "rules { r \"a rule\" }\nstart Go"))
