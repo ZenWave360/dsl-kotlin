@@ -133,7 +133,7 @@ The happy path of each event flow (ZFL). The page of a flow has its flowchart an
 
 ### PlaceOrderFlow
 
-Starts with `StartOrderCheckout` and ends with the outcome `completed`. [All 12 paths](flows/place-order-flow.md).
+Starts with `StartOrderCheckout` and ends with the outcome `completed`. [All 11 paths](flows/place-order-flow.md).
 
 ```mermaid
 sequenceDiagram

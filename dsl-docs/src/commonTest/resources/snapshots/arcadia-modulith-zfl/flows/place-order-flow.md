@@ -256,7 +256,7 @@ How the flow can end, the events that end it and the paths that lead there.
 | --- | --- | --- |
 | `completed` | `OrderConfirmationSent` | [Happy path](#happy-path)<br>[from StartOrderCheckout → StockReservedResult → failed → retried → authorized → FulfillmentScheduled → PaymentCaptured to completed](#from-startordercheckout--stockreservedresult--failed--retried--authorized--fulfillmentscheduled--paymentcaptured-to-completed) |
 | `stockGone` | `StockUnavailableNotificationSent` | [from StartOrderCheckout → StockUnavailableResult to stockGone](#from-startordercheckout--stockunavailableresult-to-stockgone) |
-| `orderCancelled` | `OrderCancelledNotificationSent` | [from StartOrderCheckout → StockReservedResult → declined to orderCancelled](#from-startordercheckout--stockreservedresult--declined-to-ordercancelled)<br>[from StartOrderCheckout → StockReservedResult → authorized → FulfillmentFailed to orderCancelled](#from-startordercheckout--stockreservedresult--authorized--fulfillmentfailed-to-ordercancelled)<br>[from StartOrderCheckout → StockReservedResult → failed → retry-exhausted to orderCancelled](#from-startordercheckout--stockreservedresult--failed--retry-exhausted-to-ordercancelled)<br>[from StartOrderCheckout → StockReservedResult → authorized → FulfillmentScheduled → PaymentCaptureFailed to orderCancelled](#from-startordercheckout--stockreservedresult--authorized--fulfillmentscheduled--paymentcapturefailed-to-ordercancelled)<br>[from StartOrderCheckout → StockReservedResult → failed → retried → declined to orderCancelled](#from-startordercheckout--stockreservedresult--failed--retried--declined-to-ordercancelled)<br>[from StartOrderCheckout → StockReservedResult → failed → retried → authorized → FulfillmentFailed to orderCancelled](#from-startordercheckout--stockreservedresult--failed--retried--authorized--fulfillmentfailed-to-ordercancelled)<br>[from StartOrderCheckout → StockReservedResult → failed → retried → failed → retry-exhausted to orderCancelled](#from-startordercheckout--stockreservedresult--failed--retried--failed--retry-exhausted-to-ordercancelled)<br>[from StartOrderCheckout → StockReservedResult → failed → retried → authorized → FulfillmentScheduled → PaymentCaptureFailed to orderCancelled](#from-startordercheckout--stockreservedresult--failed--retried--authorized--fulfillmentscheduled--paymentcapturefailed-to-ordercancelled)<br>[from ReservationExpired to orderCancelled](#from-reservationexpired-to-ordercancelled) |
+| `orderCancelled` | `OrderCancelledNotificationSent` | [from StartOrderCheckout → StockReservedResult → declined to orderCancelled](#from-startordercheckout--stockreservedresult--declined-to-ordercancelled)<br>[from StartOrderCheckout → StockReservedResult → authorized → FulfillmentFailed to orderCancelled](#from-startordercheckout--stockreservedresult--authorized--fulfillmentfailed-to-ordercancelled)<br>[from StartOrderCheckout → StockReservedResult → authorized → FulfillmentScheduled → PaymentCaptureFailed to orderCancelled](#from-startordercheckout--stockreservedresult--authorized--fulfillmentscheduled--paymentcapturefailed-to-ordercancelled)<br>[from StartOrderCheckout → StockReservedResult → failed → retried → declined to orderCancelled](#from-startordercheckout--stockreservedresult--failed--retried--declined-to-ordercancelled)<br>[from StartOrderCheckout → StockReservedResult → failed → retried → authorized → FulfillmentFailed to orderCancelled](#from-startordercheckout--stockreservedresult--failed--retried--authorized--fulfillmentfailed-to-ordercancelled)<br>[from StartOrderCheckout → StockReservedResult → failed → loop retryPayment → retry-exhausted to orderCancelled](#from-startordercheckout--stockreservedresult--failed--loop-retrypayment--retry-exhausted-to-ordercancelled)<br>[from StartOrderCheckout → StockReservedResult → failed → retried → authorized → FulfillmentScheduled → PaymentCaptureFailed to orderCancelled](#from-startordercheckout--stockreservedresult--failed--retried--authorized--fulfillmentscheduled--paymentcapturefailed-to-ordercancelled)<br>[from ReservationExpired to orderCancelled](#from-reservationexpired-to-ordercancelled) |
 
 ## Systems
 
@@ -391,33 +391,6 @@ sequenceDiagram
     Note over NotificationsConsumerService: end orderCancelled
 ```
 
-#### from StartOrderCheckout → StockReservedResult → failed → retry-exhausted to orderCancelled
-
-```mermaid
-sequenceDiagram
-    %% PlaceOrderFlow: from StartOrderCheckout → StockReservedResult → failed → retry-exhausted to orderCancelled
-    actor Customer
-    participant OrdersCheckoutService as OrdersCheckoutService
-    participant InventoryService as InventoryService
-    participant PaymentsProcessingService as PaymentsProcessingService
-    participant NotificationsConsumerService as NotificationsConsumerService
-    Customer->>OrdersCheckoutService: startOrderCheckout
-    OrdersCheckoutService->>InventoryService: reserveStock
-    InventoryService-->>OrdersCheckoutService: StockReservedResult
-    OrdersCheckoutService-->>PaymentsProcessingService: OrderCreated
-    PaymentsProcessingService->>PaymentsProcessingService: authorizePayment
-    PaymentsProcessingService-->>PaymentsProcessingService: PaymentFailed
-    PaymentsProcessingService->>PaymentsProcessingService: retryPayment
-    PaymentsProcessingService-->>InventoryService: PaymentRetryExhausted
-    InventoryService->>InventoryService: releaseStock
-    InventoryService-->>OrdersCheckoutService: StockReleased
-    OrdersCheckoutService->>OrdersCheckoutService: cancelOrder
-    OrdersCheckoutService-->>NotificationsConsumerService: OrderCancelled
-    NotificationsConsumerService->>NotificationsConsumerService: sendOrderCancelledNotification
-    NotificationsConsumerService-->>NotificationsConsumerService: OrderCancelledNotificationSent
-    Note over NotificationsConsumerService: end orderCancelled
-```
-
 #### from StartOrderCheckout → StockReservedResult → authorized → FulfillmentScheduled → PaymentCaptureFailed to orderCancelled
 
 ```mermaid
@@ -521,11 +494,11 @@ sequenceDiagram
     Note over NotificationsConsumerService: end orderCancelled
 ```
 
-#### from StartOrderCheckout → StockReservedResult → failed → retried → failed → retry-exhausted to orderCancelled
+#### from StartOrderCheckout → StockReservedResult → failed → loop retryPayment → retry-exhausted to orderCancelled
 
 ```mermaid
 sequenceDiagram
-    %% PlaceOrderFlow: from StartOrderCheckout → StockReservedResult → failed → retried → failed → retry-exhausted to orderCancelled
+    %% PlaceOrderFlow: from StartOrderCheckout → StockReservedResult → failed → loop retryPayment → retry-exhausted to orderCancelled
     actor Customer
     participant OrdersCheckoutService as OrdersCheckoutService
     participant InventoryService as InventoryService
@@ -536,10 +509,12 @@ sequenceDiagram
     InventoryService-->>OrdersCheckoutService: StockReservedResult
     OrdersCheckoutService-->>PaymentsProcessingService: OrderCreated
     PaymentsProcessingService->>PaymentsProcessingService: authorizePayment
-    PaymentsProcessingService-->>PaymentsProcessingService: PaymentFailed
-    PaymentsProcessingService->>PaymentsProcessingService: retryPayment
-    PaymentsProcessingService-->>PaymentsProcessingService: PaymentRetried
-    PaymentsProcessingService->>PaymentsProcessingService: authorizePayment
+    loop retryPayment
+        PaymentsProcessingService-->>PaymentsProcessingService: PaymentFailed
+        PaymentsProcessingService->>PaymentsProcessingService: retryPayment
+        PaymentsProcessingService-->>PaymentsProcessingService: PaymentRetried
+        PaymentsProcessingService->>PaymentsProcessingService: authorizePayment
+    end
     PaymentsProcessingService-->>PaymentsProcessingService: PaymentFailed
     PaymentsProcessingService->>PaymentsProcessingService: retryPayment
     PaymentsProcessingService-->>InventoryService: PaymentRetryExhausted
