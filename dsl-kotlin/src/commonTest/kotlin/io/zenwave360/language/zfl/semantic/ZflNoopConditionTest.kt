@@ -231,4 +231,67 @@ class ZflNoopConditionTest {
         val actions = (((model["flows"] as Map<*, *>)["noop"] as Map<*, *>)["actions"] as Map<*, *>)
         assertEquals(setOf("returns", "not", "noop"), actions.keys)
     }
+
+    @Test
+    fun anyAndNotAnyAreReadOnAManyMember() {
+        val steps = steps(flow("""
+            on { StockReservation: any RESERVED } noop
+            on { StockReservation: not any [RESERVED, RELEASED], Payment: not none } noop
+            service Catalog.InventoryService
+            emits StockReleased
+        """.trimIndent()))
+        val noops = steps.filterIsInstance<ZflNoopStep>()
+        val first = noops[0].condition!!.states.single()
+        assertEquals(listOf(true, false), listOf(first.any, first.not))
+        assertEquals("StockReservation: any RESERVED", noops[0].condition!!.text)
+        val second = noops[1].condition!!.states
+        assertEquals(listOf(true, true), listOf(second[0].any, second[0].not))
+        assertEquals(listOf("RESERVED", "RELEASED"), second[0].states)
+        assertEquals(listOf(false, true), listOf(second[1].any, second[1].not))
+        assertEquals("StockReservation: not any [RESERVED, RELEASED], Payment: not none", noops[1].condition!!.text)
+    }
+
+    @Test
+    fun anyOnASingleMemberIsAnError() {
+        val errors = lint(flow("""
+            on { Payment: any CAPTURED } noop
+            service Catalog.InventoryService
+            emits StockReleased
+        """.trimIndent())).diagnostics.filter { it.severity == Severity.ERROR }
+        assertEquals(listOf("'any' is only for '[]' members, and 'Payment' of view 'OrderView' is one per instance."), errors.map { it.message })
+    }
+
+    @Test
+    fun anyWordsOutOfPlaceAreProblems() {
+        val problems = ZflParser().parseModel(flow("""
+            on { StockReservation: any not RESERVED } noop
+            on { StockReservation: any any RESERVED } noop
+            service Catalog.InventoryService
+            emits StockReleased
+        """.trimIndent())).getProblems().map { it["message"].toString() }
+        assertEquals(2, problems.count { it.startsWith("Unexpected word") }, problems.toString())
+    }
+
+    @Test
+    fun anyStaysUsableAsAName() {
+        val zfl = """
+            systems { any { service any { commands: any } } }
+            flow any {
+                view any by any.id { any any[].anyId }
+                start any { any String }
+                when any do any {
+                    service any.any
+                    on { any: any any } noop
+                    on { any: not any any } noop
+                    on { any: any } noop
+                    emits any
+                }
+                end { completed: any { any: any } }
+            }
+        """.trimIndent()
+        val model = ZflParser().parseModel(zfl)
+        assertEquals(emptyList(), model.getProblems())
+        val flows = model["flows"] as Map<*, *>
+        assertEquals(setOf("any"), flows.keys)
+    }
 }

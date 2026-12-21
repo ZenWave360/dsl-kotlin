@@ -82,9 +82,11 @@ data class ZflStateCondition(
     val states: List<String>,
     val not: Boolean = false,
     val sourceRef: SourceRef? = null,
+    /** `any` (ZFL-X5): at least one instance of a `[]` member holds the state; with [not], none does. */
+    val any: Boolean = false,
 ) {
     val text: String
-        get() = "$member: " + (if (not) "not " else "") + if (states.size == 1) states.single() else states.joinToString(", ", "[", "]")
+        get() = "$member: " + (if (not) "not " else "") + (if (any) "any " else "") + if (states.size == 1) states.single() else states.joinToString(", ", "[", "]")
 }
 
 @Serializable

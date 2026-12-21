@@ -221,6 +221,7 @@ class ZflFormatterTest {
                     on {Payment: not none, Order: [CREATED, CONFIRMED]} noop("payment owns the end")
                     on rules(minimumAmount) noop
                     on {Order: CREATED} emits StockReleased
+                    on {StockReservation: any RESERVED, Order: not any [A, B]} noop("some")
                     noop
                 }
             }

@@ -520,12 +520,27 @@ class ZflListenerImpl : ZflBaseListener() {
         val condition = ctx.flow_condition() ?: return null
         val members = condition.flow_condition_member().mapIndexed { index, member ->
             model.setLocation("$path.members[$index]", getLocations(member))
-            val not = member.flow_condition_not()
-            expectWord(not, "not", "$path.members[$index].not")
+            // [not] [any] before the state: `not`, `any`, `not any`
+            val words = member.flow_condition_word()
+            var not = false
+            var any = false
+            words.forEachIndexed { i, word ->
+                val wordPath = "$path.members[$index].word[$i]"
+                when {
+                    word.text == "not" && i == 0 -> not = true
+                    word.text == "any" && !any && (i == 0 || (i == 1 && not)) -> any = true
+                    i == 0 -> expectWord(word, "not", wordPath)
+                    else -> {
+                        model.setLocation(wordPath, getLocations(word))
+                        model.addProblem(wordPath, word.text, "Unexpected word '%s' before the state")
+                    }
+                }
+            }
             buildMap()
                 .with("aggregate", getText(member.flow_view_aggregate()))
                 .with("values", member.flow_end_state_value().keyword().map { it.text })
-                .with("not", not != null)
+                .with("not", not)
+                .with("any", any)
         }
         return buildMap().with("kind", "state").with("members", members).with("location", path)
     }

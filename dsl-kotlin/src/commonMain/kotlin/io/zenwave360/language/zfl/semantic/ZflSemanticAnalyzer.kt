@@ -462,6 +462,13 @@ class ZflSemanticAnalyzer {
                     view == null -> result += warning("Condition on '${state.member}', but flow '$flowName' has no view.", state.sourceRef)
                     !member(state.member) -> result += warning("Condition on '${state.member}', which is not a member of view '${view.name}'.", state.sourceRef)
                 }
+                if (state.any && view?.member(state.member)?.many == false) {
+                    result += ZflSemanticDiagnostic(
+                        "'any' is only for '[]' members, and '${state.member}' of view '${view.name}' is one per instance.",
+                        Severity.ERROR,
+                        state.sourceRef,
+                    )
+                }
                 if (condition.states.take(index).any { it.member == state.member }) {
                     result += warning("A condition names '${state.member}' more than once.", state.sourceRef)
                 }
@@ -752,6 +759,7 @@ class ZflSemanticAnalyzer {
                     member = member.getString("aggregate"),
                     states = member.getList("values"),
                     not = member.getBoolean("not"),
+                    any = member.getBoolean("any"),
                     sourceRef = path?.let { sourceModel.sourceRef("$it.members[$index]") },
                 )
             },

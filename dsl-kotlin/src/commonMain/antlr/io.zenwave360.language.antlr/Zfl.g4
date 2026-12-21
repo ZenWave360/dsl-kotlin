@@ -218,8 +218,9 @@ flow_noop: flow_noop_keyword (LPAREN flow_noop_reason RPAREN)?;
 flow_noop_keyword: ID;
 flow_noop_reason: DOUBLE_QUOTED_STRING | SINGLE_QUOTED_STRING;
 flow_condition: LBRACE flow_condition_member (COMMA flow_condition_member)* COMMA? RBRACE;
-flow_condition_member: flow_view_aggregate COLON flow_condition_not? flow_end_state_value;
-flow_condition_not: ID;
+// `not` and `any` are contextual words: IDs before the state, the listener checks which
+flow_condition_member: flow_view_aggregate COLON flow_condition_word* flow_end_state_value;
+flow_condition_word: ID;
 flow_on_rules: RULES LPAREN flow_on_rules_name RPAREN;
 flow_on_rules_name: ID | POLICY_ID | DOUBLE_QUOTED_STRING | SINGLE_QUOTED_STRING;
 flow_signal_body: ((EMITS RESPONSE?) | RESPONSE) flow_event_list;
