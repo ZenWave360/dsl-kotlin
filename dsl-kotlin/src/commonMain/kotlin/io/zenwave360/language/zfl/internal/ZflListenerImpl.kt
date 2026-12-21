@@ -469,15 +469,73 @@ class ZflListenerImpl : ZflBaseListener() {
     }
 
     override fun enterFlow_do_call(ctx: ZflParser.Flow_do_callContext) {
+        val returns = ctx.flow_call_returns()
+        val callPath = "${flowLocationPath()}.calls[${nextCounter("callCount")}]"
+        returns?.let {
+            expectWord(it.flow_call_returns_keyword(), "returns", "$callPath.returns")
+            model.setLocation("$callPath.returns", getLocations(it))
+        }
         appendStep(currentStack.last(), buildMap()
             .with("type", "call")
             .with("line", ctx.start?.line)
             .with("async", ctx.ASYNC() != null)
-            .with("action", getText(ctx.flow_command_name())))
+            .with("action", getText(ctx.flow_command_name()))
+            .with("returns", returns?.flow_view_aggregate()?.let { getText(it) })
+            .with("returnsLocation", returns?.let { "$callPath.returns" }))
+    }
+
+    /** A bare `noop`, or `noop("reason")`: the command changes nothing and emits nothing (ZFL-X5). */
+    override fun enterFlow_do_noop(ctx: ZflParser.Flow_do_noopContext) {
+        appendStep(currentStack.last(), buildMap()
+            .with("type", "noop")
+            .with("line", ctx.start?.line)
+            .with("reason", noopReason(ctx.flow_noop()))
+            .with("condition", null))
+    }
+
+    private fun noopReason(ctx: ZflParser.Flow_noopContext): String? {
+        expectWord(ctx.flow_noop_keyword(), "noop", "${flowLocationPath()}.noop")
+        return ctx.flow_noop_reason()?.text?.let { it.substring(1, it.length - 1) }
+    }
+
+    private fun flowLocationPath(): String = "flows.${currentStack.first()["name"]}"
+
+    private fun nextCounter(key: String): Int {
+        val flow = currentStack.first()
+        val n = (flow[key] as? Int) ?: 0
+        flow[key] = n + 1
+        return n
+    }
+
+    /** `{ Member: STATE, Other: not [A, B] }` or `rules(name)`; locations let the analyser point at each member. */
+    private fun readCondition(ctx: ZflParser.Flow_do_onContext): MutableMap<String, Any?>? {
+        val path = "${flowLocationPath()}.conditions[${nextCounter("conditionCount")}]"
+        model.setLocation(path, getLocations(ctx))
+        ctx.flow_on_rules()?.let { rules ->
+            val nameCtx = rules.flow_on_rules_name()
+            model.setLocation("$path.rule", getLocations(nameCtx))
+            val name = nameCtx.text.let { if (nameCtx.ID() == null && nameCtx.POLICY_ID() == null) it.substring(1, it.length - 1) else it }
+            return buildMap().with("kind", "rules").with("rule", name).with("location", path)
+        }
+        val condition = ctx.flow_condition() ?: return null
+        val members = condition.flow_condition_member().mapIndexed { index, member ->
+            model.setLocation("$path.members[$index]", getLocations(member))
+            val not = member.flow_condition_not()
+            expectWord(not, "not", "$path.members[$index].not")
+            buildMap()
+                .with("aggregate", getText(member.flow_view_aggregate()))
+                .with("values", member.flow_end_state_value().keyword().map { it.text })
+                .with("not", not != null)
+        }
+        return buildMap().with("kind", "state").with("members", members).with("location", path)
     }
 
     override fun enterFlow_do_on(ctx: ZflParser.Flow_do_onContext) {
-        val endOutcomes = ctx.flow_event_list().flow_event_name().mapNotNull { getText(it) }
+        if (ctx.flow_event_list() == null) {
+            enterConditionalOn(ctx)
+            return
+        }
+        val endOutcomes = ctx.flow_event_list()!!.flow_event_name().mapNotNull { getText(it) }
         val endOutcome = endOutcomes.firstOrNull()
         val step = buildMap()
             .with("type", "on")
@@ -490,6 +548,12 @@ class ZflListenerImpl : ZflBaseListener() {
             ctx.CALL() != null -> {
                 step["kind"] = "call"
                 step["action"] = getText(ctx.flow_command_name())
+            }
+            ctx.flow_noop() != null -> {
+                step["kind"] = "noop"
+                step["noop"] = true
+                step["reason"] = noopReason(ctx.flow_noop()!!)
+                step["terminal"] = true
             }
             ctx.flow_signal_body() != null -> {
                 val options = getOptions(ctx.annotations())
@@ -509,6 +573,46 @@ class ZflListenerImpl : ZflBaseListener() {
         appendStep(currentStack.last(), step)
     }
 
+    /** `on { … }` and `on rules(x)`: a guard in the lines of the command, not a handler of the call before it (ZFL-X5, ZFL-X7). */
+    private fun enterConditionalOn(ctx: ZflParser.Flow_do_onContext) {
+        val condition = readCondition(ctx)
+        val line = ctx.start?.line
+        val action = currentStack.last()
+        when {
+            ctx.CALL() != null -> appendStep(action, buildMap()
+                .with("type", "call")
+                .with("line", line)
+                .with("async", false)
+                .with("action", getText(ctx.flow_command_name()))
+                .with("returns", null)
+                .with("condition", condition))
+            ctx.flow_noop() != null -> appendStep(action, buildMap()
+                .with("type", "noop")
+                .with("line", line)
+                .with("reason", noopReason(ctx.flow_noop()!!))
+                .with("condition", condition))
+            ctx.flow_signal_body() != null -> {
+                val options = getOptions(ctx.annotations())
+                val signalBody = ctx.flow_signal_body()!!
+                val eventNames = signalBody.flow_event_list().flow_event_name().mapNotNull { getText(it) }
+                eventNames.forEachIndexed { index, event ->
+                    appendStep(action, buildMap()
+                        .with("type", "signal")
+                        .with("line", line)
+                        .with("endOutcome", event)
+                        .with("emits", signalBody.EMITS() != null)
+                        .with("response", signalBody.RESPONSE() != null)
+                        .with("eventCount", eventNames.size)
+                        .with("eventIndex", index)
+                        .with("options", options)
+                        .with("outcome", if (signalBody.EMITS() != null) options["outcome"] else null)
+                        .with("condition", condition))
+                    recordSignal(action, signalBody, event, options)
+                }
+            }
+        }
+    }
+
     override fun enterFlow_do_signal(ctx: ZflParser.Flow_do_signalContext) {
         val action = currentStack.last()
         val options = getOptions(ctx.annotations())
@@ -526,22 +630,31 @@ class ZflListenerImpl : ZflBaseListener() {
                 .with("eventIndex", index)
                 .with("options", options)
                 .with("outcome", if (signalBody.EMITS() != null) outcome else null))
-            @Suppress("UNCHECKED_CAST")
-            if (signalBody.EMITS() != null) {
-                (action["emits"] as MutableList<Any?>).add(endOutcome)
-                (action["emissions"] as MutableList<Any?>).add(buildMap()
-                    .with("eventName", endOutcome)
-                    .with("outcome", outcome)
-                    .with("failure", options.containsKey("failure")))
-            }
-            @Suppress("UNCHECKED_CAST")
-            if (signalBody.RESPONSE() != null) {
-                (action["responses"] as MutableList<Any?>).add(endOutcome)
-                (action["responseDetails"] as MutableList<Any?>).add(buildMap()
-                    .with("name", endOutcome)
-                    .with("outcome", outcome)
-                    .with("options", options))
-            }
+            recordSignal(action, signalBody, endOutcome, options)
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun recordSignal(
+        action: MutableMap<String, Any?>,
+        signalBody: ZflParser.Flow_signal_bodyContext,
+        endOutcome: String,
+        options: Map<String, Any?>,
+    ) {
+        val outcome = options["outcome"] as? String
+        if (signalBody.EMITS() != null) {
+            (action["emits"] as MutableList<Any?>).add(endOutcome)
+            (action["emissions"] as MutableList<Any?>).add(buildMap()
+                .with("eventName", endOutcome)
+                .with("outcome", outcome)
+                .with("failure", options.containsKey("failure")))
+        }
+        if (signalBody.RESPONSE() != null) {
+            (action["responses"] as MutableList<Any?>).add(endOutcome)
+            (action["responseDetails"] as MutableList<Any?>).add(buildMap()
+                .with("name", endOutcome)
+                .with("outcome", outcome)
+                .with("options", options))
         }
     }
 

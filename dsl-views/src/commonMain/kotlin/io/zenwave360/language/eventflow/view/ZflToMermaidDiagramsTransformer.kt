@@ -1,6 +1,7 @@
 package io.zenwave360.language.eventflow.view
 
 import io.zenwave360.language.zfl.semantic.ZflFlow
+import io.zenwave360.language.zfl.semantic.ZflNoopStep
 import io.zenwave360.language.zfl.semantic.ZflPolicy
 import io.zenwave360.language.zfl.semantic.ZflSemanticModel
 import io.zenwave360.language.zfl.semantic.ZflStart
@@ -224,6 +225,20 @@ class ZflToMermaidDiagramsTransformer(
             }
         }
 
+        // a `noop` exit (ZFL-X5): the command, dashed, to a node that says when and why
+        flow.commands.forEach { command ->
+            val noops = command.occurrences.flatMap { it.steps }.ifEmpty { command.steps }.filterIsInstance<ZflNoopStep>()
+                .distinctBy { it.condition?.text to it.reason }
+            noops.forEachIndexed { index, noop ->
+                val noopId = flowchartNodeId("noop", "${command.name}_${index + 1}")
+                val text = listOf("noop") + listOfNotNull(noop.reason)
+                nodeLines += "    $noopId([\"${text.joinToString("<br/>") { escape(it) }}\"])"
+                classAssignments += "    class $noopId noop"
+                val label = noop.condition?.let { "|\"${escape(it.text)}\"|" } ?: ""
+                edgeLines += "    ${flowchartNodeId("action", command.name)} -.->$label $noopId"
+            }
+        }
+
         lines += nodeLines.sorted()
         lines += edgeLines.distinct()
         lines += ""
@@ -234,6 +249,9 @@ class ZflToMermaidDiagramsTransformer(
         lines += "    classDef outcomeNode fill:#ede9fe,stroke:#6d28d9,color:#0f172a"
         lines += "    classDef policy fill:#a855f7,stroke:#7e22ce,color:#ffffff"
         lines += "    classDef endOutcome fill:#ef4444,stroke:#b91c1c,color:#ffffff"
+        if (classAssignments.any { it.endsWith(" noop") }) {
+            lines += "    classDef noop fill:#e2e8f0,stroke:#64748b,color:#0f172a,stroke-dasharray: 4 3"
+        }
         lines += classAssignments.distinct()
         return lines.joinToString("\n")
     }

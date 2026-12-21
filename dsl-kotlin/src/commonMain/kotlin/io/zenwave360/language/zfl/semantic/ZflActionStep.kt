@@ -25,6 +25,11 @@ data class ZflCallStep(
     val sourceRef: SourceRef? = null,
     /** The line of the `call` itself ([sourceRef] is the one of its command). */
     val line: Int? = null,
+    /** `call X returns M` (ZFL-X6): the view member whose state the call makes available. */
+    val returns: String? = null,
+    val returnsRef: SourceRef? = null,
+    /** `on { … } call X` (ZFL-X5): the call only happens when the condition holds. */
+    val condition: ZflCondition? = null,
 ) : ZflActionStep
 
 @Serializable
@@ -40,7 +45,47 @@ data class ZflSignalStep(
     val eventCount: Int = 1,
     /** The line of the `emits` or `response` itself ([sourceRef] is the one of its command). */
     val line: Int? = null,
+    /** `on { … } emits X` (ZFL-X5): the signal only happens when the condition holds. */
+    val condition: ZflCondition? = null,
 ) : ZflActionStep
+
+/** `noop` or `noop("reason")` (ZFL-X5): an exit that changes nothing and emits nothing, when [condition] holds if it has one. */
+@Serializable
+@SerialName("noop")
+data class ZflNoopStep(
+    val reason: String? = null,
+    val condition: ZflCondition? = null,
+    val sourceRef: SourceRef? = null,
+    val line: Int? = null,
+) : ZflActionStep
+
+/**
+ * The condition of an `on { … }` or `on rules(x)` line (ZFL-X5, ZFL-X7): every member of [states] holds (and);
+ * [rule] is a rule of the flow in natural language, which tools cannot evaluate.
+ */
+@Serializable
+data class ZflCondition(
+    val states: List<ZflStateCondition> = emptyList(),
+    val rule: String? = null,
+    val sourceRef: SourceRef? = null,
+    val ruleRef: SourceRef? = null,
+) {
+    /** As written: `Payment: not none, Stock: [A, B]` or `rules(minimumAmount)`. */
+    val text: String
+        get() = rule?.let { "rules($it)" } ?: states.joinToString(", ") { it.text }
+}
+
+/** `Member: STATE`, `Member: [A, B]`, `Member: none`, with `not` before the state or list. */
+@Serializable
+data class ZflStateCondition(
+    val member: String,
+    val states: List<String>,
+    val not: Boolean = false,
+    val sourceRef: SourceRef? = null,
+) {
+    val text: String
+        get() = "$member: " + (if (not) "not " else "") + if (states.size == 1) states.single() else states.joinToString(", ", "[", "]")
+}
 
 @Serializable
 data class ZflEndOutcomeHandler(
@@ -63,4 +108,7 @@ data class ZflHandlerSignal(
     val options: Map<String, String?> = emptyMap(),
     val outcome: String? = null,
     val sourceRef: SourceRef? = null,
+    /** `on X noop("reason")` (ZFL-X5): the handler exits doing nothing. */
+    val noop: Boolean = false,
+    val noopReason: String? = null,
 )

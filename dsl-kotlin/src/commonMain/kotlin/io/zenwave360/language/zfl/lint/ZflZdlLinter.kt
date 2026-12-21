@@ -6,10 +6,13 @@ import io.zenwave360.language.zdl.statemachine.ZdlStateMachines
 import io.zenwave360.language.zfl.semantic.Severity
 import io.zenwave360.language.zfl.semantic.ZflCallStep
 import io.zenwave360.language.zfl.semantic.ZflCommand
+import io.zenwave360.language.zfl.semantic.ZflCondition
 import io.zenwave360.language.zfl.semantic.ZflEndVariant
 import io.zenwave360.language.zfl.semantic.ZflFlow
+import io.zenwave360.language.zfl.semantic.ZflNoopStep
 import io.zenwave360.language.zfl.semantic.ZflSemanticDiagnostic
 import io.zenwave360.language.zfl.semantic.ZflSemanticModel
+import io.zenwave360.language.zfl.semantic.ZflSignalStep
 import io.zenwave360.language.zfl.semantic.ZflView
 import io.zenwave360.language.zfl.walk.ZflFlowWalk
 import io.zenwave360.language.zfl.walk.ZflLifecycleWalker
@@ -51,6 +54,7 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
             checkStartFields()
             checkTimers()
             checkEndStates()
+            checkConditions()
             return result
         }
 
@@ -183,6 +187,74 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
             }
         }
 
+        /**
+         * spec:dsl-kotlin/zfl-language#zfl-x5, zfl-x6: a state condition names a state of the member's `@lifecycle`, on a member
+         * of the bounded context of the block's service or one a `call … returns` before it made available; and a
+         * `returns` is what the called ZDL method returns.
+         */
+        private fun checkConditions() {
+            flow.commands.forEach { command ->
+                command.occurrences.forEach { occurrence ->
+                    val system = occurrence.system ?: command.system
+                    val available = mutableSetOf<String>()
+                    occurrence.steps.forEach { step ->
+                        val condition: ZflCondition? = when (step) {
+                            is ZflCallStep -> step.condition
+                            is ZflNoopStep -> step.condition
+                            is ZflSignalStep -> step.condition
+                            else -> null
+                        }
+                        condition?.states?.forEach { checkState(command.name, it.member, it.states, system, available, it.sourceRef) }
+                        if (step is ZflCallStep && step.returns != null) {
+                            checkReturns(step)
+                            available += step.returns
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun checkState(
+            commandName: String,
+            member: String,
+            states: List<String>,
+            system: String?,
+            available: Set<String>,
+            ref: SourceRef?,
+        ) {
+            if (view?.member(member) == null) return
+            val (model, entity) = zdl.entity(member) ?: return
+            if (member !in available && system != null && zdl.has(system) && !zdl.entityIn(system, member)) {
+                warn(
+                    "'$commandName' conditions on '$member', which is not in the bounded context of '$system': add 'call … returns $member' before it.",
+                    ref,
+                )
+            }
+            val wanted = states.filter { it != ZflEndVariant.NONE }
+            if (wanted.isEmpty()) return
+            val lifecycle = zdl.lifecycle(model, entity)
+            if (lifecycle == null) {
+                warn("'$commandName' conditions on '$member' being ${wanted.joinToString(", ")}, but '$member' has no @lifecycle.", ref)
+                return
+            }
+            wanted.filter { it !in lifecycle.states }.forEach { state ->
+                warn("'$commandName' conditions on '$member' being $state, which is not a state of its lifecycle (${lifecycle.states.joinToString(", ")}).", ref)
+            }
+        }
+
+        private fun checkReturns(call: ZflCallStep) {
+            val returns = call.returns ?: return
+            if (call.async) return
+            val command = flow.commands.firstOrNull { it.name == call.action }
+            val method = zdl.method(command?.system, call.action) ?: return
+            val type = method["returnType"] as? String
+            when {
+                type == null -> warn("Call '${call.action}' returns '$returns', but its ZDL method returns nothing.", call.returnsRef)
+                type != returns -> warn("Call '${call.action}' returns '$returns', but its ZDL method returns '$type'.", call.returnsRef)
+                method["returnTypeIsArray"] == true -> warn("Call '${call.action}' returns '$returns', but its ZDL method returns a list of them.", call.returnsRef)
+            }
+        }
+
         private fun warn(message: String, sourceRef: SourceRef?) {
             result += ZflSemanticDiagnostic(message, Severity.WARNING, sourceRef)
         }
@@ -201,6 +273,19 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
 
         fun event(name: String): Map<String, Any?>? =
             zdls.values.firstNotNullOfOrNull { it.getEvents().map(name) }
+
+        fun has(system: String): Boolean = system in zdls
+
+        fun entityIn(system: String, name: String): Boolean = zdls[system]?.getEntities()?.map(name) != null
+
+        /** A service method of [command] in the ZDL of [system], else in any ZDL. */
+        fun method(system: String?, command: String): Map<*, *>? {
+            val models = listOfNotNull(system?.let(zdls::get)) + zdls.values
+            return models.firstNotNullOfOrNull { model ->
+                (model["services"] as? Map<*, *>).orEmpty().values
+                    .firstNotNullOfOrNull { (((it as? Map<*, *>)?.get("methods")) as? Map<*, *>)?.get(command) as? Map<*, *> }
+            }
+        }
 
         fun inputFields(system: String?, command: String): List<String>? {
             val models = listOfNotNull(system?.let(zdls::get)) + zdls.values

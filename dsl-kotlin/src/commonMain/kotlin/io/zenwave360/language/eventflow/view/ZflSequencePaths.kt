@@ -4,6 +4,7 @@ import io.zenwave360.language.zfl.semantic.ZflActionStep
 import io.zenwave360.language.zfl.semantic.ZflCallStep
 import io.zenwave360.language.zfl.semantic.ZflCommand
 import io.zenwave360.language.zfl.semantic.ZflFlow
+import io.zenwave360.language.zfl.semantic.ZflNoopStep
 import io.zenwave360.language.zfl.semantic.ZflPolicy
 import io.zenwave360.language.zfl.semantic.ZflSignalStep
 import io.zenwave360.language.zfl.semantic.ZflStart
@@ -395,6 +396,10 @@ class ZflSequencePaths(
         before.filterIsInstance<ZflCallStep>().forEach { call ->
             base = base.add(SequenceMessage(owner, participantOf(call.action), "async call ${call.action}", false, rules = calleeFor(call.action)?.rules.orEmpty()))
         }
+        // a `noop` is noted where it stands: the path that goes on is the one where its condition does not hold (ZFL-X5)
+        before.filterIsInstance<ZflNoopStep>().forEach { noop ->
+            base = base.add(SequenceMessage(owner, owner, noopLabel(noop), false, note = true))
+        }
         val specs = altSpecs(before)
         val preferred = specs.indexOfFirst { !it.failure }.coerceAtLeast(0)
         val results = mutableListOf<Outcome>()
@@ -425,9 +430,18 @@ class ZflSequencePaths(
         state: State
     ): List<Outcome> {
         val callee = calleeFor(call.action)
-        val sent = state.add(SequenceMessage(owner, participantOf(call.action), call.action, false, refs = listOf("command:${call.action}"), rules = callee?.rules.orEmpty()))
+        // `call X returns M` (ZFL-X6): the arrow says what the call brings
+        val label = call.returns?.let { "${call.action} returns $it" } ?: call.action
+        val sent = state.add(SequenceMessage(owner, participantOf(call.action), label, false, refs = listOf("command:${call.action}"), rules = callee?.rules.orEmpty()))
         if (callee == null) return walk(rest, owner, sent)
         val replies = run(callee, sent, null)
+        // a call that brings a member answers with data, not with an event; a `noop` of the callee answers nothing:
+        // in both the caller goes on (ZFL-X5, ZFL-X6)
+        if (replies.isEmpty() && (call.returns != null || callee.steps.any { it is ZflNoopStep })) {
+            val noted = callee.steps.filterIsInstance<ZflNoopStep>()
+                .fold(sent) { acc, noop -> acc.add(SequenceMessage(callee.participant, callee.participant, noopLabel(noop), false, note = true)) }
+            return walk(rest, owner, noted)
+        }
         val several = replies.size > 1
         val restEmits = rest.any { it is ZflSignalStep && (it.emits || it.response) }
         val results = mutableListOf<Outcome>()
@@ -482,6 +496,9 @@ class ZflSequencePaths(
         }
         return results
     }
+
+    private fun noopLabel(noop: ZflNoopStep): String =
+        listOfNotNull("noop", noop.condition?.let { "when ${it.text}" }, noop.reason?.let { "($it)" }).joinToString(" ")
 
     /** Emissions sharing an `@outcome` are one alternative; any other emission or response is its own. */
     private fun altSpecs(steps: List<ZflActionStep>): List<AltSpec> {

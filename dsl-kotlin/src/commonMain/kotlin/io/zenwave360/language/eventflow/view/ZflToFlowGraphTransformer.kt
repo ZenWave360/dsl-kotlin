@@ -71,7 +71,7 @@ class ZflToFlowGraphTransformer {
                             source = commandId(command.name),
                             target = commandId(call.action),
                             type = FlowGraphEdgeType.CALL,
-                            label = if (call.async) "async" else null,
+                            label = if (call.async) "async" else call.returns?.let { "returns $it" },
                             sourceRef = command.sourceRef
                         )
                     )

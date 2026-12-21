@@ -212,11 +212,9 @@ class ZflSemanticAnalyzer {
             }
 
             // A rule is named bare (`limit`) or qualified by its aggregate (`Order.limit`).
-            diagnostics += validateRuleNames(
-                flowName,
-                actionModels.values,
-                rules.flatMap { listOfNotNull(it.name, it.aggregate?.let { aggregate -> "$aggregate.${it.name}" }) }.toSet(),
-            )
+            val ruleNames = rules.flatMap { listOfNotNull(it.name, it.aggregate?.let { aggregate -> "$aggregate.${it.name}" }) }.toSet()
+            diagnostics += validateRuleNames(flowName, actionModels.values, ruleNames)
+            diagnostics += validateConditions(flowName, commandByName.values, view, ruleNames)
 
             flows += ZflFlow(
                 name = flowName,
@@ -440,6 +438,58 @@ class ZflSemanticAnalyzer {
         return result
     }
 
+    /**
+     * ZFL-X5 to ZFL-X7, what the ZFL alone can say: a state condition and a `returns` name members of the view, a
+     * condition on `rules(x)` names a rule of the flow (an error when it does not), and `async` calls return nothing.
+     */
+    private fun validateConditions(
+        flowName: String,
+        commands: Collection<ZflCommand>,
+        view: ZflView?,
+        ruleNames: Set<String>,
+    ): List<ZflSemanticDiagnostic> {
+        val result = mutableListOf<ZflSemanticDiagnostic>()
+        fun member(name: String) = view?.member(name) != null
+        fun check(condition: ZflCondition?) {
+            condition ?: return
+            condition.rule?.let { rule ->
+                if (rule !in ruleNames) {
+                    result += ZflSemanticDiagnostic("Flow '$flowName' has no rule '$rule'.", Severity.ERROR, condition.ruleRef ?: condition.sourceRef)
+                }
+            }
+            condition.states.forEachIndexed { index, state ->
+                when {
+                    view == null -> result += warning("Condition on '${state.member}', but flow '$flowName' has no view.", state.sourceRef)
+                    !member(state.member) -> result += warning("Condition on '${state.member}', which is not a member of view '${view.name}'.", state.sourceRef)
+                }
+                if (condition.states.take(index).any { it.member == state.member }) {
+                    result += warning("A condition names '${state.member}' more than once.", state.sourceRef)
+                }
+            }
+        }
+        commands.forEach { command ->
+            command.occurrences.forEach { occurrence ->
+                occurrence.steps.forEach { step ->
+                    when (step) {
+                        is ZflCallStep -> {
+                            check(step.condition)
+                            val returns = step.returns ?: return@forEach
+                            when {
+                                step.async -> result += warning("Async call '${step.action}' returns nothing: 'returns $returns' is ignored.", step.returnsRef)
+                                view == null -> result += warning("Call '${step.action}' returns '$returns', but flow '$flowName' has no view.", step.returnsRef)
+                                !member(returns) -> result += warning("Call '${step.action}' returns '$returns', which is not a member of view '${view.name}'.", step.returnsRef)
+                            }
+                        }
+                        is ZflNoopStep -> check(step.condition)
+                        is ZflSignalStep -> check(step.condition)
+                        else -> Unit
+                    }
+                }
+            }
+        }
+        return result
+    }
+
     private fun Map<String, Any?>.ruleNames(): List<String> =
         getMapList("rules").map { it.getString("name") }
 
@@ -479,8 +529,23 @@ class ZflSemanticAnalyzer {
                         action = stepModel.getString("action"),
                         async = stepModel.getBoolean("async"),
                         line = stepModel["line"] as? Int,
+                        returns = stepModel.getStringOrNull("returns"),
+                        returnsRef = stepModel.getStringOrNull("returnsLocation")?.let(sourceModel::sourceRef),
+                        condition = toCondition(stepModel["condition"]),
                     )
                     pendingCall = pendingRootCall
+                }
+
+                "noop" -> {
+                    flushPendingCall(pendingRootCall, steps)
+                    pendingRootCall = null
+                    pendingCall = null
+                    steps += ZflNoopStep(
+                        reason = stepModel.getStringOrNull("reason"),
+                        condition = toCondition(stepModel["condition"]),
+                        sourceRef = sourceRefOf(flowName, "actions.$actionName"),
+                        line = stepModel["line"] as? Int,
+                    )
                 }
 
                 "on" -> {
@@ -497,6 +562,7 @@ class ZflSemanticAnalyzer {
                         val events = stepModel.getList("events")
                         val emits = stepModel.getBoolean("emits")
                         val response = stepModel.getBoolean("response")
+                        val noop = stepModel.getBoolean("noop")
                         if (response && events.size > 1) {
                             diagnostics += ZflSemanticDiagnostic(
                                 message = "Action '$actionName' handles 'on ${stepModel.getString("endOutcome")}' with a response signal declaring multiple events. Response signals must declare exactly one event.",
@@ -518,11 +584,13 @@ class ZflSemanticAnalyzer {
                                 endOutcome = endOutcome,
                                 action = stepModel.getStringOrNull("action"),
                                 chainedCall = chainedCall,
-                                signal = if (events.isNotEmpty() || emits || response) {
+                                signal = if (events.isNotEmpty() || emits || response || noop) {
                                     ZflHandlerSignal(
                                         events = events,
                                         emits = emits,
                                         response = response,
+                                        noop = noop,
+                                        noopReason = stepModel.getStringOrNull("reason"),
                                         options = stepModel.getStringMap("options"),
                                         outcome = stepModel.getStringOrNull("outcome"),
                                         sourceRef = sourceRefOf(flowName, "actions.$actionName"),
@@ -567,6 +635,7 @@ class ZflSemanticAnalyzer {
                         line = stepModel["line"] as? Int,
                         eventIndex = stepModel.getInt("eventIndex"),
                         eventCount = stepModel.getInt("eventCount").coerceAtLeast(1),
+                        condition = toCondition(stepModel["condition"]),
                     )
                     if (emits) {
                         directEmits += ZflEmission(
@@ -666,6 +735,27 @@ class ZflSemanticAnalyzer {
             occurrences = occurrences,
             rules = actionModel.getMapList("occurrences").flatMap { it.ruleNames() }.distinct(),
             sourceRef = commandRef
+        )
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun toCondition(data: Any?): ZflCondition? {
+        val condition = data as? Map<String, Any?> ?: return null
+        val path = condition.getStringOrNull("location")
+        val ref = path?.let(sourceModel::sourceRef)
+        if (condition.getString("kind") == "rules") {
+            return ZflCondition(rule = condition.getString("rule"), sourceRef = ref, ruleRef = path?.let { sourceModel.sourceRef("$it.rule") })
+        }
+        return ZflCondition(
+            states = condition.getMapList("members").mapIndexed { index, member ->
+                ZflStateCondition(
+                    member = member.getString("aggregate"),
+                    states = member.getList("values"),
+                    not = member.getBoolean("not"),
+                    sourceRef = path?.let { sourceModel.sourceRef("$it.members[$index]") },
+                )
+            },
+            sourceRef = ref,
         )
     }
 
@@ -882,8 +972,12 @@ class ZflSemanticAnalyzer {
         val handlers: MutableList<MutableEndOutcomeHandler> = mutableListOf(),
         val sourceRef: SourceRef? = null,
         val line: Int? = null,
+        val returns: String? = null,
+        val returnsRef: SourceRef? = null,
+        val condition: ZflCondition? = null,
     ) {
-        fun toStep(): ZflCallStep = ZflCallStep(action, async, handlers.map { it.toHandler() }, sourceRef, line)
+        fun toStep(): ZflCallStep =
+            ZflCallStep(action, async, handlers.map { it.toHandler() }, sourceRef, line, returns, returnsRef, condition)
     }
 
     private data class MutableEndOutcomeHandler(

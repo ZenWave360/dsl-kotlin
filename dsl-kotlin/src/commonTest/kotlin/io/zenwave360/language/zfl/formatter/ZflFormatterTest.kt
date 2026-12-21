@@ -204,6 +204,57 @@ class ZflFormatterTest {
         assertEquals(expected, formatted)
     }
 
+    /** spec:dsl-kotlin/zfl-language#zfl-x5, zfl-x6, zfl-x7: the new lines survive the formatter, and formatting twice changes nothing. */
+    @Test
+    fun format_keeps_noop_conditions_and_returns_lines() {
+        val source = """
+            flow F {
+                view OrderView by Order.id {Order StockReservation[].orderId Payment.orderId}
+                rules(Order) {
+                    minimumAmount "At least 10"
+                }
+                start OrderCreated {}
+                timer after OrderCreated "10 minutes" do expireReservation {
+                    on {StockReservation: not RESERVED} noop("late fire")
+                    service Catalog.InventoryService
+                    call getPayment returns Payment
+                    on {Payment: not none, Order: [CREATED, CONFIRMED]} noop("payment owns the end")
+                    on rules(minimumAmount) noop
+                    on {Order: CREATED} emits StockReleased
+                    noop
+                }
+            }
+        """.trimIndent() + "\n"
+
+        val once = ZflFormatter().format(source)
+        assertEquals(source, once)
+        assertEquals(once, ZflFormatter().format(once))
+    }
+
+    @Test
+    fun format_normalizes_spacing_of_noop_conditions() {
+        val messy = """
+            flow F {
+            timer after A "1 minute" do c {
+            on   {StockReservation:not RESERVED}   noop( "late" )
+            call   getPayment   returns   Payment
+            on rules( minimumAmount )   noop
+            }
+            }
+        """.trimIndent()
+        val expected = """
+            flow F {
+                timer after A "1 minute" do c {
+                    on {StockReservation: not RESERVED} noop("late")
+                    call getPayment returns Payment
+                    on rules(minimumAmount) noop
+                }
+            }
+        """.trimIndent() + "\n"
+
+        assertEquals(expected, ZflFormatter().format(messy))
+    }
+
     private fun withTrailingNewline(value: String): String =
         if (value.endsWith("\n")) value else "$value\n"
 
