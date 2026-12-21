@@ -35,18 +35,22 @@ class ArcadiaOutcomesAcceptanceTest {
         val reauthorize = "E5 line 145 [Payment] reauthorizePayment reached while Payment is RETRY_EXHAUSTED, outside every from: FAILED, AUTHORIZATION_REQUESTED"
         assertTrue(reauthorize in findings(plain).map(::key))
         assertTrue(reauthorize !in findings(declared).map(::key))
-        // the Order outcomes declare that confirmOrder leaves a rejected Order CREATED, and the no-ops on CANCELLED: the stuck run and those E5 go
+        // the Order outcomes declare that confirmOrder leaves a rejected Order CREATED, and the no-ops on CANCELLED: the stuck run and those E5 go,
+        // and so does the payment left AUTHORIZED: on a CANCELLED order confirmOrder emits OrderConfirmationRejected, as declared (CO-R10)
         val removed = findings(plain).map(::key).toSet() - findings(declared).map(::key).toSet()
         val added = findings(declared).map(::key).toSet() - findings(plain).map(::key).toSet()
         assertEquals(
             setOf(
                 reauthorize,
                 "E1 line 275 [] stuck: at rest no end was reached (Order CREATED, StockReservation [RELEASED], Payment RETRY_EXHAUSTED, Fulfillment none)",
+                "E3 line 338 [Payment] orderCancelled reached with Payment AUTHORIZED; expected [none, DECLINED, FAILED, RETRY_EXHAUSTED, VOIDED, VOID_FAILED]",
                 "E5 line 155 [Order] confirmOrder reached while Order is CANCELLED, outside every from: CREATED",
                 "E5 line 294 [Order] cancelOrder reached while Order is CANCELLED, outside every from: CREATED, CONFIRMED",
             ),
             removed,
         )
-        assertEquals(emptySet(), added)
+        // not new: one finding is kept per line and member, and the AUTHORIZED one hid it; the reservation ZDL here declares no outcomes
+        assertEquals(setOf("E3 line 338 [Payment] orderCancelled reached with Payment CAPTURED; expected [none, DECLINED, FAILED, RETRY_EXHAUSTED, VOIDED, VOID_FAILED]"), added)
+        assertTrue(plain.starts.flatMap { it.atRest }.any { "OrderCancelledNotificationSent" in it.ends && it.members["Payment"] == "CAPTURED" })
     }
 }

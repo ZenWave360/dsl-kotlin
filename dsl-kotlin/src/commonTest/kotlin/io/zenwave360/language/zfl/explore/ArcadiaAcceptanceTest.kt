@@ -96,7 +96,9 @@ class ArcadiaAcceptanceTest {
      *    callee outside its `from` does nothing (FX-G2, FX-D14) and the flow stops (FX-B6), while the repair needs it to answer
      *    `ReservationNotHeld`: a `@failure` without `to` declares events, not a response (CO-R10);
      * 4. Payment CAPTURED and Fulfillment SCHEDULED on a cancelled order, `completed` and `orderCancelled` both reached: when that same
-     *    call is rejected on a released reservation, confirmOrder goes on to `emits OrderConfirmed` (FX-R15, FX-D15).
+     *    call finds a released reservation, confirmOrder goes on to `emits OrderConfirmed` (FX-R15, FX-D15).
+     * The ZDLs of the repair declare no outcomes, so in 3 and 4 the callee does nothing. A `@failure(from: RELEASED, …)` on
+     * confirmStockReservation and one on confirmOrder from CANCELLED are where they would say it (CO-R10).
      */
     @Test
     @Ignore // gap: the expiry start alone (FX-G12), D7 (CO-R9), the answer outside `from` (FX-B6, CO-R10, FX-D15)
@@ -182,9 +184,10 @@ class ArcadiaAcceptanceTest {
         // FV-R4 with FX-G9: authorizePayment runs both rows in its one command, so Payment is AUTHORIZED, not AUTHORIZATION_REQUESTED
         assertTrue(walk.variants.any { variant -> variant.members.any { it.member == "Payment" && "AUTHORIZED" in it.visited } })
         assertTrue(details.none { it.startsWith("capturePayment runs on Payment in AUTHORIZATION_REQUESTED") }, details.toString())
-        // the timer firing before the steps of the flow: a cancelled order that was confirmed, and a payment captured for a cancelled order
+        // the timer firing before the steps of the flow: a cancelled order that was confirmed, and a payment left
+        // authorized for a cancelled order, as confirmOrder does nothing on it: these ZDLs declare no outcomes
         assertTrue("At rest Order is CANCELLED, but 'completed' expects CONFIRMED" in details)
-        assertTrue(details.any { it.startsWith("At rest Payment is CAPTURED, but 'orderCancelled' expects") })
+        assertTrue(details.any { it.startsWith("At rest Payment is AUTHORIZED, but 'orderCancelled' expects") }, "$details")
         assertTrue("confirmOrder runs on Order in CANCELLED; it leaves only CREATED" in details)
     }
 
