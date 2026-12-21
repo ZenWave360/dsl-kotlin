@@ -167,4 +167,41 @@ class ZflQualifiedCallTest {
         assertTrue(renamed.edits.size == 1, "${renamed.edits}")
         assertNull(lint(qualified).model.flows.single().commands.firstOrNull { it.name.contains("reserve") })
     }
+
+    private val auditZdl = """
+        @aggregate
+        @lifecycle(field: status, initial: RESERVED)
+        entity Reservation { orderId String required unique  status ReservationStatus }
+        enum ReservationStatus { RESERVED, RELEASED, LOST }
+        output LookupFailed { reason String }
+        output ReleaseFailed { reason String }
+        event StockReleased { orderId String }
+        input StockInput { orderId String }
+        service StockService for (Reservation) {
+            @transition(from: RESERVED, to: RELEASED)
+            release(StockInput) Reservation | ReleaseFailed withEvents StockReleased
+            getReservation(StockInput) Reservation? | LookupFailed
+        }
+    """
+
+    private fun closing(lines: String, end: String = "completed: Closed", enabled: Set<String> = setOf("E1", "E3")) =
+        ZflFlowExplorer(enabled = enabled).explore(ExplorerFixtures.parse(flow("", lines).replace("end { completed: Closed }", "end { $end }")),
+            mapOf("Orders" to ZdlParser().parseModel(ordersZdl), "Stock" to ZdlParser().parseModel(auditZdl))).starts.single()
+
+    @Test
+    fun anOnOfAnEventTheZdlDeclaresIsASuccessAndTheRowIsTaken() {
+        // spec:dsl-kotlin/zfl-language#zfl-x8: the effect is the @transition row; only a declared error is a failure
+        val start = closing("call Stock.StockService.release\non StockReleased emits Paid\non ReleaseFailed emits Late", "paid: Paid { Reservation: RELEASED }\nlate: Late { Reservation: RESERVED }\ncompleted: Closed")
+        assertEquals(emptyList(), start.findings.map { it.message })
+        assertEquals(setOf("Paid" to "RESERVED→RELEASED", "Late" to null), start.steps.filter { it.command == "close" }.map { it.emits.single() to it.diff["Reservation"] }.toSet())
+    }
+
+    @Test
+    fun aDeclaredFailureThatNoOnHandlesIsABranchWithoutTheStateRead() {
+        // spec:dsl-kotlin/flow-explorer#fx-r15: with the state read the noop takes it, without it the command goes on
+        val start = closing("call Stock.StockService.getReservation returns Reservation\non { Reservation: not none } noop(\"there\")", enabled = emptySet())
+        val closes = start.steps.filter { it.command == "close" }
+        assertEquals(setOf(emptyList(), listOf("Closed")), closes.map { it.emits }.toSet())
+        assertEquals(listOf("there"), closes.mapNotNull { it.noop?.reason })
+    }
 }

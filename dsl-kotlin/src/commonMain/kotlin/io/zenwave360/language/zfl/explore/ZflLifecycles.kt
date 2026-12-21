@@ -1,7 +1,9 @@
 package io.zenwave360.language.zfl.explore
 
+import io.zenwave360.language.eventflow.view.SequenceCallAnswers
 import io.zenwave360.language.zdl.ZdlModel
 import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcome
+import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcomes
 import io.zenwave360.language.zdl.statemachine.ZdlStateMachine
 import io.zenwave360.language.zdl.statemachine.ZdlStateMachines
 import io.zenwave360.language.zdl.statemachine.ZdlTransition
@@ -19,7 +21,7 @@ internal class Tracked(val member: ZflViewMember, val machine: ZdlStateMachine)
  * The state machines of the members of a view, and the transitions of each command, shared by the walk
  * (spec:dsl-kotlin/state-machines#fv-r4) and the explorer (spec:dsl-kotlin/flow-explorer#fx-r2).
  */
-internal class ZflLifecycles(val flow: ZflFlow, viewMembers: List<ZflViewMember>, zdls: Map<String, ZdlModel>) {
+internal class ZflLifecycles(val flow: ZflFlow, viewMembers: List<ZflViewMember>, private val zdls: Map<String, ZdlModel>) {
     private val machines: Map<String, List<ZdlStateMachine>> = zdls.mapValues { (_, model) -> ZdlStateMachines.of(model) }
     /** The systems' machines in a stable order, whatever the map's: by system name. */
     private val ordered: List<List<ZdlStateMachine>> = machines.entries.sortedBy { it.key }.map { it.value }
@@ -76,6 +78,27 @@ internal class ZflLifecycles(val flow: ZflFlow, viewMembers: List<ZflViewMember>
         return own != null && other != null && own != other
     }
 
+    private val answersByCommand = mutableMapOf<String, SequenceCallAnswers?>()
+
+    /** What the ZDL of a command that the flow calls and does not declare says it answers; null when the ZDL does not have it. */
+    fun answers(command: String): SequenceCallAnswers? = answersByCommand.getOrPut(command) {
+        val target = external[command] ?: return@getOrPut null
+        val service = (zdls[target.system]?.get("services") as? Map<*, *>)?.get(target.service) as? Map<*, *>
+        val method = (service?.get("methods") as? Map<*, *>)?.get(target.command) as? Map<*, *> ?: return@getOrPut null
+        val outcomes = ZdlCommandOutcomes.outcomesOf(method, "")
+        val errors = (method["errors"] as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.get("name") as? String }
+        // `withEvents A [B | C]`: A always, and B or C
+        val withEvents = (method["withEvents"] as? List<*>).orEmpty().fold(listOf(emptyList<String>())) { ways, event ->
+            val alternatives = if (event is List<*>) event.filterNotNull() else listOfNotNull(event)
+            if (alternatives.isEmpty()) ways else ways.flatMap { way -> alternatives.map { way + it.toString() } }
+        }
+        val refused = outcomes.filter { !it.success }.flatMap { it.events }.toSet()
+        SequenceCallAnswers(
+            (errors + outcomes.filter { !it.success }.mapNotNull { it.error }).distinct(),
+            outcomes.filter { it.success }.map { it.events }.ifEmpty { withEvents.filter { way -> way.isEmpty() || way.any { it !in refused } }.ifEmpty { listOf(emptyList()) } },
+        )
+    }
+
     /** Whether the flow runs the rows of [transition]: it declares its command, or calls it by its qualified name. */
     fun runs(transition: ZdlTransition, system: String?): Boolean = flow.commands.any { it.name == transition.method } ||
         external.any { (name, target) -> if (target == null) name == transition.method else target.system == system && target.service == transition.service && target.command == transition.method }
@@ -121,9 +144,9 @@ internal fun selectedRejection(start: String, outcomes: List<ZdlCommandOutcome>,
     if (events.isEmpty()) null
     else outcomes.firstOrNull { !it.success && it.to == null && (it.from == null || start in it.from) && it.events.containsAll(events) }
 
-/** A rejection declared outside every row: a `@failure` with no `to` whose `from` holds [state] (spec:dsl-kotlin/command-outcomes#co-r10). */
-internal fun declaredRejection(state: String, outcomes: List<ZdlCommandOutcome>): ZdlCommandOutcome? =
-    outcomes.firstOrNull { !it.success && it.to == null && it.from?.contains(state) == true }
+/** The rejections declared outside every row: each `@failure` with no `to` whose `from` holds [state], all of them possible (spec:dsl-kotlin/command-outcomes#co-r10). */
+internal fun declaredRejections(state: String, outcomes: List<ZdlCommandOutcome>): List<ZdlCommandOutcome> =
+    outcomes.filter { !it.success && it.to == null && it.from?.contains(state) == true }
 
 /** A name as the matching of states to events sees it: lower case, letters and digits only (`PaymentVoidFailed` ends `VOID_FAILED`). */
 internal fun normalizedName(name: String) = name.lowercase().filter { it.isLetterOrDigit() }

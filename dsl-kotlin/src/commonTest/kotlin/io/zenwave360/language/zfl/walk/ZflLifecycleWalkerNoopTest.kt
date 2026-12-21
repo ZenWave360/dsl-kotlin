@@ -149,4 +149,68 @@ class ZflLifecycleWalkerNoopTest {
         assertEquals(listOf("RELEASED"), expired.getValue(2).single().after)
         assertEquals(listOf("RESERVED"), expired.getValue(3).single().after)
     }
+
+    /** Go: reserve, which goes on only past [condition]; the view has a `[]` member that nothing creates. */
+    private fun many(condition: String): ZflVariantWalk {
+        val zfl = """
+            systems { Stock { service StockService { commands: confirm } } }
+            flow ManyFlow {
+                view V by Payment.orderId { Payment Reservation[].orderId }
+                start Go { orderId String }
+                when Go do check {
+                    service Stock.StockService
+                    on { Reservation: $condition } noop
+                    emits Checked
+                }
+                when Checked do reserve {
+                    service Stock.StockService
+                    emits Reserved
+                }
+                end { reserved: Reserved }
+            }
+        """
+        val zdls = mapOf("Stock" to ZdlParser().parseModel(stockZdl), "Pay" to ZdlParser().parseModel(payZdl))
+        return ZflLifecycleWalker().walk(ZflLinter().lint(zfl, "flow.zfl").model.flows.single(), zdls)!!.variants.single()
+    }
+
+    @Test
+    fun anyAsksForAnInstanceAndNoneNeedsNoOne() {
+        // no reservation yet: no instance holds anything (spec:dsl-kotlin/flow-explorer#fx-r15), while without `any` the member is none
+        assertEquals(1, many("any none").walks.size)
+        assertEquals(1, many("any RESERVED").walks.size)
+        assertEquals(0, many("not any none").walks.size)
+        assertEquals(0, many("not any RESERVED").walks.size)
+        assertEquals(0, many("none").walks.size)
+    }
+
+    @Test
+    fun aTimerWhoseCallDoesNothingDoesNotGoOnWithItsAnswer() {
+        // release answers Freed only where it leaves RESERVED: a timer that finds the reservation CONFIRMED gets no answer (spec:dsl-kotlin/flow-explorer#fx-r16)
+        val zfl = """
+            systems { Stock { service StockService { commands: reserve, confirm, release, expire } } Pay { service PayService { commands: pay } } }
+            flow LateFlow {
+                view V by Reservation.orderId { Reservation Payment.orderId }
+                start Go { orderId String }
+                when Go do reserve { service Stock.StockService emits Reserved }
+                when Reserved do confirm { service Stock.StockService emits Confirmed }
+                when Confirmed do audit { service Stock.StockService emits Audited }
+                timer after Reserved "5 minutes" do late {
+                    service Stock.StockService
+                    call release
+                    on Freed emits Expired
+                }
+                do release { service Stock.StockService response Freed }
+                when Expired do pay { service Pay.PayService emits Paid }
+                end { audited: Audited paid: Paid }
+            }
+        """
+        val model = ZflLinter().lint(zfl, "flow.zfl")
+        assertEquals(emptyList(), model.diagnostics.filter { it.severity == Severity.ERROR }.map { it.message })
+        val zdls = mapOf("Stock" to ZdlParser().parseModel(stockZdl), "Pay" to ZdlParser().parseModel(payZdl))
+        val walk = ZflLifecycleWalker().walk(model.model.flows.single(), zdls)!!.variants.single { it.outcome == "audited" }
+        fun fired(before: Int) = walk.walks.filter { it.timer?.beforeStep == before }.map { it.atRest.getValue("Payment") }.toSet()
+        // before confirm release answers, and pay runs; after it release does nothing
+        assertEquals(setOf(listOf("STARTED")), fired(1))
+        assertEquals(setOf(listOf("none")), fired(2))
+    }
 }

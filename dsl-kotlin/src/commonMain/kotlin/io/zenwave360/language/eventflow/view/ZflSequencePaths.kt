@@ -96,6 +96,9 @@ data class SequenceRead(override val run: Int, override val after: Int, val memb
  */
 data class SequenceAnswer(override val run: Int, override val after: Int, val callee: Int, val silent: Boolean, val member: String?) : SequenceMark
 
+/** What a command of another system can answer: its declared [failures], and the events of each way it succeeds in [successes]. */
+data class SequenceCallAnswers(val failures: List<String>, val successes: List<List<String>>)
+
 /** One way a command can run: its run and those of its calls in [runs], and the events and responses it ends with. */
 data class SequenceRunOutcome(
     val runs: List<SequenceRun>,
@@ -194,6 +197,8 @@ class ZflSequencePaths(
     private val linesAfterAsyncCall: Boolean = false,
     /** With [conditions], the commands that may do nothing where they are called: each call of one has an outcome for that too ([SequenceAnswer]). */
     private val mayStaySilent: (String) -> Boolean = { false },
+    /** What the ZDL of a command the flow does not declare says it answers, by the name of the call; null when it is not known. */
+    private val answersOf: (String) -> SequenceCallAnswers? = { null },
 ) {
     /** A call was not followed because it was deeper than [maxCallDepth]. */
     var depthTruncated: Boolean = false
@@ -635,10 +640,12 @@ class ZflSequencePaths(
     private fun readReplies(call: ZflCallStep, member: String, callee: Exec, sent: State, replies: List<Outcome>): List<Outcome> {
         if (replies.isEmpty()) return replies
         val (failed, answered) = replies.partition { reply ->
-            reply.failure || (reply.events + reply.responses).any { name -> call.handlers.any { it.endOutcome == name } }
+            reply.failure || !callee.external && (reply.events + reply.responses).any { name -> call.handlers.any { it.endOutcome == name } }
         }
         val index = sent.runs.size
         val read = answered.map { reply ->
+            // an event of a command of another system that an `on` handles is not a failure: the member is read and the `on` fires
+            if (callee.external && reply.responses.isNotEmpty()) return@map reply
             val runs = reply.state.runs.toMutableList().also { it[index] = it[index].copy(responses = emptyList()) }
             reply.copy(state = reply.state.copy(runs = runs), responses = emptyList())
         }.distinctBy { it.state.runs to it.state.marks }.ifEmpty {
@@ -664,13 +671,22 @@ class ZflSequencePaths(
         Outcome(reply.state.copy(marks = reply.state.marks + mark), emptyList(), emptyList(), reply.emitter)
     }.distinctBy { it.state.runs to it.state.marks }
 
-    /** What a command of another system answers: nothing the flow knows of, or a failure that an `on` of the [call] handles. */
+    /**
+     * What a command of another system answers: nothing the flow knows of, an event of its ZDL that an `on` of the [call] handles, or a
+     * failure. The failures are the ones the `on`s handle and, for a call that reads a member, every one its ZDL declares, as the member is
+     * not read then (spec:dsl-kotlin/flow-explorer#fx-r15). Where the ZDL is not known, every `on` is a failure.
+     */
     private fun externalReplies(callee: Exec, call: ZflCallStep, sent: State): List<Outcome> {
-        fun reply(responses: List<String>) = Outcome(
+        fun reply(responses: List<String>, failure: Boolean) = Outcome(
             sent.copy(runs = sent.runs + SequenceRun(callee.name, null, responses = responses), callers = sent.callers + sent.stack.lastOrNull()),
-            emptyList(), responses, callee.participant, failure = responses.isNotEmpty(),
+            emptyList(), responses, callee.participant, failure = failure,
         )
-        return listOf(reply(emptyList())) + call.handlers.map { reply(listOf(it.endOutcome)) }.distinct()
+        val known = answersOf(callee.name)
+        val handled = call.handlers.map { it.endOutcome }.distinct()
+        val events = known?.successes.orEmpty().flatten().filter { it in handled && it !in known?.failures.orEmpty() }
+        val nothing = known == null || known.successes.any { success -> success.none { it in events } }
+        val unhandled = if (call.returns != null) known?.failures.orEmpty().filter { it !in handled } else emptyList()
+        return (if (nothing) listOf(reply(emptyList(), failure = false)) else emptyList()) + (handled + unhandled).map { reply(listOf(it), failure = it !in events) }
     }
 
     private fun call(

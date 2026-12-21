@@ -2,6 +2,7 @@ package io.zenwave360.language.zfl.explore
 
 import io.zenwave360.language.eventflow.view.FlowGraph
 import io.zenwave360.language.eventflow.view.SequenceAnswer
+import io.zenwave360.language.eventflow.view.SequenceCallAnswers
 import io.zenwave360.language.eventflow.view.SequenceConsumer
 import io.zenwave360.language.eventflow.view.SequenceDecision
 import io.zenwave360.language.eventflow.view.SequenceMark
@@ -73,7 +74,7 @@ class ZflFlowExplorer(
         private val indexOf: Map<String, Int> = names.withIndex().associate { it.value to it.index }
         private val runner = ZflSequencePaths(
             flow, silentOutcomes = true, maxCallDepth = semantics.callDepth, maxOutcomes = semantics.stateCap, emitLinesTogether = true, conditions = true,
-            linesAfterAsyncCall = semantics.afterAsyncCall == AfterAsyncCall.SAME_STEP, mayStaySilent = { lifecycles.transitions(it) != null },
+            linesAfterAsyncCall = semantics.afterAsyncCall == AfterAsyncCall.SAME_STEP, mayStaySilent = { lifecycles.transitions(it) != null }, answersOf = lifecycles::answers,
         )
         private val graph: FlowGraph = ZflToFlowGraphTransformer().transform(ZflSemanticModel(listOf(flow), emptyMap(), emptyMap()))
         private val graphNodes: Set<String> = graph.nodes.map { it.id }.toSet()
@@ -662,7 +663,7 @@ class ZflFlowExplorer(
             val unanswered: Set<Int> = emptySet(),
             /** The runs that answered the member of a `call … returns` as it is and did nothing else ([DeclaredAnswer.MEMBER]). */
             val muted: Set<Int> = emptySet(),
-            /** For each run that found a state its method declares a rejection for, by its place and that state, how well the branch is what it declares. */
+            /** For each run that found a state its method declares rejections for, by its place, that state and the rejection, how well the branch is what it declares. */
             val declared: Map<String, DeclaredAnswer> = emptyMap(),
         )
 
@@ -1100,10 +1101,19 @@ class ZflFlowExplorer(
             // a command of another system that answers a failure: the state its `@failure` says, else the one it has (spec:dsl-kotlin/zfl-language#zfl-x8)
             // where one of its rows applies; elsewhere it does what its ZDL declares, as any other
             val applies = transitions.any { row -> if (row.creating) member.member.many || current.single() == NONE else current.any { it in row.from } }
-            if (run.command in lifecycles.external && run.responses.isNotEmpty() && applies) {
+            val external = run.command in lifecycles.external
+            val known = if (external) lifecycles.answers(run.command) else null
+            // an event of its ZDL is not a failure: it is what the row that is taken emits
+            val events = run.responses.filter { it !in known?.failures.orEmpty() && it in known?.successes.orEmpty().flatten() }
+            if (external && run.responses.isNotEmpty() && events.isEmpty() && applies) {
                 val failures = transitions.first().outcomes.filter { !it.success && it.error in run.responses }
                 fun failed(state: String) = failures.firstOrNull { it.to != null && (it.from == null || state in it.from) }
                 return listOf(with(current.map { failed(it)?.to ?: it }, current.mapNotNull { state -> failed(state)?.let { OUTCOME_NOTE + outcomeLabel(run.command, it) } }))
+            }
+            // it did not fail: the failures that are a branch of their own are not this one's
+            val answering = if (events.isEmpty()) run else run.copy(events = events)
+            val rows = if (!external) transitions else failuresOfTheirOwn(run.command, option, runIndex, known).let { own ->
+                if (own.isEmpty()) transitions else transitions.map { row -> row.copy(outcomes = row.outcomes.filterNot { !it.success && it.error in own }) }
             }
             /** The run finds states that its method declares [rejections] for: it does what they declare, and else nothing (spec:dsl-kotlin/command-outcomes#co-r10). */
             fun rejected(rejections: List<ZdlCommandOutcome>, where: String): List<Branch> {
@@ -1115,7 +1125,7 @@ class ZflFlowExplorer(
                 return listOf(
                     made.copy(
                         muted = if (answer == DeclaredAnswer.MEMBER) made.muted + runIndex else made.muted,
-                        declared = made.declared + ("${answers.place(option, runIndex)} in $current" to answer),
+                        declared = made.declared + ("${answers.place(option, runIndex)} in $current ${rejections.map { it.path }}" to answer),
                     ),
                 )
             }
@@ -1127,10 +1137,10 @@ class ZflFlowExplorer(
 
             if (!member.member.many) {
                 val state = current.single()
-                val targets = targetsFor(state, transitions, run, member, name, allowOverwrite = true)
+                val targets = targetsFor(state, rows, answering, member, name, allowOverwrite = true)
                 if (targets == null) {
-                    declaredRejection(state, transitions.first().outcomes)?.takeIf { semantics.outsideFromSyntax == OutsideFromSyntax.OUTCOMES }
-                        ?.let { return rejected(listOf(it), "$name in $state") }
+                    declaredRejections(state, transitions.first().outcomes).takeIf { it.isNotEmpty() && semantics.outsideFromSyntax == OutsideFromSyntax.OUTCOMES }
+                        ?.let { rejections -> return rejections.flatMap { rejected(listOf(it), "$name in $state") } }
                     val creatingOnly = transitions.all { it.creating }
                     val label = if (creatingOnly) "createWhenExists" else "outsideFrom"
                     return listOf(with(current, listOf("$label: ${run.command} on $name in $state; no state change, no event"), silent = true, found = if (creatingOnly) null else outside(state, transitions)))
@@ -1139,16 +1149,25 @@ class ZflFlowExplorer(
             }
 
             // a `[]` member: a creating row adds an instance, any other applies to every instance in one of its `from` states
-            val created = if (transitions.any { it.creating }) targetsFor(NONE, transitions, run, member, name, allowOverwrite = false) else null
-            val moved = current.map { targetsFor(it, transitions, run, member, name, allowOverwrite = false) }
+            val created = if (transitions.any { it.creating }) targetsFor(NONE, rows, answering, member, name, allowOverwrite = false) else null
+            val moved = current.map { targetsFor(it, rows, answering, member, name, allowOverwrite = false) }
             if (created == null && moved.all { it == null }) {
                 val where = current.sorted().joinToString(", ").ifEmpty { NONE }
-                // spec:dsl-kotlin/command-outcomes#co-r10: every instance in a state the method declares a rejection for
-                val rejections = current.mapNotNull { declaredRejection(it, transitions.first().outcomes) }
-                if (current.isNotEmpty() && rejections.size == current.size && semantics.outsideFromSyntax == OutsideFromSyntax.OUTCOMES) return rejected(rejections, "a $name in $where")
+                // spec:dsl-kotlin/command-outcomes#co-r10: every instance in a state the method declares a rejection for, one of them per state
+                val rejections = current.distinct().map { declaredRejections(it, transitions.first().outcomes) }
+                if (current.isNotEmpty() && rejections.none { it.isEmpty() } && semantics.outsideFromSyntax == OutsideFromSyntax.OUTCOMES) {
+                    return rejections.fold(listOf(emptyList<ZdlCommandOutcome>())) { ways, declared -> ways.flatMap { way -> declared.map { way + it } } }.flatMap { rejected(it, "a $name in $where") }
+                }
                 return listOf(with(current, listOf("outsideFrom: ${run.command} on a $name in $where; no state change, no event"), silent = true, found = outside(if (current.isEmpty()) NONE else where, transitions)))
             }
             return combine(current, created, moved).map { (instances, assumptions, pending) -> with(instances, assumptions, pending = pending) }
+        }
+
+        /** The failures of [command] that have an outcome of their own where the run [index] is called: the ones an `on` handles, and all of them when the call reads a member. */
+        private fun failuresOfTheirOwn(command: String, option: SequenceRunOutcome, index: Int, known: SequenceCallAnswers?): List<String> {
+            if (known == null) return emptyList()
+            val calls = option.callers.getOrNull(index)?.let { caller -> callSteps(option.runs[caller].command) }.orEmpty().filter { it.action == command }
+            return known.failures.filter { failure -> calls.any { call -> call.returns != null || call.handlers.any { it.endOutcome == failure } } }
         }
 
         /**

@@ -168,4 +168,17 @@ class ZflDeclaredAnswerTest {
         assertEquals(listOf("confirmOrder", "releaseStock", "shipOrder"), fired("RELEASED").steps.map { it.command })
         assertEquals(listOf("CONFIRMED"), fired("RELEASED").atRest["Order"])
     }
+
+    @Test
+    fun everyRejectionDeclaredForAStateIsExplored() {
+        val zfl = flow("call confirmStock\non StockNotHeld emits OrderRejected\non StockClosed emits OrderCancelled", "emits StockConfirmed\nresponse StockNotHeld\nresponse StockClosed", end = "cancelled: OrderCancelled")
+        val both = listOf("@failure(from: RELEASED, error: StockNotHeld)", "@failure(from: RELEASED, error: StockClosed)")
+        listOf(both, both.reversed()).forEach { outcomes ->
+            assertEquals(setOf(setOf("OrderRejected"), setOf("OrderCancelled")) to emptyList(), explored(zfl, outcomes.joinToString("\n")))
+            assertEquals(setOf("REJECTED"), walked(zfl, outcomes.joinToString("\n"), "rejected").orders())
+            assertEquals(1, walked(zfl, outcomes.joinToString("\n"), "cancelled").sumOf { it.walks.size })
+        }
+        // one the flow has no branch for answers nothing, and is a branch too
+        assertEquals(setOf(setOf("OrderRejected"), setOf("OrderConfirmed")) to emptyList(), explored(zfl, "@failure(from: RELEASED, error: StockNotHeld)\n@failure(from: RELEASED, error: Unknown)"))
+    }
 }

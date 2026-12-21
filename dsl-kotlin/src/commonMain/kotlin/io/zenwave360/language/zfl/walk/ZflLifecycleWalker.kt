@@ -17,7 +17,7 @@ import io.zenwave360.language.zfl.explore.DeclaredAnswers
 import io.zenwave360.language.zfl.explore.OutcomeOp
 import io.zenwave360.language.zfl.explore.Tracked
 import io.zenwave360.language.zfl.explore.ZflLifecycles
-import io.zenwave360.language.zfl.explore.declaredRejection
+import io.zenwave360.language.zfl.explore.declaredRejections
 import io.zenwave360.language.zfl.explore.isUnder
 import io.zenwave360.language.zfl.explore.longestMatches
 import io.zenwave360.language.zfl.explore.nameMatches
@@ -73,8 +73,9 @@ class ZflLifecycleWalker(
         val view = flow.view ?: return null
         val lifecycles = ZflLifecycles(flow, view.members, zdls)
         val runner = ZflSequencePaths(flow, maxCommandVisits, silentOutcomes = true, conditions = true, linesAfterAsyncCall = true)
+        val answering = ZflSequencePaths(flow, maxCommandVisits, silentOutcomes = true, conditions = true, linesAfterAsyncCall = true, mayStaySilent = { lifecycles.transitions(it) != null })
         // each number of turns of a cycle is a walk of its own: they are one variant only for the diagrams (spec:flows/eventflow#ef-r27)
-        val walked = zflFlowPaths(flow, maxCommandVisits).map { VariantWalker(flow, lifecycles, runner, it.variant) }
+        val walked = zflFlowPaths(flow, maxCommandVisits).map { VariantWalker(flow, lifecycles, runner, answering, it.variant) }
         val variants = walked.map { it.walk() }
         return ZflFlowWalk(flow.name, view.name, maxWalksPerVariant, variants, endLines(flow, walked, variants))
     }
@@ -100,6 +101,8 @@ class ZflLifecycleWalker(
         val flow: ZflFlow,
         val lifecycles: ZflLifecycles,
         val runner: ZflSequencePaths,
+        /** The same, with the outcomes where a command called does nothing: what a timer or a policy the variant does not follow may do. */
+        val answering: ZflSequencePaths,
         variant: ZflFlowVariant,
     ) {
         private val answers = DeclaredAnswers(flow)
@@ -254,7 +257,7 @@ class ZflLifecycleWalker(
                 val (next, cause) = queue.first()
                 val (trigger, command) = next
                 val visited = visits[command] ?: 0
-                val alternatives = if (visited >= maxCommandVisits) emptyList() else runner.runOutcomes(command, trigger)
+                val alternatives = if (visited >= maxCommandVisits) emptyList() else answering.runOutcomes(command, trigger)
                 if (alternatives.isEmpty()) return next(queue.drop(1), runs, visits)
                 alternatives.forEach { alternative ->
                     val planned = Planned(alternative, cause)
@@ -319,17 +322,22 @@ class ZflLifecycleWalker(
                 states.indices.forEach { index ->
                     // the states where the run does not do what is declared there are not the ones it found
                     val declared = states[index].associateWith { state ->
-                        if (creates || leaves(state, transitions)) null else declaredRejection(state, transitions.first().outcomes)?.let { answers.of(it, outcome, runIndex) to bestAnswer(it, outcome, runIndex) }
+                        if (creates || leaves(state, transitions)) emptyList()
+                        else declaredRejections(state, transitions.first().outcomes).map { answers.of(it, outcome, runIndex) to bestAnswer(it, outcome, runIndex) }
                     }
-                    states[index] = states[index].filter { state -> declared[state]?.let { (answer, best) -> answer == best } != false }.toSet()
+                    states[index] = states[index].filter { state -> declared.getValue(state).let { answers -> answers.isEmpty() || answers.any { (answer, best) -> answer == best } } }.toSet()
+                    // whether it answers what is declared for a state: null when one of the rejections says so and another does not
+                    val answered = states[index].associateWith { state ->
+                        declared.getValue(state).filter { (answer, best) -> answer == best }.map { it.first != DeclaredAnswer.NONE }.distinct().let { if (it.size > 1) null else it.singleOrNull() ?: false }
+                    }
                     if (states[index].isEmpty()) return null
                     val next = states[index].map { chain(it, transitions, run, taken, tracked) }
-                    applied += states[index].zip(next).count { (state, to) -> to != null || declared[state]?.let { it.first != DeclaredAnswer.NONE } == true }
-                    kept += states[index].zip(next).count { (state, to) -> to == null && declared[state]?.let { it.first != DeclaredAnswer.NONE } != true }
+                    applied += states[index].zip(next).count { (state, to) -> to != null || answered[state] != false }
+                    kept += states[index].zip(next).count { (state, to) -> to == null && answered[state] != true }
                     if (next.all { it == null }) {
                         // spec:dsl-kotlin/command-outcomes#co-r10: a rejection declared for every state of this instance keeps it
-                        if (!creates && states[index].any { declaredRejection(it, transitions.first().outcomes) == null }) wrong += states[index]
-                    } else states[index] = states[index].zip(next).flatMap { (state, to) -> to ?: setOfNotNull(state.takeIf { declared[it] != null }) }.toSet()
+                        if (!creates && states[index].any { declaredRejections(it, transitions.first().outcomes).isEmpty() }) wrong += states[index]
+                    } else states[index] = states[index].zip(next).flatMap { (state, to) -> to ?: setOfNotNull(state.takeIf { declared.getValue(it).isNotEmpty() }) }.toSet()
                 }
                 created?.let { states += it }
                 if (wrong.isNotEmpty()) {
@@ -418,7 +426,12 @@ class ZflLifecycleWalker(
                         changed[op.run] = did
                     }
                     is OutcomeOp.Mark -> when (val mark = op.mark) {
-                        is SequenceAnswer -> Unit
+                        is SequenceAnswer -> {
+                            // the steps of the variant are given; elsewhere a command called that does nothing answers nothing (spec:dsl-kotlin/flow-explorer#fx-r16)
+                            val did = if (mark.callee in changed) changed[mark.callee] else true
+                            if (did == mark.silent) return null
+                            if (mark.silent && mark.member in instances) reads[mark.run to mark.member!!] = listOf(setOf(NONE))
+                        }
                         is SequenceRead -> {
                             val callee = outcome.runs.indices.lastOrNull { it < mark.after && outcome.callers.getOrNull(it) == mark.run }
                             val member = instances[mark.member]
@@ -459,16 +472,17 @@ class ZflLifecycleWalker(
          * instance at all when the call failed: nothing holds on it.
          */
         private fun decide(condition: ZflCondition, holds: Boolean, instances: Map<String, MutableList<Set<String>>>, read: (String) -> List<Set<String>>?): Boolean {
-            class Part(val member: String, val ofRead: Boolean, val states: List<Set<String>>, val any: Boolean, val fits: (String) -> Boolean) {
-                // `any A` holds when some instance fits, any other when each one does; `not any A` is every instance not in A
-                val canHold = states.isNotEmpty() && if (any) states.any { it.any(fits) } else states.all { it.any(fits) }
-                val canFail = states.isEmpty() || if (any) states.none { it.all(fits) } else states.any { !it.all(fits) }
+            class Part(val member: String, val ofRead: Boolean, val states: List<Set<String>>, val any: Boolean, nobody: Boolean?, val fits: (String) -> Boolean) {
+                // `any A` holds when some instance fits, any other when each one does; `not any A` is every instance not in A, so it holds with none ([nobody])
+                val canHold = nobody ?: (states.isNotEmpty() && if (any) states.any { it.any(fits) } else states.all { it.any(fits) })
+                val canFail = nobody?.not() ?: (states.isEmpty() || if (any) states.none { it.all(fits) } else states.any { !it.all(fits) })
             }
             val known = condition.states.filter { it.member in instances }
             val parts = known.map { wanted ->
                 val brought = read(wanted.member)
                 val states = brought ?: instances.getValue(wanted.member).ifEmpty { listOf(setOf(NONE)) }
-                Part(wanted.member, brought != null, states, wanted.any && !wanted.not) { (it in wanted.states) != wanted.not }
+                val nobody = wanted.not.takeIf { wanted.any && brought == null && instances.getValue(wanted.member).isEmpty() }
+                Part(wanted.member, brought != null, states, wanted.any && !wanted.not, nobody) { (it in wanted.states) != wanted.not }
             }
             // a member with no lifecycle: both ways
             val open = known.size < condition.states.size
