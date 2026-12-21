@@ -120,12 +120,22 @@ data class ZflMemberInfo(val name: String, val many: Boolean, val states: List<S
  * The outcome of [command] a continuation goes on with: its [option] among the outcomes of the command, and what it is, as text; and what
  * else tells the continuation apart (spec:dsl-kotlin/flow-explorer#fx-r17): the event that started it ([trigger]), the [line] of its `when`,
  * timer or `async call`, the [caller] that sent that call, the operation of the outcome it stopped [at], the [rows] of the
- * method taken already, by position, the commands that did nothing ([silent]), and the members that a `noop` would set back ([undo]).
+ * method taken already, by position, the commands that did nothing ([silent]), and the members that a `noop` would set back ([undo]), as
+ * they would be if nothing changes them before.
  */
 data class ZflChosenOutcome(
     val command: String, val option: Int, val outcome: String, val trigger: String? = null, val line: Int? = null, val caller: String? = null, val at: Int = 0,
     val rows: List<Int> = emptyList(), val silent: List<String> = emptyList(), val undo: Map<String, String> = emptyMap(),
+    /** What the runs of the command read in an earlier step, which their conditions still see (`crossContextRead=stale`). */
+    val reads: List<ZflStaleRead> = emptyList(),
+    /** The commands it called that finished and whose events wait, as a `noop` may still undo what they did. */
+    val held: List<String> = emptyList(),
+    /** What those commands changed so far that a `noop` may still undo, in order, as `command: Member from→to`. */
+    val changes: List<String> = emptyList(),
 )
+
+/** The [state] that [command] read of [member] in a step of its own; null when the call failed. */
+data class ZflStaleRead(val command: String, val member: String, val state: String?)
 
 /** The state of an `and` join at [line]: [counts] per group, or [fired] for good. */
 data class ZflJoinCount(val command: String, val line: Int?, val counts: List<Int>, val fired: Boolean)

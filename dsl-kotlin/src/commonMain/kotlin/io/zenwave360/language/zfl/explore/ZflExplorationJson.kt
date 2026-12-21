@@ -161,6 +161,17 @@ internal object ZflExplorationJson {
                     if (chosen.rows.isNotEmpty()) putJsonArray("rows") { chosen.rows.forEach { add(it) } }
                     if (chosen.silent.isNotEmpty()) putJsonArray("silent") { chosen.silent.forEach { add(it) } }
                     if (chosen.undo.isNotEmpty()) put("undo", strings(chosen.undo))
+                    if (chosen.reads.isNotEmpty()) putJsonArray("reads") {
+                        chosen.reads.forEach { read ->
+                            add(buildJsonObject {
+                                put("command", read.command)
+                                put("member", read.member)
+                                read.state?.let { put("state", it) }
+                            })
+                        }
+                    }
+                    if (chosen.held.isNotEmpty()) putJsonArray("held") { chosen.held.forEach { add(it) } }
+                    if (chosen.changes.isNotEmpty()) putJsonArray("changes") { chosen.changes.forEach { add(it) } }
                 })
             }
         }

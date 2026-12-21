@@ -29,10 +29,12 @@ class ZflStateGraphJsonTest {
         assertEquals(first.toJson(), second.toJson())
     }
 
-    private fun assertDistinct(start: ZflStartExploration, flow: String = "F") {
-        val nodes = Json.parseToJsonElement(start.graphJson(flow)).jsonObject["nodes"]!!.jsonArray.map { it.jsonObject.filterKeys { key -> key != "id" } }
-        val same = nodes.withIndex().groupBy { it.value }.values.filter { it.size > 1 }
-        assertEquals(emptyList(), same.map { group -> group.map { "s${it.index}" } }, "${same.map { it.first().value }}")
+    companion object {
+        fun assertDistinct(start: ZflStartExploration, flow: String = "F") {
+            val nodes = Json.parseToJsonElement(start.graphJson(flow)).jsonObject["nodes"]!!.jsonArray.map { it.jsonObject.filterKeys { key -> key != "id" } }
+            val same = nodes.withIndex().groupBy { it.value }.values.filter { it.size > 1 }
+            assertEquals(emptyList(), same.map { group -> group.map { "s${it.index}" } }, "${same.map { it.first().value }}")
+        }
     }
 
     private val slowZdl = """
@@ -88,5 +90,50 @@ class ZflStateGraphJsonTest {
     fun twoTimersOfOneCommandAndEventLookDifferent() {
         val timer = "do release {\nservice Stock.StockService\nemits Done\n}\n"
         assertDistinct(slow("when Go do open {\nservice Stock.StockService\nemits A\n}\ntimer after A \"1 minute\" $timer timer after A \"2 minutes\" $timer"))
+    }
+
+    @Test
+    fun aContinuationTellsWhatItReadInAnEarlierStep() {
+        val zfl = """
+            systems {
+                Stock { service StockService { commands: go, slow } }
+                Pay { service PayService { commands: finish, getPayment } }
+            }
+            flow F {
+                view V by Reservation.orderId { Reservation Payment.orderId }
+                start Go { orderId String }
+                when Go do go {
+                    service Stock.StockService
+                    call getPayment returns Payment
+                    on { Payment: none } emits Done
+                    call slow
+                    emits Done
+                }
+                do slow { service Stock.StockService }
+                do getPayment { service Pay.PayService }
+                when Go do finish {
+                    service Pay.PayService
+                    emits Finished
+                }
+                end { done: Done, Finished }
+            }
+        """
+        val pay = """
+            @aggregate
+            @lifecycle(field: status, initial: STARTED)
+            entity Payment { orderId String required unique  status PaymentStatus }
+            enum PaymentStatus { STARTED, DONE }
+            input PayInput { orderId String }
+            service PayService for (Payment) {
+                @transition(from: STARTED, to: DONE)
+                finish(PayInput) Payment
+                getPayment(PayInput) Payment?
+            }
+        """
+        val start = ZflFlowExplorer(Semantics(crossContextRead = CrossContextRead.STALE), enabled = emptySet())
+            .explore(ExplorerFixtures.parse(zfl), mapOf("Stock" to ZdlParser().parseModel(slowZdl), "Pay" to ZdlParser().parseModel(pay))).starts.single()
+        assertDistinct(start)
+        val read = start.states.filter { it.members["Payment"] == "DONE" && it.members["Reservation"] == "RELEASING" }.flatMap { it.chosen }.map { it.reads.single() }
+        assertEquals(setOf<String?>("STARTED", "DONE"), read.map { it.state }.toSet())
     }
 }

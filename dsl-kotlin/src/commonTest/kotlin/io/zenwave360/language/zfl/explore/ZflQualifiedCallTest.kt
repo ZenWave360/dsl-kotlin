@@ -204,4 +204,56 @@ class ZflQualifiedCallTest {
         assertEquals(setOf(emptyList(), listOf("Closed")), closes.map { it.emits }.toSet())
         assertEquals(listOf("there"), closes.mapNotNull { it.noop?.reason })
     }
+
+    private val rowsZdl = """
+        @aggregate
+        @lifecycle(field: status, initial: RESERVED)
+        entity Reservation { orderId String required unique  status ReservationStatus }
+        enum ReservationStatus { RESERVED, RELEASING, RELEASED, LOST }
+        output ReleaseFailed { reason String }
+        event StockReleased { orderId String }
+        event StockLost { orderId String }
+        event StockTaken { orderId String }
+        input StockInput { orderId String }
+        service StockService for (Reservation) {
+            ROWS
+        }
+    """
+
+    /** What each event of close, but the one it always may emit, finds the reservation in, at rest. */
+    private fun reached(rows: String, lines: String, semantics: Semantics = Semantics()): Set<Pair<String, String>> {
+        val zfl = flow("", lines).replace("end { completed: Closed }", "end { ${if ("Paid" in lines) "paid: Paid" else ""}\nlate: Late\ncompleted: Closed }")
+        val start = ZflFlowExplorer(semantics, enabled = emptySet()).explore(ExplorerFixtures.parse(zfl), mapOf("Orders" to ZdlParser().parseModel(ordersZdl), "Stock" to ZdlParser().parseModel(rowsZdl.replace("ROWS", rows)))).starts.single()
+        assertEquals(emptyList(), start.incomplete)
+        val left = start.steps.map { it.from }.toSet()
+        assertEquals(emptyList(), start.states.filter { !it.atRest && it.id !in left }.map { it.id })
+        return start.atRest.flatMap { state -> (state.ends - "Closed").map { it to state.members.getValue("Reservation") } }.toSet()
+    }
+
+    private val chained = "@transition(from: RESERVED, to: RELEASING)\n@transition(from: RELEASING, to: [RELEASED, LOST])\n"
+    private val method = "release(StockInput) Reservation | ReleaseFailed withEvents StockReleased"
+    private val eachAnswer = "call Stock.StockService.release\non StockReleased emits Paid\non ReleaseFailed emits Late"
+
+    @Test
+    fun eachAnswerOfAQualifiedCallWhoseRowsChainEndsWhereItsOutcomeSays() {
+        val outcomes = "@success(to: RELEASED, events: StockReleased)\n@failure(from: RELEASING, to: LOST, error: ReleaseFailed)\n"
+        listOf(RowChaining.STEPS, RowChaining.CHAINED).forEach { chaining ->
+            assertEquals(setOf("Paid" to "RELEASED", "Late" to "LOST"), reached(outcomes + chained + method, eachAnswer, Semantics(rowChaining = chaining)), "$chaining")
+        }
+        // a failure with no `from` is of the row that has its `to`
+        assertEquals(setOf("Paid" to "RELEASED", "Late" to "LOST"), reached(outcomes.replace("from: RELEASING, ", "") + chained + method, eachAnswer))
+        // and one with no `to` leaves the state where it happens
+        assertEquals(setOf("Paid" to "RELEASED", "Late" to "RELEASING"), reached(outcomes.replace("to: LOST, ", "") + chained + method, eachAnswer))
+        assertEquals(setOf("Paid" to "RELEASED", "Late" to "RESERVED"), reached(outcomes.replace("from: RELEASING, to: LOST, ", "from: RESERVED, ") + chained + method, eachAnswer))
+    }
+
+    @Test
+    fun aSuccessEventThatNoOnHandlesStillSaysWhereItsRowGoes() {
+        val row = "@transition(from: RESERVED, to: [RELEASED, LOST])\nrelease(StockInput) Reservation withEvents "
+        // StockReleased fires the on, so the command only goes on with StockLost
+        assertEquals(setOf("Paid" to "RELEASED", "Late" to "LOST"), reached(row + "[StockReleased | StockLost]", "call Stock.StockService.release\non StockReleased emits Paid\nemits Late"))
+        assertEquals(setOf("Late" to "RELEASED"), reached(row + "StockReleased", "call Stock.StockService.release\nemits Late"))
+        // an event that names no state of the rows says nothing
+        assertEquals(setOf("Late" to "RELEASED", "Late" to "LOST"), reached(row + "StockTaken", "call Stock.StockService.release\nemits Late"))
+    }
 }
