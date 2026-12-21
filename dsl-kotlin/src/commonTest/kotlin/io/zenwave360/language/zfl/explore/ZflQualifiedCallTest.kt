@@ -111,7 +111,11 @@ class ZflQualifiedCallTest {
     @Test
     fun theCrossFileLinterChecksThatTheMethodExistsAndWhatItReturns() {
         fun found(zfl: String) = ZflZdlLinter().lint(lint(zfl).model, zdls).map { it.message }
-        assertTrue(found(qualified).none { "calls" in it || "returns" in it }, "${found(qualified)}")
+        // the method is there and returns what the call says; that it may fail is an information
+        assertEquals(
+            listOf("'close' calls 'Stock.StockService.release', which may fail: StockLost, and no 'on' of the call handles it."),
+            found(qualified).filter { "calls" in it || "returns" in it },
+        )
         assertTrue("'place' calls 'Stock.StockService.hold', but the ZDL of 'Stock' has no service 'StockService' with a method 'hold'." in found(flow("call Stock.StockService.hold")))
         assertTrue("'place' calls 'Stock.AuditService.release', but the ZDL of 'Stock' has no service 'AuditService' with a method 'release'." in found(flow("async call Stock.AuditService.release")))
         assertTrue(found(flow("call Stocks.StockService.reserve")).any { it.startsWith("System 'Stocks' has no ZDL") })
