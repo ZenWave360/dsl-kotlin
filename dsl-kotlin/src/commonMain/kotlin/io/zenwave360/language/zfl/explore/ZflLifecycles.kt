@@ -65,6 +65,17 @@ internal class ZflLifecycles(val flow: ZflFlow, viewMembers: List<ZflViewMember>
     /** The system whose ZDL holds the state machine of [entity], the first by name as the lookups are. */
     fun systemOf(entity: String): String? = machines.entries.sortedBy { it.key }.firstOrNull { (_, ofZdl) -> ofZdl.any { it.entity == entity } }?.key
 
+    /** The system, a bounded context, that [command] belongs to; null when neither the flow nor a ZDL says it. */
+    fun systemOfCommand(command: String): String? = flow.commands.firstOrNull { it.name == command }?.system ?: external[command]?.system
+        ?: transitions(command)?.let { (member, _) -> systemOf(member.member.aggregate) }
+
+    /** Whether [command] belongs to another bounded context than [caller]: a `noop` of the caller does not undo what it did (spec:dsl-kotlin/flow-explorer#fx-r15). */
+    fun isForeign(command: String, caller: String): Boolean {
+        val own = systemOfCommand(caller)
+        val other = systemOfCommand(command)
+        return own != null && other != null && own != other
+    }
+
     /** Whether the flow runs the rows of [transition]: it declares its command, or calls it by its qualified name. */
     fun runs(transition: ZdlTransition, system: String?): Boolean = flow.commands.any { it.name == transition.method } ||
         external.any { (name, target) -> if (target == null) name == transition.method else target.system == system && target.service == transition.service && target.command == transition.method }

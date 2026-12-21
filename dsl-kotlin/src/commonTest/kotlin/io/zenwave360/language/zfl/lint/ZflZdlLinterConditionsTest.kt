@@ -128,6 +128,13 @@ class ZflZdlLinterConditionsTest {
             emits StockReleased
         """.trimIndent()))
         assertTrue("'expireReservation' conditions on 'Plain' being CREATED, but 'Plain' has no @lifecycle." in conditions(messages) + messages, messages.toString())
+        // nor can it be told whether it is there (spec:dsl-kotlin/flow-explorer#fx-r15)
+        val none = lint(flow("""
+            on { Plain: not none } noop
+            service Inventory.InventoryService
+            emits StockReleased
+        """.trimIndent()))
+        assertTrue("'expireReservation' conditions on 'Plain' being none, but 'Plain' has no @lifecycle." in none, none.toString())
     }
 
     @Test

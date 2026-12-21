@@ -1,6 +1,7 @@
 package io.zenwave360.language.zfl.explore
 
 import io.zenwave360.language.eventflow.view.FlowGraph
+import io.zenwave360.language.eventflow.view.SequenceAnswer
 import io.zenwave360.language.eventflow.view.SequenceConsumer
 import io.zenwave360.language.eventflow.view.SequenceDecision
 import io.zenwave360.language.eventflow.view.SequenceMark
@@ -70,7 +71,7 @@ class ZflFlowExplorer(
         private val indexOf: Map<String, Int> = names.withIndex().associate { it.value to it.index }
         private val runner = ZflSequencePaths(
             flow, silentOutcomes = true, maxCallDepth = semantics.callDepth, maxOutcomes = semantics.stateCap, emitLinesTogether = true, conditions = true,
-            linesAfterAsyncCall = semantics.afterAsyncCall == AfterAsyncCall.SAME_STEP,
+            linesAfterAsyncCall = semantics.afterAsyncCall == AfterAsyncCall.SAME_STEP, mayStaySilent = { lifecycles.transitions(it) != null },
         )
         private val graph: FlowGraph = ZflToFlowGraphTransformer().transform(ZflSemanticModel(listOf(flow), emptyMap(), emptyMap()))
         private val graphNodes: Set<String> = graph.nodes.map { it.id }.toSet()
@@ -614,45 +615,30 @@ class ZflFlowExplorer(
 
         private class Successor(val state: St, val step: ZflExploredStep, val signature: String)
 
-        /**
-         * What an outcome does, in order: the runs start, their conditions are evaluated and their members read, and each run moves
-         * its own member. A run moves it when it starts, before its calls, unless a condition or a read of it, or of a call under
-         * it, comes later: then after the last of them, so that they see the state the command found. A run that ends in a `noop`
-         * does not move it.
-         */
-        private sealed interface Op {
-            /** The run the operation is of. */
-            val run: Int
-
-            data class Enter(override val run: Int) : Op
-            data class Move(override val run: Int) : Op
-            data class Mark(val mark: SequenceMark) : Op {
-                override val run: Int get() = mark.run
-            }
-        }
-
         private inner class Plan(val option: SequenceRunOutcome) {
-            val ops: List<Op>
+            val ops: List<OutcomeOp> = operationsOf(option)
 
-            init {
-                val base = option.runs.indices.flatMap { run -> listOf(Op.Enter(run)) + option.marks.filter { it.after == run + 1 }.map { Op.Mark(it) } }
-                val moves = option.runs.indices.filter { option.runs[it].noop == null }.groupBy { run ->
-                    base.indexOfLast { it is Op.Mark && (it.run == run || isUnder(it.run, run, option)) }.takeIf { it >= 0 } ?: base.indexOf(Op.Enter(run))
-                }
-                ops = base.flatMapIndexed { index, op -> listOf(op) + moves[index].orEmpty().map { Op.Move(it) } }
-            }
-
-            /** What the outcome is up to [fork]: the same for the outcomes that only differ from there on. */
+            /**
+             * What the outcome is up to [fork]: the same for the outcomes that only differ from there on. What a run emits is part of it
+             * once the run has moved its member, as it chose the state.
+             */
             fun prefix(fork: Pair<Int, Int>): String = ops.take(fork.first).joinToString(";") { op ->
                 when (op) {
-                    is Op.Enter -> if (op.run == fork.second || isUnder(fork.second, op.run, option)) "open ${option.runs[op.run].command}" else option.runs[op.run].toString()
-                    is Op.Move -> "move ${op.run}"
-                    is Op.Mark -> op.mark.toString()
+                    is OutcomeOp.Enter -> if ((op.run == fork.second || isUnder(fork.second, op.run, option)) && !movedBefore(op.run, fork.first)) "open ${option.runs[op.run].command}" else option.runs[op.run].toString()
+                    is OutcomeOp.Move -> "move ${op.run}"
+                    is OutcomeOp.Mark -> op.mark.toString()
                 }
+            }
+
+            private fun movedBefore(run: Int, end: Int) = lifecycles.transitions(option.runs[run].command) != null && ops.take(end).any { it is OutcomeOp.Move && it.run == run }
+
+            /** Whether this outcome is one where a run that moved its member before [pause], where it stopped for its next row, did nothing. */
+            fun contradicts(pause: Pause): Boolean = pause.member != null && option.marks.any { mark ->
+                mark is SequenceAnswer && mark.silent && (mark.callee == pause.owner || isUnder(pause.owner, mark.callee, option) && movedBefore(mark.callee, pause.op))
             }
 
             /** The first condition or read after [op], with its run: where the outcomes that agree so far part. */
-            fun forkAfter(op: Int): Pair<Int, Int>? = (op + 1 until ops.size).firstOrNull { ops[it] is Op.Mark }?.let { it to ops[it].run }
+            fun forkAfter(op: Int): Pair<Int, Int>? = (op + 1 until ops.size).firstOrNull { ops[it] is OutcomeOp.Mark }?.let { it to ops[it].run }
         }
 
         /** A step that stopped at the operation [op], of the run [owner]: at a row another one follows ([member], [used]), or at a stale read. */
@@ -667,8 +653,10 @@ class ZflFlowExplorer(
             val rules: Map<String, Boolean> = emptyMap(),
             /** What a run read in a step of its own, by run and member; null for a member whose call failed, which was not read. */
             val reads: Map<Pair<Int, Int>, List<String>?> = emptyMap(),
-            /** The members as they were when each run started, which a `noop` of it leaves. */
+            /** The members as they were when each run of the step started, which a `noop` of it leaves. */
             val entered: Map<Int, List<List<String>>> = emptyMap(),
+            /** The silent runs no outcome has an answer for: their callers emit nothing and go no further. */
+            val unanswered: Set<Int> = emptySet(),
         )
 
         /** Set by [successors] when the retry bound blocks a delivery that no outcome lets leave its cycle: an endless loop of the policies. */
@@ -777,9 +765,9 @@ class ZflFlowExplorer(
             val unconsumed = finishing.flatMap { unconsumedEvents(option.runs[it].command, option.runs[it].events, lineOfRun(it, option, line)) }
             val found = branch.found + calleeFindings(option, branch) + unconsumed
             val resumed = if (firstOp > 0) listOf(plan.ops[firstOp - 1].run) else emptyList()
-            val started = plan.ops.subList(firstOp, pause?.let { maxOf(firstOp, it.op + 1) } ?: plan.ops.size).filterIsInstance<Op.Enter>().map { it.run }
-            val ran = (resumed + started).distinct().map { option.runs[it] }
-            val idRuns = if (pause == null && firstOp == 0 && branch.noops.isEmpty()) option.runs else finishing.map { option.runs[it] }
+            val started = plan.ops.subList(firstOp, pause?.let { maxOf(firstOp, it.op + 1) } ?: plan.ops.size).filterIsInstance<OutcomeOp.Enter>().map { it.run }
+            val ran = (resumed + started).distinct().filter { !skipped(it, option, branch) }.map { option.runs[it] }
+            val idRuns = if (pause == null && firstOp == 0 && branch.noops.isEmpty() && branch.silent.none { option.callers.getOrNull(it) != null }) option.runs else finishing.map { option.runs[it] }
             val step = step(
                 kind, command, timerLabel, if (kind == ZflStepKind.CONTINUATION) null else trigger, line, events, branch, from, state, ran, idRuns, consumer?.policy?.takeIf { caller == null }, found,
                 if (0 in branch.noops) option.runs[0].noop else null, caller,
@@ -788,13 +776,12 @@ class ZflFlowExplorer(
         }
 
         /**
-         * The runs of an outcome that are finished with at this step: the ones that did their work and went on (not silent, not under
-         * a silent one), and, when the step stopped, only those that had started and are not the run that stopped nor its callers.
+         * The runs of an outcome that are finished with at this step: the ones that did their work ([keptRuns]), and, when the step stopped, only those that had started and are not the run that stopped nor its callers.
          */
         private fun finishing(plan: Plan, branch: Branch): List<Int> {
             val kept = keptRuns(plan.option, branch)
             val pause = branch.pause ?: return kept
-            val started = plan.ops.take(pause.op + 1).count { it is Op.Enter }
+            val started = plan.ops.take(pause.op + 1).count { it is OutcomeOp.Enter }
             return kept.filter { it < started && it != pause.owner && !isUnder(pause.owner, it, plan.option) }
         }
 
@@ -818,16 +805,18 @@ class ZflFlowExplorer(
                 plans.indices.filter { plans[it].prefix(cont.fork) == prefix && (ring.isEmpty() || leaves(plans[it].option, ring)) }
             }
             val initial = Branch(s.members, emptyList(), cont.silent, noops = cont.noops, rules = base.rules, reads = cont.reads)
-            val result = open.flatMap { index ->
+            fun go(unanswered: Boolean) = open.flatMap { index ->
                 val plan = plans[index]
                 val branches = if (cont.member == null) listOf(initial) else nextRow(s, cont, cont.member, plan.option, initial)
-                branches.flatMap { run(it, plan, cont.line, reasons, cont.op + 1) }.map { branch ->
+                branches.map { if (unanswered) it.copy(unanswered = it.silent - cont.silent) else it }.flatMap { run(it, plan, cont.line, reasons, cont.op + 1) }.map { branch ->
                     succeed(
                         baseState, s, branch, plans, index, consumer, cont.trigger, ZflStepKind.CONTINUATION, cont.command, null, cont.line, cont.done, cont.op + 1,
                         cont.leaving, cont.caller,
                     )
                 }
             }
+            // a caller that moved its member for the answer it expected, when a later row of the command called does nothing, emits nothing
+            val result = go(unanswered = false).ifEmpty { if (cont.leaving) emptyList() else go(unanswered = true) }
             if (cont.leaving && result.isEmpty()) blocked(consumer.command, ring, reasons)
             return result
         }
@@ -868,48 +857,43 @@ class ZflFlowExplorer(
 
         private fun ZflExploredStep.signature() = listOf(kind, command, timer, trigger, emits, assumed, outcomes, diff, flowNodes, noop, reads, join).joinToString("|")
 
-        /** The runs of a step that did their work and went on: not silent, not under a silent one, not a caller of a silent one. */
-        private fun keptRuns(option: SequenceRunOutcome, branch: Branch): List<Int> {
-            val dropped = mutableSetOf<Int>()
-            option.runs.indices.forEach { index ->
-                if (index in branch.silent) {
-                    var at: Int? = index
-                    while (at != null) {
-                        dropped += at
-                        at = option.callers.getOrNull(at)
-                    }
-                }
-            }
-            option.runs.indices.forEach { index -> if (skipped(index, option, branch.silent) || branch.noops.any { isUnder(index, it, option) }) dropped += index }
-            return option.runs.indices.filter { it !in dropped }
+        /**
+         * The runs of a step that did their work and emit: not silent, not [skipped], and not undone by a `noop` that called them.
+         * A silent run does not stop its callers (spec:dsl-kotlin/flow-explorer#fx-r15), unless it is [Branch.unanswered].
+         */
+        private fun keptRuns(option: SequenceRunOutcome, branch: Branch): List<Int> = option.runs.indices.filter { index ->
+            index !in branch.silent && branch.unanswered.none { isUnder(it, index, option) } && !skipped(index, option, branch) &&
+                branch.noops.none { isUnder(index, it, option) && !isForeign(index, it, option) }
+        }
+
+        /** Whether the run [index] belongs to another bounded context than the run [caller]: what it did is not undone with the caller. */
+        private fun isForeign(index: Int, caller: Int, option: SequenceRunOutcome): Boolean =
+            lifecycles.isForeign(option.runs[index].command, option.runs[caller].command)
+
+        /** The members after the run [run] did nothing: as it found them the ones of its bounded context, as they are the others. */
+        private fun undone(branch: Branch, run: Int, option: SequenceRunOutcome): List<List<String>> {
+            val found = branch.entered[run] ?: return branch.members
+            val own = lifecycles.systemOfCommand(option.runs[run].command)
+            return names.indices.map { index -> if (own == null || lifecycles.systemOf(names[index]) == own) found[index] else branch.members[index] }
         }
 
         /**
-         * A run is skipped when a run that called it, at any depth, is silent, or when a sibling before it, or one of the calls
-         * under that sibling, was silent: the caller does not go on to its next line.
+         * A run is skipped when a run that called it, at any depth, is silent, unless it is of another bounded context and had run by then,
+         * or when a sibling before it, or one of the calls under that sibling, is [Branch.unanswered].
          */
-        private fun skipped(index: Int, option: SequenceRunOutcome, silent: Set<Int>): Boolean {
-            var node: Int = index
+        private fun skipped(index: Int, option: SequenceRunOutcome, branch: Branch): Boolean {
+            var node = index
             while (true) {
                 val parent = option.callers.getOrNull(node)
-                if (parent != null && parent in silent) return true
+                if (parent != null && parent in branch.silent && !(index in branch.entered && isForeign(index, parent, option))) return true
                 val current = node
-                if (option.callers.indices.any { sibling -> sibling < current && option.callers[sibling] == parent && stopped(sibling, option, silent) }) return true
+                if (option.callers.indices.any { sibling -> sibling < current && option.callers[sibling] == parent && stopped(sibling, option, branch.unanswered) }) return true
                 node = parent ?: return false
             }
         }
 
-        private fun stopped(index: Int, option: SequenceRunOutcome, silent: Set<Int>): Boolean =
-            index in silent || silent.any { under -> isUnder(under, index, option) }
-
-        private fun isUnder(index: Int, ancestor: Int, option: SequenceRunOutcome): Boolean {
-            var at = option.callers.getOrNull(index)
-            while (at != null) {
-                if (at == ancestor) return true
-                at = option.callers.getOrNull(at)
-            }
-            return false
-        }
+        private fun stopped(index: Int, option: SequenceRunOutcome, unanswered: Set<Int>): Boolean =
+            index in unanswered || unanswered.any { under -> isUnder(under, index, option) }
 
         private fun step(
             kind: ZflStepKind, command: String?, timer: String?, trigger: String?, line: Int?, emits: List<String>, branch: Branch,
@@ -934,38 +918,48 @@ class ZflFlowExplorer(
             for (index in from until plan.ops.size) {
                 val op = plan.ops[index]
                 branches = branches.flatMap { branch ->
-                    // a run that stopped holds what comes after it; what a silent run called does not run, nor what follows a silent call
-                    if (branch.pause != null || halted(op, option, branch.silent)) listOf(branch) else when (op) {
-                        is Op.Enter -> listOf(branch.copy(entered = branch.entered + (op.run to branch.members)))
-                        is Op.Move -> {
+                    // a run that stopped holds what comes after it; what a silent run called does not run
+                    if (branch.pause != null || halted(op, option, branch)) listOf(branch) else when (op) {
+                        is OutcomeOp.Enter -> listOf(branch.copy(entered = branch.entered + (op.run to branch.members)))
+                        is OutcomeOp.Move -> {
                             passedCommands += option.runs[op.run].command
-                            applyRun(branch, option.runs[op.run], op.run, index, lineOfRun(op.run, option, topLine))
+                            applyRun(branch, option, op.run, index, lineOfRun(op.run, option, topLine))
                         }
-                        is Op.Mark -> when (val mark = op.mark) {
-                            is SequenceDecision -> listOfNotNull(decide(branch, mark, option, initial, reasons))
+                        is OutcomeOp.Mark -> when (val mark = op.mark) {
+                            is SequenceDecision -> listOfNotNull(decide(branch, mark, option))
                             is SequenceRead -> listOf(read(branch, mark, option, index))
+                            is SequenceAnswer -> listOfNotNull(answer(branch, mark))
                         }
                     }
                 }.distinctBy { listOf(it.members, it.assumed, it.silent, it.pause?.op, it.pause?.used, it.noops, it.rules, it.reads) }
             }
+            branches = branches.filter { branch -> branch.pause?.let { plan.contradicts(it) } != true }
             branches.forEach { branch ->
-                val started = plan.ops.take((branch.pause?.op ?: (plan.ops.size - 1)) + 1).count { it is Op.Enter }
-                option.runs.forEachIndexed { index, run -> if (index < started && !skipped(index, option, branch.silent) && index !in branch.silent) markRan(index, run, option) }
+                val started = plan.ops.take((branch.pause?.op ?: (plan.ops.size - 1)) + 1).count { it is OutcomeOp.Enter }
+                option.runs.forEachIndexed { index, run -> if (index < started && !skipped(index, option, branch) && index !in branch.silent) markRan(index, run, option) }
             }
             return branches
         }
 
-        private fun halted(op: Op, option: SequenceRunOutcome, silent: Set<Int>): Boolean = op.run in silent || skipped(op.run, option, silent) || when (op) {
-            is Op.Enter -> false
-            is Op.Move -> silent.any { isUnder(it, op.run, option) }
-            is Op.Mark -> silent.any { it < op.mark.after && isUnder(it, op.run, option) }
+        private fun halted(op: OutcomeOp, option: SequenceRunOutcome, branch: Branch): Boolean = op.run in branch.silent || skipped(op.run, option, branch) || when (op) {
+            is OutcomeOp.Enter -> false
+            is OutcomeOp.Move -> branch.unanswered.any { isUnder(it, op.run, option) }
+            is OutcomeOp.Mark -> branch.unanswered.any { it < op.mark.after && isUnder(it, op.run, option) }
+        }
+
+        /** Whether a call answered is what this outcome is about, else null. A command that did nothing brings a member that is `none`. */
+        private fun answer(branch: Branch, answer: SequenceAnswer): Branch? {
+            if (answer.callee in branch.silent != answer.silent) return null
+            val member = answer.member?.takeIf { answer.silent }?.let { indexOf[it] } ?: return branch
+            return branch.copy(reads = branch.reads + ((answer.run to member) to listOf(NONE)))
         }
 
         /**
          * A line with a condition, on the state the step has at that point (spec:dsl-kotlin/flow-explorer#fx-r15): null when the
-         * condition is not what this outcome is about. A `noop` leaves the members as its command found them. A rule is a choice.
+         * condition is not what this outcome is about. A `noop` leaves the members of its bounded context as its command found them. A
+         * rule is a choice, and so is a condition on a member with no lifecycle: both ways are explored, as an assumption.
          */
-        private fun decide(branch: Branch, decision: SequenceDecision, option: SequenceRunOutcome, initial: Branch, reasons: Reasons): Branch? {
+        private fun decide(branch: Branch, decision: SequenceDecision, option: SequenceRunOutcome): Branch? {
             val condition = decision.condition
             val rule = condition?.rule
             var next = branch
@@ -974,24 +968,22 @@ class ZflFlowExplorer(
                 next = branch.copy(rules = branch.rules + (rule to decision.holds), assumed = branch.assumed + ruleNote(rule, decision.holds))
             } else if (condition != null) {
                 val holds = holds(condition, decision.run, branch)
-                if (holds == null) {
-                    reasons.add("condition", "on { ${condition.text} } names a member with no lifecycle, in ${option.runs[decision.run].command}", decision.line)
-                    next = branch.copy(assumed = branch.assumed + "condition: ${condition.text} not evaluated")
-                } else if (holds != decision.holds) return null
+                if (holds == null) next = branch.copy(assumed = branch.assumed + ("condition: ${condition.text}" + if (decision.holds) " holds" else " does not hold"))
+                else if (holds != decision.holds) return null
             }
             val noop = decision.noop?.takeIf { decision.holds } ?: return next
             reachedNoops += option.runs[decision.run].command to noop
-            return next.copy(members = branch.entered[decision.run] ?: initial.members, noops = branch.noops + decision.run)
+            return next.copy(members = undone(branch, decision.run, option), noops = branch.noops + decision.run)
         }
 
         /**
          * Whether [condition] holds for the run [run], every instance of a `[]` member unless it says `any`
-         * (spec:dsl-kotlin/zfl-language#zfl-x5); null when it names a member that is not tracked. Nothing holds on a member whose
+         * (spec:dsl-kotlin/zfl-language#zfl-x5); null when it depends on a member that is not tracked. Nothing holds on a member whose
          * call failed, as it was not read.
          */
         private fun holds(condition: ZflCondition, run: Int, branch: Branch): Boolean? {
-            if (condition.states.any { it.member !in indexOf }) return null
-            return condition.states.all { wanted ->
+            val (known, unknown) = condition.states.partition { it.member in indexOf }
+            val holds = known.all { wanted ->
                 val index = indexOf.getValue(wanted.member)
                 val read = run to index
                 if (read in branch.reads && branch.reads[read] == null) return@all false
@@ -999,6 +991,7 @@ class ZflFlowExplorer(
                 if (wanted.any) instances.any { it in wanted.states } != wanted.not
                 else instances.ifEmpty { listOf(NONE) }.all { (it in wanted.states) != wanted.not }
             }
+            return if (holds && unknown.isNotEmpty()) null else holds
         }
 
         /** A `call … returns`: the member is read in this step or, for one of another bounded context with `crossContextRead=stale`, the read ends the step. */
@@ -1037,7 +1030,7 @@ class ZflFlowExplorer(
         /** E7: an on of a call handles a response the callee does not declare. */
         private fun calleeFindings(option: SequenceRunOutcome, branch: Branch): List<ZflStepFinding> = option.runs.indices.flatMap { index ->
             val caller = option.callers.getOrNull(index) ?: return@flatMap emptyList()
-            if (skipped(index, option, branch.silent) || index in branch.silent) return@flatMap emptyList()
+            if (skipped(index, option, branch) || index in branch.silent) return@flatMap emptyList()
             val callee = flow.commands.firstOrNull { it.name == option.runs[index].command } ?: return@flatMap emptyList()
             val declared = callee.responses.toSet() + callee.emits.map { it.eventName } + callee.occurrences.flatMap { o -> o.responses.map { it.name } + o.emissions.map { it.eventName } }
             callSteps(option.runs[caller].command).filter { it.action == callee.name }.flatMap { call ->
@@ -1071,14 +1064,17 @@ class ZflFlowExplorer(
         /** [used] are the rows run when others follow in later steps (spec:dsl-kotlin/flow-explorer#fx-g9); null when this is the last. */
         private class Target(val state: String, val assumption: String?, val used: List<String>? = null, val outcome: String? = null)
 
-        private fun applyRun(branch: Branch, run: SequenceRun, runIndex: Int, op: Int, line: Int?): List<Branch> {
+        private fun applyRun(branch: Branch, option: SequenceRunOutcome, runIndex: Int, op: Int, line: Int?): List<Branch> {
+            val run = option.runs[runIndex]
             val (member, transitions) = lifecycles.transitions(run.command) ?: return listOf(branch)
             val index = indexOf[member.member.aggregate] ?: return listOf(branch)
             val name = member.member.aggregate
             val current = branch.members[index]
+            // outside its `from` a command does nothing: the calls it made to its own bounded context are undone with it
+            val untouched by lazy { undone(branch, runIndex, option) }
             fun with(state: List<String>, assumption: List<String>, silent: Boolean = false, found: ZflStepFinding? = null, pending: List<String>? = null) =
                 branch.copy(
-                    members = branch.members.toMutableList().also { it[index] = state }, assumed = branch.assumed + assumption,
+                    members = if (silent) untouched else branch.members.toMutableList().also { it[index] = state }, assumed = branch.assumed + assumption,
                     silent = if (silent) branch.silent + runIndex else branch.silent, found = branch.found + listOfNotNull(found),
                     pause = pending?.let { Pause(op, runIndex, index, it) },
                 )

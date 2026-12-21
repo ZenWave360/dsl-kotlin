@@ -233,14 +233,12 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
                     ref,
                 )
             }
-            val wanted = states.filter { it != ZflEndVariant.NONE }
-            if (wanted.isEmpty()) return
             val lifecycle = zdl.lifecycle(model, entity)
             if (lifecycle == null) {
-                warn("'$commandName' conditions on '$member' being ${wanted.joinToString(", ")}, but '$member' has no @lifecycle.", ref)
+                warn("'$commandName' conditions on '$member' being ${states.joinToString(", ")}, but '$member' has no @lifecycle.", ref)
                 return
             }
-            wanted.filter { it !in lifecycle.states }.forEach { state ->
+            states.filter { it != ZflEndVariant.NONE && it !in lifecycle.states }.forEach { state ->
                 warn("'$commandName' conditions on '$member' being $state, which is not a state of its lifecycle (${lifecycle.states.joinToString(", ")}).", ref)
             }
         }

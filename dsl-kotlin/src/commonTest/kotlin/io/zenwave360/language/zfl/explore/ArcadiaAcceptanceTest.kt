@@ -109,8 +109,8 @@ class ArcadiaAcceptanceTest {
     fun theRepairRemovesD1AndD11AndLeavesWhatTheLanguagesCannotSay() {
         val repaired = explore(load(reportRev, "place-order-flow.repaired.zfl", fixedRepair()))
         val found = findings(repaired)
-        assertTrue(found.none { it.check == "E2" })
-        assertTrue(found.none { it.check == "E3" && it.message.startsWith("completed reached") })
+        // D1 and D11 are gone, but for the confirmOrder that goes on when its call is rejected (FX-D15)
+        assertTrue(brokenRepairs(found).all(::confirmedWithoutStock), "${brokenRepairs(found)}")
         // R1: PaymentCaptureFailed cancels the fulfillment
         assertTrue(repaired.starts.first().states.any { it.members["Fulfillment"] == "CANCELLED" })
         // what stays: D2 (the confirmOrder that finds the order cancelled is silent), D7, and the bad states at rest they make
@@ -124,6 +124,17 @@ class ArcadiaAcceptanceTest {
         assertTrue(bad.any { it.members["Payment"] == "AUTHORIZED" && it.members["Order"] == "CANCELLED" })
     }
 
+    /** The findings the repairs took away: two ends (D1) and `completed` with a wrong state (D11). */
+    private fun brokenRepairs(found: List<ZflExplorationFinding>) = found.filter { it.check == "E2" || (it.check == "E3" && it.message.startsWith("completed reached")) }
+
+    /**
+     * spec:dsl-kotlin/flow-explorer#fx-r15 (FX-D15): confirmStockReservation is rejected on a released reservation and answers nothing, so
+     * confirmOrder goes on to `emits OrderConfirmed`; the flow has no `call … returns StockReservation` with a condition to stop it.
+     */
+    private fun confirmedWithoutStock(finding: ZflExplorationFinding) = finding.trace.any { (_, step) ->
+        step.command == "confirmOrder" && "OrderConfirmed" in step.emits && step.assumed.any { "confirmStockReservation on" in it }
+    }
+
     // ---- FX-AC3
 
     @Test
@@ -134,9 +145,9 @@ class ArcadiaAcceptanceTest {
             val exploration = explore(loaded)
             assertTrue(exploration.starts.none { it.result == ZflExplorationResult.INCOMPLETE }, file)
             val found = findings(exploration)
-            // the repairs are in: D1 (two ends) and D11 (completed with the reservation released) do not appear
-            assertTrue(found.none { it.check == "E2" }, file)
-            assertTrue(found.none { it.check == "E3" && it.message.startsWith("completed reached") }, file)
+            // the repairs are in: D1 (two ends) and D11 (completed with the reservation released) only appear where confirmOrder goes on
+            // after a rejected call
+            assertTrue(brokenRepairs(found).all(::confirmedWithoutStock), "$file ${brokenRepairs(found)}")
             // known noise: StockReservationConfirmed has no consumer on purpose (E7)
             assertTrue(found.has("E7", "emit:StockReservationConfirmed"), file)
         }

@@ -116,7 +116,7 @@ class ZflFlowExplorerOccurrencesTest {
     }
 
     @Test
-    fun aSilentCalleeStopsItsWholeSubtreeAndTheCallerDoesNotGoOnToEmit() {
+    fun aSilentCalleeStopsItsWholeSubtreeAndTheCallerGoesOnToEmit() {
         val silent = """
             when OrderPlaced do authorizePayment {
                 service Shop.PaymentService
@@ -140,12 +140,14 @@ class ZflFlowExplorerOccurrencesTest {
         """
         val nested = explore(flow(silent, "cancelled: OrderCancelled")).starts.single()
         val cancel = nested.steps.single { it.command == "cancelOrder" }
-        assertEquals(emptyList(), cancel.emits)
+        // spec:dsl-kotlin/flow-explorer#fx-r15: the caller keeps its change and goes on, the callee emits nothing
+        assertEquals(listOf("OrderCancelled"), cancel.emits)
         assertEquals(mapOf("Order" to "CREATED→CANCELLED"), cancel.diff)
         assertEquals(listOf("outsideFrom: capturePayment on Payment in DECLINED; no state change, no event"), cancel.assumed)
         // notifyCustomer is called by the silent capturePayment: it does not run
         assertEquals("none", nested.atRest.single().members["Notification"])
-        assertEquals(emptyList(), nested.atRest.single().ends)
+        assertTrue("command:notifyCustomer" !in cancel.flowNodes, "${cancel.flowNodes}")
+        assertEquals(listOf("OrderCancelled"), nested.atRest.single().ends)
     }
 
     @Test

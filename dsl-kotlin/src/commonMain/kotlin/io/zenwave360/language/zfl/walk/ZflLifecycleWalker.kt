@@ -1,21 +1,29 @@
 package io.zenwave360.language.zfl.walk
 
+import io.zenwave360.language.eventflow.view.SequenceAnswer
+import io.zenwave360.language.eventflow.view.SequenceDecision
+import io.zenwave360.language.eventflow.view.SequenceRead
 import io.zenwave360.language.eventflow.view.SequenceRun
+import io.zenwave360.language.eventflow.view.SequenceRunOutcome
 import io.zenwave360.language.eventflow.view.ZflFlowVariant
 import io.zenwave360.language.eventflow.view.ZflSequencePaths
 import io.zenwave360.language.eventflow.view.zflFlowVariants
 import io.zenwave360.language.source.SourceRef
 import io.zenwave360.language.zdl.ZdlModel
 import io.zenwave360.language.zdl.statemachine.ZdlTransition
+import io.zenwave360.language.zfl.explore.OutcomeOp
 import io.zenwave360.language.zfl.explore.Tracked
 import io.zenwave360.language.zfl.explore.ZflLifecycles
 import io.zenwave360.language.zfl.explore.declaredRejection
+import io.zenwave360.language.zfl.explore.isUnder
 import io.zenwave360.language.zfl.explore.longestMatches
 import io.zenwave360.language.zfl.explore.nameMatches
+import io.zenwave360.language.zfl.explore.operationsOf
 import io.zenwave360.language.zfl.explore.outcomeTargets
 import io.zenwave360.language.zfl.explore.selectedRejection
 import io.zenwave360.language.zfl.explore.normalizedName
 import io.zenwave360.language.zfl.semantic.Severity
+import io.zenwave360.language.zfl.semantic.ZflCondition
 import io.zenwave360.language.zfl.semantic.ZflEndVariant
 import io.zenwave360.language.zfl.semantic.ZflFlow
 import io.zenwave360.language.zfl.semantic.ZflSemanticModel
@@ -35,6 +43,11 @@ import io.zenwave360.language.zfl.semantic.ZflTimer
  *
  * A timer armed and not yet disarmed may fire before any later step of the variant: each such place is an extra walk, the
  * timer and what it triggers running there. A variant has at most [maxWalksPerVariant] walks; the walk says when it stops.
+ *
+ * `noop` exits and state conditions are honoured (spec:dsl-kotlin/flow-explorer#fx-r15): a walk where a condition cannot be what
+ * its commands did is not one, and is left out. So a timer that finds its `noop` condition holding changes and triggers nothing,
+ * and a variant that a timer turns into a `noop` is not walked with that firing. A variant with no walk cannot happen. A rule, or
+ * a condition on a member with no lifecycle, holds in one walk and not in another. An `async call` is not part of a walk.
  */
 class ZflLifecycleWalker(
     private val maxWalksPerVariant: Int = DEFAULT_MAX_WALKS_PER_VARIANT,
@@ -49,7 +62,7 @@ class ZflLifecycleWalker(
     fun walk(flow: ZflFlow, zdls: Map<String, ZdlModel>): ZflFlowWalk? {
         val view = flow.view ?: return null
         val lifecycles = ZflLifecycles(flow, view.members, zdls)
-        val runner = ZflSequencePaths(flow, maxCommandVisits, silentOutcomes = true)
+        val runner = ZflSequencePaths(flow, maxCommandVisits, silentOutcomes = true, conditions = true, linesAfterAsyncCall = true)
         val walked = zflFlowVariants(flow, maxCommandVisits).map { VariantWalker(flow, lifecycles, runner, it) }
         val variants = walked.map { it.walk() }
         return ZflFlowWalk(flow.name, view.name, maxWalksPerVariant, variants, endLines(flow, walked, variants))
@@ -86,6 +99,8 @@ class ZflLifecycleWalker(
             if (run.trigger != null || steps.isEmpty()) steps += mutableListOf(run) else steps.last() += run
             steps
         }
+        /** The outcomes of each step: what it does, with the conditions it went through; several when rules or conditions tell them apart. */
+        private val outcomes: List<List<SequenceRunOutcome>> = steps.map(::outcomesOf)
         val endLine: ZflEndVariant? = flow.end.outcomes.firstOrNull { it.name == path.endOutcome }?.variants
             ?.firstOrNull { path.endEvent in it.events }
         private val expected: Map<String, List<String>> = endLine?.expectedStates.orEmpty().filterKeys { it in lifecycles.members }
@@ -97,25 +112,35 @@ class ZflLifecycleWalker(
         fun walk(): ZflVariantWalk {
             val walks = mutableListOf<ZflWalk>()
             val pending = completions(pending())
-            val own = steps.flatten().map { it to ZflWalkStepKind.VARIANT }
-            fun add(timer: ZflTimerFiring?, runs: List<Pair<SequenceRun, ZflWalkStepKind>>): Boolean {
+            fun add(timer: ZflTimerFiring?, runs: List<Pair<SequenceRunOutcome, ZflWalkStepKind>>): Boolean {
                 if (walks.size >= maxWalksPerVariant) {
                     boundReached = true
                     return false
                 }
-                walks += replay(timer, runs)
+                val walk = replay(timer, runs)
+                if (walk != null) walks += walk
+                // a walk that cannot happen takes no place among the walks, only work
+                else if (++work > maxWork) {
+                    boundReached = true
+                    workBoundReached = true
+                    return false
+                }
                 return true
             }
             run variant@{
-                pending.forEach { completion -> if (!add(null, own + completion.map { it to ZflWalkStepKind.PENDING })) return@variant }
+                val ways = ways()
+                ways.forEach { own ->
+                    pending.forEach { completion -> if (!add(null, own.of(ZflWalkStepKind.VARIANT) + completion.of(ZflWalkStepKind.PENDING))) return@variant }
+                }
                 firings().forEach { (timer, before) ->
                     val firing = ZflTimerFiring(timer.command, steps[before].first().command, before)
-                    val head = steps.take(before).flatten().map { it to ZflWalkStepKind.VARIANT }
-                    val tail = steps.drop(before).flatten().map { it to ZflWalkStepKind.VARIANT }
                     completions(listOf(timer.after to timer.command)).forEach { fired ->
-                        val timerRuns = fired.map { it to ZflWalkStepKind.TIMER }
-                        pending.forEach { completion ->
-                            if (!add(firing, head + timerRuns + tail + completion.map { it to ZflWalkStepKind.PENDING })) return@variant
+                        ways.forEach { own ->
+                            val head = own.take(before).of(ZflWalkStepKind.VARIANT)
+                            val tail = own.drop(before).of(ZflWalkStepKind.VARIANT)
+                            pending.forEach { completion ->
+                                if (!add(firing, head + fired.of(ZflWalkStepKind.TIMER) + tail + completion.of(ZflWalkStepKind.PENDING))) return@variant
+                            }
                         }
                     }
                 }
@@ -132,6 +157,31 @@ class ZflLifecycleWalker(
                 )
             }
             return ZflVariantWalk(id, title, path.endOutcome, path.endEvent, walks, members(walks), findings, boundReached)
+        }
+
+        private fun List<SequenceRunOutcome>.of(kind: ZflWalkStepKind) = map { it to kind }
+
+        /**
+         * The outcomes that run the commands of [step] as the variant does, none of them a `noop`, with the conditions each went
+         * through; the step itself, with none, when it has no conditions.
+         */
+        private fun outcomesOf(step: List<SequenceRun>): List<SequenceRunOutcome> {
+            val plain = SequenceRunOutcome(step, results(step))
+            fun matches(outcome: SequenceRunOutcome, sameAnswers: Boolean) = outcome.runs.size == step.size && outcome.runs.zip(step).all { (run, own) ->
+                // a call that brings a member answers with it, not with the response the variant shows
+                run.noop == null && run.command == own.command && run.events == own.events && run.outcome == own.outcome &&
+                    (run.responses == own.responses || !sameAnswers && run.responses.isEmpty())
+            }
+            val found = runner.runOutcomes(step.first().command, step.first().trigger)
+            return found.filter { matches(it, sameAnswers = true) }.ifEmpty { found.filter { matches(it, sameAnswers = false) } }
+                .map { plain.copy(callers = it.callers, marks = it.marks) }.distinct().ifEmpty { listOf(plain) }
+        }
+
+        /** The ways the variant runs: one per combination of the [outcomes] of its steps. */
+        private fun ways(): List<List<SequenceRunOutcome>> = outcomes.fold(listOf(emptyList())) { ways, step ->
+            val next = ways.flatMap { way -> step.map { way + it } }
+            if (next.size > maxWalksPerVariant) boundReached = true
+            next.take(maxWalksPerVariant)
         }
 
         private fun members(walks: List<ZflWalk>): List<ZflMemberWalk> = lifecycles.members.values.map { tracked ->
@@ -168,12 +218,13 @@ class ZflLifecycleWalker(
 
         /**
          * Every way [queue] (pairs of trigger and command) runs to the end, each command triggering the consumers of what
-         * it emits, as lists of runs. A command runs at most `maxCommandVisits` times in one of them.
+         * it emits, as lists of outcomes. A command runs at most `maxCommandVisits` times in one of them. There are more of them
+         * than walks, as the conditions leave some out.
          */
-        private fun completions(queue: List<Pair<String?, String>>): List<List<SequenceRun>> {
-            val out = mutableListOf<List<SequenceRun>>()
-            fun next(queue: List<Pair<String?, String>>, runs: List<SequenceRun>, visits: Map<String, Int>) {
-                if (out.size >= maxWalksPerVariant) {
+        private fun completions(queue: List<Pair<String?, String>>): List<List<SequenceRunOutcome>> {
+            val out = mutableListOf<List<SequenceRunOutcome>>()
+            fun next(queue: List<Pair<String?, String>>, runs: List<SequenceRunOutcome>, visits: Map<String, Int>) {
+                if (out.size >= maxWalksPerVariant * COMPLETIONS_PER_WALK) {
                     boundReached = true
                     return
                 }
@@ -191,7 +242,7 @@ class ZflLifecycleWalker(
                 val alternatives = if (visited >= maxCommandVisits) emptyList() else runner.runOutcomes(command, trigger)
                 if (alternatives.isEmpty()) return next(queue.drop(1), runs, visits)
                 alternatives.forEach { alternative ->
-                    next(queue.drop(1) + alternative.events.flatMap(::consumers), runs + alternative.runs, visits + (command to visited + 1))
+                    next(queue.drop(1) + alternative.events.flatMap(::consumers), runs + alternative, visits + (command to visited + 1))
                 }
             }
             next(queue, emptyList(), emptyMap())
@@ -218,7 +269,8 @@ class ZflLifecycleWalker(
             (armed + 1..disarmed).map { timer to it }
         }
 
-        private fun replay(timer: ZflTimerFiring?, runs: List<Pair<SequenceRun, ZflWalkStepKind>>): ZflWalk {
+        /** The walk of [outcomes] one after the other, or null when one of their conditions cannot be what they say. */
+        private fun replay(timer: ZflTimerFiring?, outcomes: List<Pair<SequenceRunOutcome, ZflWalkStepKind>>): ZflWalk? {
             // a member some command of the flow creates starts as none; the others exist at their lifecycle's initial state
             val instances: Map<String, MutableList<Set<String>>> = lifecycles.members.mapValues { (name, tracked) ->
                 val initial = tracked.machine.initial
@@ -229,10 +281,14 @@ class ZflLifecycleWalker(
                 }
             }
             val findings = mutableListOf<ZflWalkFinding>()
-            val walked = runs.map { (run, kind) ->
-                val (tracked, transitions) = lifecycles.transitions(run.command) ?: return@map ZflWalkStep(run.command, run.trigger, kind = kind)
+            val rules = mutableMapOf<String, Boolean>()
+            /** Runs [run] on its member: the step, and whether it changed something: certainly, certainly not, or, null, only in some of its states. */
+            fun move(run: SequenceRun, kind: ZflWalkStepKind): Pair<ZflWalkStep, Boolean?> {
+                val (tracked, transitions) = lifecycles.transitions(run.command) ?: return ZflWalkStep(run.command, run.trigger, kind = kind) to true
                 val name = tracked.member.aggregate
                 val states = instances.getValue(name)
+                var applied = 0
+                var kept = 0
                 val before = states.statesOf()
                 val taken = mutableListOf<ZflTakenTransition>()
                 val wrong = mutableListOf<String>()
@@ -242,6 +298,8 @@ class ZflLifecycleWalker(
                 if (tracked.member.many && states.isEmpty() && !creates) wrong += NONE
                 states.indices.forEach { index ->
                     val next = states[index].map { chain(it, transitions, run, taken, tracked) }
+                    applied += next.count { it != null }
+                    kept += next.count { it == null }
                     if (next.all { it == null }) {
                         // spec:dsl-kotlin/command-outcomes#co-r10: a rejection declared for every state of this instance keeps it
                         if (!creates && states[index].any { declaredRejection(it, transitions.first().outcomes) == null }) wrong += states[index]
@@ -257,8 +315,10 @@ class ZflLifecycleWalker(
                         id, title, timer, name, run.command, wrong.distinct(), sourceOf(run),
                     )
                 }
-                ZflWalkStep(run.command, run.trigger, name, before, states.statesOf(), taken.distinct(), kind)
+                val changed = if (creates || kept == 0 && applied > 0) true else if (applied == 0) false else null
+                return ZflWalkStep(run.command, run.trigger, name, before, states.statesOf(), taken.distinct(), kind) to changed
             }
+            val walked = outcomes.flatMap { (outcome, kind) -> walkOutcome(outcome, kind, instances, rules) { move(it, kind) } ?: return null }
             val atRest = instances.mapValues { (_, states) -> states.statesOf() }
             expected.forEach { (name, states) ->
                 val tracked = lifecycles.members.getValue(name)
@@ -277,6 +337,98 @@ class ZflLifecycleWalker(
                 )
             }
             return ZflWalk(timer, walked, atRest, findings)
+        }
+
+        /**
+         * The steps of one [outcome], in the order of [operationsOf], or null when it cannot happen here: a condition is evaluated on
+         * the states each member may have at that point, which it then narrows. A `noop` leaves the members of its bounded context as
+         * its command found them, the calls it made there included (spec:dsl-kotlin/flow-explorer#fx-r15).
+         */
+        private fun walkOutcome(
+            outcome: SequenceRunOutcome, kind: ZflWalkStepKind, instances: Map<String, MutableList<Set<String>>>, rules: MutableMap<String, Boolean>,
+            move: (SequenceRun) -> Pair<ZflWalkStep, Boolean?>,
+        ): List<ZflWalkStep>? {
+            val walked = arrayOfNulls<ZflWalkStep>(outcome.runs.size)
+            val changed = mutableMapOf<Int, Boolean?>()
+            val found = mutableMapOf<Int, Map<String, List<Set<String>>>>()
+            // what a `call … returns` brought when that is not just the member as it is: null when the call failed
+            val reads = mutableMapOf<Pair<Int, String>, List<Set<String>>?>()
+            fun unchanged(run: Int): ZflWalkStep {
+                val command = outcome.runs[run]
+                val name = lifecycles.transitions(command.command)?.first?.member?.aggregate
+                val states = name?.let { instances.getValue(it).statesOf() }.orEmpty()
+                return ZflWalkStep(command.command, command.trigger, name, states, states, emptyList(), kind)
+            }
+            operationsOf(outcome).forEach { op ->
+                when (op) {
+                    is OutcomeOp.Enter -> found[op.run] = instances.mapValues { it.value.toList() }
+                    is OutcomeOp.Move -> move(outcome.runs[op.run]).let { (step, did) ->
+                        walked[op.run] = step
+                        changed[op.run] = did
+                    }
+                    is OutcomeOp.Mark -> when (val mark = op.mark) {
+                        is SequenceAnswer -> Unit
+                        is SequenceRead -> {
+                            val callee = outcome.runs.indices.lastOrNull { it < mark.after && outcome.callers.getOrNull(it) == mark.run }
+                            val member = instances[mark.member]
+                            val key = mark.run to mark.member
+                            val did = if (callee == null || callee !in changed) true else changed[callee]
+                            // a command that does nothing brings no member
+                            if (mark.failed) reads[key] = null
+                            else if (member != null && did == false) reads[key] = listOf(setOf(NONE))
+                            else if (member != null && did == null) reads[key] = member.map { it + NONE }
+                            else reads.remove(key)
+                        }
+                        is SequenceDecision -> {
+                            val rule = mark.condition?.rule
+                            if (rule != null) {
+                                if (rules.getOrPut(rule) { mark.holds } != mark.holds) return null
+                            } else mark.condition?.let { condition ->
+                                if (!decide(condition, mark.holds, instances) { member -> if (mark.run to member in reads) reads[mark.run to member] ?: emptyList() else null }) return null
+                            }
+                            if (mark.noop != null && mark.holds) {
+                                val command = outcome.runs[mark.run].command
+                                val own = lifecycles.systemOfCommand(command)
+                                found.getValue(mark.run).forEach { (name, states) ->
+                                    if (own == null || lifecycles.systemOf(name) == own) instances.getValue(name).let { it.clear(); it += states }
+                                }
+                                outcome.runs.indices.filter { it == mark.run || isUnder(it, mark.run, outcome) && !lifecycles.isForeign(outcome.runs[it].command, command) }
+                                    .forEach { walked[it] = unchanged(it) }
+                            }
+                        }
+                    }
+                }
+            }
+            return outcome.runs.indices.map { walked[it] ?: unchanged(it) }
+        }
+
+        /**
+         * Whether [condition] can be [holds] on the possible states of the [instances], which keep only the ones that make it so when
+         * that is one member's to say. [read] is what a call brought of a member, null when it is the member as it is, and no
+         * instance at all when the call failed: nothing holds on it.
+         */
+        private fun decide(condition: ZflCondition, holds: Boolean, instances: Map<String, MutableList<Set<String>>>, read: (String) -> List<Set<String>>?): Boolean {
+            class Part(val member: String, val ofRead: Boolean, val states: List<Set<String>>, val any: Boolean, val fits: (String) -> Boolean) {
+                // `any A` holds when some instance fits, any other when each one does; `not any A` is every instance not in A
+                val canHold = states.isNotEmpty() && if (any) states.any { it.any(fits) } else states.all { it.any(fits) }
+                val canFail = states.isEmpty() || if (any) states.none { it.all(fits) } else states.any { !it.all(fits) }
+            }
+            val known = condition.states.filter { it.member in instances }
+            val parts = known.map { wanted ->
+                val brought = read(wanted.member)
+                val states = brought ?: instances.getValue(wanted.member).ifEmpty { listOf(setOf(NONE)) }
+                Part(wanted.member, brought != null, states, wanted.any && !wanted.not) { (it in wanted.states) != wanted.not }
+            }
+            // a member with no lifecycle: both ways
+            val open = known.size < condition.states.size
+            if (holds && parts.any { !it.canHold } || !holds && !open && parts.none { it.canFail }) return false
+            fun narrow(part: Part, each: Boolean, keep: (String) -> Boolean) {
+                val states = instances.getValue(part.member)
+                if (!part.ofRead && (each || states.size == 1)) states.indices.forEach { states[it] = states[it].filter(keep).toSet() }
+            }
+            if (holds) parts.forEach { narrow(it, each = !it.any, it.fits) }
+            else if (!open) parts.singleOrNull { it.canFail }?.let { part -> narrow(part, each = part.any) { !part.fits(it) } }
+            return true
         }
 
         /**
@@ -343,5 +495,7 @@ class ZflLifecycleWalker(
         const val DEFAULT_MAX_WALKS_PER_VARIANT = 64
         const val DEFAULT_MAX_WORK = 20_000
         const val NONE = ZflEndVariant.NONE
+        /** How many completions are looked at for each walk that a variant may have. */
+        private const val COMPLETIONS_PER_WALK = 16
     }
 }

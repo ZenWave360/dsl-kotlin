@@ -38,7 +38,7 @@ internal object ZflFindingStories {
                 else -> step.command ?: step.trigger.orEmpty()
             }
             val noop = step.noop?.let { " (noop${it.reason?.let { reason -> ": $reason" }.orEmpty()})" }.orEmpty()
-            val rules = step.assumed.filter { it.startsWith("rules(") }.takeIf { it.isNotEmpty() }?.joinToString(", ", " (assuming ", ")").orEmpty()
+            val rules = step.assumed.filter { it.startsWith("rules(") || it.startsWith("condition: ") }.takeIf { it.isNotEmpty() }?.joinToString(", ", " (assuming ", ")").orEmpty()
             name + noop + rules
         }
     }

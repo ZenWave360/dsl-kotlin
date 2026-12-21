@@ -233,12 +233,61 @@ class ZflNoopExplorerTest {
     }
 
     @Test
-    fun aConditionOnAMemberWithoutLifecycleIsIncompleteNamingItsLine() {
+    fun aConditionOnAMemberWithoutLifecycleIsExploredBothWaysAsAnAssumption() {
         val zdl = payZdl.replace("@lifecycle(field: status, initial: STARTED)", "").replace("@transition(to: STARTED)", "")
-        val zfl = flow(readsPayment)
-        val start = ZflFlowExplorer().explore(parse(zfl), mapOf("Stock" to ZdlParser().parseModel(stockZdl), "Pay" to ZdlParser().parseModel(zdl))).starts.single()
-        assertEquals(ZflExplorationResult.INCOMPLETE, start.result)
-        assertEquals(listOf("condition" to lineOf(zfl, "on { Payment: not none }")), start.incomplete.map { it.kind to it.line })
+        val zdls = mapOf("Stock" to ZdlParser().parseModel(stockZdl), "Pay" to ZdlParser().parseModel(zdl))
+        val start = ZflFlowExplorer(enabled = emptySet()).explore(parse(flow(readsPayment)), zdls).starts.single()
+        hasNoDeadEnd(start)
+        // Go; reserve; pay to run or done, with the timer armed, in noop or expired: 1 + 2 * 3 states
+        assertEquals(7, start.states.size)
+        val fired = start.steps.filter { it.kind == ZflStepKind.TIMER }
+        assertEquals(setOf(listOf("condition: Payment: not none holds") to true, listOf("condition: Payment: not none does not hold") to false), fired.map { it.assumed to (it.noop != null) }.toSet())
+        assertEquals(setOf(emptyList(), listOf("Expired")), fired.map { it.emits }.toSet())
+        // with a member the explorer does track in the same condition, that one decides when it does not hold
+        val mixed = ZflFlowExplorer(enabled = emptySet()).explore(parse(flow("call getPayment returns Payment\non { Reservation: RELEASED, Payment: not none } noop")), zdls).starts.single()
+        assertTrue(mixed.steps.none { it.noop != null || it.assumed.isNotEmpty() })
+    }
+
+    // ---- what a noop undoes, and a call that does nothing
+
+    private val pays = "do pay {\nservice Pay.PayService\nemits Paid\n}"
+
+    @Test
+    fun aNoopKeepsACallToAnotherBoundedContextAndUndoesTheOnesToItsOwn() {
+        // expire calls release, of its own context, and pay, of another one, and then does nothing
+        val start = run(flow("call release\ncall pay\non { Reservation: RELEASED } noop(\"late\")", giveUpCalled + pays, end = "released: Released\nexpired: Expired\npaid: Paid"))
+        val noop = start.steps.single { it.kind == ZflStepKind.TIMER }
+        assertEquals("late", noop.noop!!.reason)
+        assertEquals(mapOf("Payment" to "none→STARTED"), noop.diff)
+        assertEquals(listOf("Paid"), noop.emits)
+        assertEquals(mapOf("Reservation" to "RESERVED", "Payment" to "STARTED"), start.atRest.single().members)
+        assertTrue("command:pay" in noop.flowNodes && "event:Paid" in noop.flowNodes && "event:Released" !in noop.flowNodes, "${noop.flowNodes}")
+    }
+
+    @Test
+    fun aCallThatDoesNothingBringsNoneAndNoAnswerAndTheCallerGoesOn() {
+        val twice = """
+            when Reserved do pay {
+                service Pay.PayService
+                call release returns Reservation
+                on Released emits FirstReleased
+                on { Reservation: none } emits NothingReleased
+                emits Paid
+            }
+            do release {
+                service Stock.StockService
+                emits response Released
+            }
+        """
+        val zdls = mapOf("Stock" to ZdlParser().parseModel(stockZdl), "Pay" to ZdlParser().parseModel(payZdl))
+        val ends = "paid: Paid\nexpired: Expired\nfirst: FirstReleased\nnothing: NothingReleased"
+        val start = ZflFlowExplorer(enabled = emptySet()).explore(parse(flow("", twice, end = ends)), zdls).starts.single()
+        hasNoDeadEnd(start)
+        val byState = start.steps.filter { it.command == "pay" }.groupBy { start.state(it.from)!!.members.getValue("Reservation") }.mapValues { (_, steps) -> steps.map { it.emits.toSet() }.toSet() }
+        // reserved: release answers; already released by the timer: outside its from, it brings none and answers nothing
+        assertEquals(setOf("Released", "FirstReleased", "Paid"), byState.getValue("RESERVED").flatten().toSet())
+        assertEquals(setOf(setOf("NothingReleased")), byState.getValue("RELEASED"))
+        assertTrue(start.steps.filter { it.command == "pay" }.all { it.diff["Payment"] == "none→STARTED" })
     }
 
     @Test

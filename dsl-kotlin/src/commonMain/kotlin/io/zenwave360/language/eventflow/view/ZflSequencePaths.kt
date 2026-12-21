@@ -76,6 +76,13 @@ data class SequenceDecision(
 /** A `call … returns` that answered (spec:dsl-kotlin/zfl-language#zfl-x6): the state of [member] was read, unless the call [failed]. */
 data class SequenceRead(override val run: Int, override val after: Int, val member: String, val failed: Boolean) : SequenceMark
 
+/**
+ * What a call the run [run] made brought back: [silent] when the command called, [callee], did nothing there, outside its `from` or
+ * rejected. It then answers nothing, no `on` of the call applies, [member] of a `returns` is `none` and the caller goes on
+ * (spec:dsl-kotlin/flow-explorer#fx-r15). Which of the two it is, is known when the command runs.
+ */
+data class SequenceAnswer(override val run: Int, override val after: Int, val callee: Int, val silent: Boolean, val member: String?) : SequenceMark
+
 /** One way a command can run: its run and those of its calls in [runs], and the events and responses it ends with. */
 data class SequenceRunOutcome(
     val runs: List<SequenceRun>,
@@ -135,6 +142,8 @@ class ZflSequencePaths(
     private val conditions: Boolean = false,
     /** With [conditions], whether the lines after an `async call` run too, or it ends the command (spec:dsl-kotlin/flow-explorer#fx-b2). */
     private val linesAfterAsyncCall: Boolean = false,
+    /** With [conditions], the commands that may do nothing where they are called: each call of one has an outcome for that too ([SequenceAnswer]). */
+    private val mayStaySilent: (String) -> Boolean = { false },
 ) {
     /** A call was not followed because it was deeper than [maxCallDepth]. */
     var depthTruncated: Boolean = false
@@ -539,7 +548,8 @@ class ZflSequencePaths(
             reply.copy(state = reply.state.copy(runs = runs), responses = emptyList())
         }.distinctBy { it.state.runs to it.state.marks }.ifEmpty {
             val run = SequenceRun(callee.name, null)
-            listOf(Outcome(sent.copy(runs = sent.runs + run, callers = sent.callers + sent.stack.lastOrNull()), emptyList(), emptyList(), callee.participant))
+            val answer = SequenceAnswer(sent.stack.last(), index + 1, index, silent = false, member = null).takeIf { mayStaySilent(callee.name) }
+            listOf(Outcome(sent.copy(runs = sent.runs + run, callers = sent.callers + sent.stack.lastOrNull(), marks = sent.marks + listOfNotNull(answer)), emptyList(), emptyList(), callee.participant))
         }
         fun mark(reply: Outcome, lost: Boolean) =
             reply.copy(state = reply.state.copy(marks = reply.state.marks + SequenceRead(sent.stack.last(), reply.state.runs.size, member, lost)))
@@ -552,6 +562,12 @@ class ZflSequencePaths(
         outcomesTruncated = true
         return true
     }
+
+    /** The replies where the command called does nothing: it runs as in [replies] up to where that is known, and nothing comes back. */
+    private fun silentReplies(call: ZflCallStep, sent: State, replies: List<Outcome>): List<Outcome> = replies.filter { it.noop == null }.map { reply ->
+        val mark = SequenceAnswer(sent.stack.last(), reply.state.runs.size, sent.runs.size, silent = true, member = call.returns)
+        Outcome(reply.state.copy(marks = reply.state.marks + mark), emptyList(), emptyList(), reply.emitter)
+    }.distinctBy { it.state.runs to it.state.marks }
 
     /** What a command of another system answers: nothing the flow knows of, or a failure that an `on` of the [call] handles. */
     private fun externalReplies(callee: Exec, call: ZflCallStep, sent: State): List<Outcome> {
@@ -574,7 +590,14 @@ class ZflSequencePaths(
         val label = call.returns?.let { "$name returns $it" } ?: name
         val sent = state.add(SequenceMessage(owner, participantOf(call.action), label, false, refs = listOf("command:${call.action}"), rules = callee?.rules.orEmpty()))
         if (callee == null) return walk(rest, owner, sent)
-        val replies = (if (callee.external) externalReplies(callee, call, sent) else run(callee, sent, null)).let { if (conditions && call.returns != null) readReplies(call, call.returns, callee, sent, it) else it }
+        val ran = if (callee.external) externalReplies(callee, call, sent) else run(callee, sent, null)
+        val silentToo = conditions && mayStaySilent(callee.name)
+        val heard = if (!silentToo) ran else ran.map { reply ->
+            if (reply.noop != null) reply
+            else reply.copy(state = reply.state.copy(marks = reply.state.marks + SequenceAnswer(sent.stack.last(), reply.state.runs.size, sent.runs.size, silent = false, member = null)))
+        }
+        val replies = (if (conditions && call.returns != null) readReplies(call, call.returns, callee, sent, heard) else heard) +
+            if (silentToo) silentReplies(call, sent, ran) else emptyList()
         // a call that brings a member answers with data, not with an event; a `noop` of the callee answers nothing:
         // in both the caller goes on (ZFL-X5, ZFL-X6)
         if (replies.isEmpty() && (call.returns != null || callee.steps.any { it is ZflNoopStep })) {
