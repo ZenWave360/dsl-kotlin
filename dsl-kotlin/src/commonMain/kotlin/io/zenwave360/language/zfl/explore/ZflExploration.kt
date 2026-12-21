@@ -93,6 +93,8 @@ data class ZflExploredState(
     val cancelledTimers: List<String> = emptyList(),
     /** The commands of the `async call`s sent and not run yet: pending work. */
     val asyncCalls: List<String> = emptyList(),
+    /** The same `async call`s with who sent them and where, so that states differing only by caller look different (spec:dsl-kotlin/flow-explorer#fx-r17). */
+    val pendingAsyncCalls: List<ZflPendingAsyncCall> = emptyList(),
     val halfJoins: List<ZflHalfJoin> = emptyList(),
     /** The timers spent: fired, or disarmed by an `unless` event (spec:dsl-kotlin/flow-explorer#fx-r17). */
     val spentTimers: List<String> = emptyList(),
@@ -105,6 +107,12 @@ data class ZflExploredState(
     /** Per `and` join that has seen an event, how many events each of its groups has, or that it fired for good. */
     val joinCounts: List<ZflJoinCount> = emptyList(),
 )
+
+/** An `async call` sent and not run yet: the [command] it runs, the [caller] that sent it and its [line]. */
+data class ZflPendingAsyncCall(val command: String, val caller: String?, val line: Int?)
+
+/** A member of the view: its [name], whether it is a `[]` member, and the lifecycle [states] in the declared order of its enum (without `none`). */
+data class ZflMemberInfo(val name: String, val many: Boolean, val states: List<String>)
 
 /** The outcome of [command] a continuation goes on with: its [option] among the outcomes of the command, and what it is, as text. */
 data class ZflChosenOutcome(val command: String, val option: Int, val outcome: String)
@@ -217,6 +225,8 @@ data class ZflStartExploration(
     private val startStep: ZflExploredStep,
     private val reachedBy: Map<String, Int>,
     val blocked: List<ZflBlockedDelivery> = emptyList(),
+    /** The members of the view, in the order of the nodes' `members`. */
+    val memberInfo: List<ZflMemberInfo> = emptyList(),
 ) {
     val atRest: List<ZflExploredState> get() = states.filter { it.atRest }
 

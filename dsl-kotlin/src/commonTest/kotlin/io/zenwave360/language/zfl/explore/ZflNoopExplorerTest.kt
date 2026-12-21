@@ -474,4 +474,16 @@ class ZflNoopExplorerTest {
         assertEquals(listOf("expire after Reserved"), spent)
         assertEquals(nodes.size, nodes.map { it.filterKeys { key -> key != "id" } }.toSet().size)
     }
+
+    @Test
+    fun theGraphListsTheMembersOfTheViewWithTheirLifecycleStatesInEnumOrder() {
+        val members = graph(run(flow(readsPayment)).graphJson("F"))["members"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(listOf("Reservation", "Payment"), members.map { it["name"]!!.jsonPrimitive.content })
+        assertEquals(listOf("false", "false"), members.map { it["many"]!!.jsonPrimitive.content })
+        assertEquals(listOf("RESERVED", "RELEASED"), members[0]["states"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(listOf("STARTED", "DONE"), members[1]["states"]!!.jsonArray.map { it.jsonPrimitive.content })
+        // every node's members are keyed by the same names
+        val nodes = graph(run(flow(readsPayment)).graphJson("F"))["nodes"]!!.jsonArray
+        assertTrue(nodes.all { it.jsonObject["members"]!!.jsonObject.keys.toList() == listOf("Reservation", "Payment") })
+    }
 }

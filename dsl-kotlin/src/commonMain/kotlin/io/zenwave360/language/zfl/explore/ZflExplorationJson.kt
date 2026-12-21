@@ -41,6 +41,11 @@ internal object ZflExplorationJson {
             put("complete", start.incomplete.isEmpty())
             put("cut", start.cut)
             put("checks", if (start.checksRun) "run" else "not run")
+            putJsonArray("members") {
+                start.memberInfo.forEach { member ->
+                    add(buildJsonObject { put("name", member.name); put("many", member.many); putJsonArray("states") { member.states.forEach { add(it) } } })
+                }
+            }
             putJsonArray("nodes") { start.states.forEach { add(node(it)) } }
             putJsonArray("edges") { start.steps.forEach { add(edge(it)) } }
         },
@@ -118,6 +123,15 @@ internal object ZflExplorationJson {
         put("members", strings(state.members))
         putJsonArray("pending") { state.pending.forEach { add(buildJsonObject { put("event", it.event); put("command", it.command) }) } }
         if (state.asyncCalls.isNotEmpty()) putJsonArray("asyncCalls") { state.asyncCalls.forEach { add(it) } }
+        if (state.pendingAsyncCalls.isNotEmpty()) putJsonArray("pendingAsyncCalls") {
+            state.pendingAsyncCalls.forEach { call ->
+                add(buildJsonObject {
+                    put("command", call.command)
+                    call.caller?.let { put("caller", it) }
+                    call.line?.let { put("line", it) }
+                })
+            }
+        }
         if (state.halfJoins.isNotEmpty()) putJsonArray("halfJoins") {
             state.halfJoins.forEach { join ->
                 add(buildJsonObject {

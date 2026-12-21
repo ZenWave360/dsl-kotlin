@@ -458,6 +458,7 @@ class ZflFlowExplorer(
                     continuations = s.conts.map { describe(it, s) },
                     cancelledTimers = s.timers.withIndex().filter { it.value == 3 }.map { timerDefs[it.index].describe },
                     asyncCalls = s.pending.filter { it.event == null }.map { known.getValue(it.consumer).command },
+                    pendingAsyncCalls = s.pending.filter { it.event == null }.map { ZflPendingAsyncCall(known.getValue(it.consumer).command, it.caller, it.line) },
                     halfJoins = joins.indices.mapNotNull { halfJoin(joins[it], s.joins[it]) },
                     spentTimers = s.timers.withIndex().filter { it.value == 2 }.map { timerDefs[it.index].describe },
                     retries = s.counts.filter { it.second > 0 }.toMap(),
@@ -471,6 +472,7 @@ class ZflFlowExplorer(
             val draft = ZflStartExploration(
                 start.name, start.sourceRef.line, ZflExplorationResult.INCOMPLETE, incomplete, plain, steps, cut, emptyList(),
                 checksRun, startStep, reachedBy, blocked,
+                memberInfo = tracked.map { ZflMemberInfo(it.member.aggregate, it.member.many, it.machine.states) },
             )
             // one finding per check, line and subject, with the shortest trace: the lowest state, as ids follow the breadth-first order
             val all = checks.flatMap { it.check(draft) }

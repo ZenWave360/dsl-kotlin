@@ -401,4 +401,19 @@ class ZflJoinAsyncExplorerTest {
         assertEquals(nodes.size, nodes.map { it.filterKeys { key -> key != "id" } }.toSet().size)
         assertEquals(start.graphJson("F"), explore(zfl).starts.single().graphJson("F"))
     }
+
+    @Test
+    fun aPendingAsyncCallTellsItsCallerAndLine() {
+        val zfl = flow(open("emits A\nasync call notify") + notify, "notified: Notified")
+        val start = explore(zfl).starts.single()
+        val nodes = Json.parseToJsonElement(start.graphJson("F")).jsonObject["nodes"]!!.jsonArray.map { it.jsonObject }
+        val pending = nodes.flatMap { it["pendingAsyncCalls"]?.jsonArray.orEmpty() }.map { it.jsonObject }.distinct().single()
+        assertEquals("notify", pending["command"]!!.jsonPrimitive.content)
+        assertEquals("open", pending["caller"]!!.jsonPrimitive.content)
+        assertEquals(lineOf(zfl, "async call notify"), pending["line"]!!.jsonPrimitive.content.toInt())
+        // the plain list of commands is still there
+        assertTrue(nodes.any { it["asyncCalls"]?.jsonArray?.map { c -> c.jsonPrimitive.content } == listOf("notify") })
+        val members = Json.parseToJsonElement(start.graphJson("F")).jsonObject["members"]!!.jsonArray
+        assertEquals(0, members.size)
+    }
 }
