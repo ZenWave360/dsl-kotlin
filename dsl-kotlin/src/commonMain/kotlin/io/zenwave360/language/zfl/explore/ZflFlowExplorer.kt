@@ -323,36 +323,28 @@ class ZflFlowExplorer(
             val rules: List<Pair<String, Boolean>> = emptyList(),
             val joins: List<List<Int>> = emptyList(),
         ) {
-            val key: String = buildString {
-                members.forEach { append(it.joinToString(",")).append('|') }
-                append('#').append(pending.joinToString(",") { if (it.event != null) it.event + ">" + it.consumer else "${it.caller}:${it.line}>${it.consumer}" })
-                append('#').append(timers.joinToString(""))
-                append('#').append(ends.joinToString(","))
-                append('#').append(counts.joinToString(",") { it.first + "=" + it.second })
-                append('#').append(conts.joinToString(";") { it.key })
-                append('#').append(rules.joinToString(",") { it.first + "=" + it.second })
-                append('#').append(joins.joinToString(";") { it.joinToString(",") })
-            }
+            private val hash = listOf(members, pending, timers, ends, counts, conts, rules, joins).hashCode()
+            override fun hashCode() = hash
+            override fun equals(other: Any?) = this === other || other is St && hash == other.hash && members == other.members && pending == other.pending && timers == other.timers &&
+                ends == other.ends && counts == other.counts && conts == other.conts && rules == other.rules && joins == other.joins
         }
 
-        private class Builder(s: St) {
-            val members = s.members.map { it.toList() }.toMutableList()
-            val pending = s.pending.toMutableList()
-            val timers = s.timers.toMutableList()
-            val ends = s.ends.toMutableSet()
-            val counts = s.counts.toMap().toMutableMap()
-            val conts = s.conts.toMutableList()
-            val rules = s.rules.toMap().toMutableMap()
-            val joins = s.joins.toMutableList()
-        }
+        /** A state in the making. Its lists are the ones of the state it starts from, in their order, until one changes. */
+        private class Builder(
+            var members: List<List<String>>, var pending: List<Pend>, var timers: List<Int>, var ends: List<String>, var counts: List<Pair<String, Int>>, var conts: List<Cont>,
+            var rules: List<Pair<String, Boolean>>, var joins: List<List<Int>>,
+        ) {
+            constructor(s: St) : this(s.members, s.pending, s.timers, s.ends, s.counts, s.conts, s.rules, s.joins)
 
-        private fun Builder.build(): St = St(
-            members.map { it }, pending.sortedWith(pendingOrder), timers.toList(), ends.sorted(),
-            counts.entries.sortedBy { it.key }.map { it.key to it.value }, conts.sortedBy { it.key },
-            rules.entries.sortedBy { it.key }.map { it.key to it.value }, joins.toList(),
-        )
+            fun copy() = Builder(members, pending, timers, ends, counts, conts, rules, joins)
+            fun build() = St(members, pending, timers, ends, counts, conts, rules, joins)
+        }
 
         private val pendingOrder = compareBy<Pend>({ it.line ?: lineOfConsumer(it) }, { it.event }, { it.consumer }, { it.caller })
+
+        private fun Builder.send(added: List<Pend>) {
+            if (added.isNotEmpty()) pending = (pending + added).sortedWith(pendingOrder)
+        }
 
         private fun lineOfConsumer(p: Pend): Int = known[p.consumer]?.let { it.policy?.sourceRef?.line ?: lineOfCommand(it.command) } ?: 0
 
@@ -360,7 +352,9 @@ class ZflFlowExplorer(
             if (member.member.many) state.sorted().joinToString(", ", "[", "]").takeIf { state.isNotEmpty() } ?: NONE
             else state.single()
 
-        private fun members(s: St): Map<String, String> = names.indices.associate { names[it] to render(s.members[it], tracked[it]) }
+        private val shown = HashMap<List<List<String>>, Map<String, String>>()
+
+        private fun members(s: St): Map<String, String> = shown.getOrPut(s.members) { names.indices.associate { names[it] to render(s.members[it], tracked[it]) } }
 
         // ---- reading the flow
 
@@ -381,8 +375,9 @@ class ZflFlowExplorer(
             return if (found.list.isEmpty()) noOutcome else found
         }
 
-        private fun lineOfCommand(command: String): Int? =
-            flow.commands.firstOrNull { it.name == command }?.let { it.occurrences.firstOrNull()?.sourceRef?.line ?: it.sourceRef.line }
+        private val commandLines: Map<String, Int> by lazy { flow.commands.asReversed().associate { it.name to (it.occurrences.firstOrNull()?.sourceRef?.line ?: it.sourceRef.line) } }
+
+        private fun lineOfCommand(command: String): Int? = commandLines[command]
 
         /** For each command, the commands it can lead to through its events and calls, as a closure (spec:dsl-kotlin/flow-explorer#fx-s9). */
         private fun cycleReach(): Map<String, Set<String>> {
@@ -407,11 +402,12 @@ class ZflFlowExplorer(
         }
 
         /** The commands that are in one cycle with [command], itself included; empty when it is in none. */
-        private fun cycleOf(command: String): Set<String> {
-            val reach = cycles[command] ?: return emptySet()
-            if (command !in reach) return emptySet()
-            return reach.filter { other -> command in cycles[other].orEmpty() }.toSet() + command
+        private fun cycleOf(command: String): Set<String> = rings.getOrPut(command) {
+            val reach = cycles[command].orEmpty()
+            if (command !in reach) emptySet() else reach.filter { other -> command in cycles[other].orEmpty() }.toSet() + command
         }
+
+        private val rings = mutableMapOf<String, Set<String>>()
 
         // ---- one start
 
@@ -433,21 +429,22 @@ class ZflFlowExplorer(
 
         private fun exploreStart(start: ZflStart): ZflStartExploration {
             timerDefs = blockTimers + legacyTimersOf(start)
+            effects.clear()
             val reasons = Reasons()
             staticReasons(reasons)
             val startState = initial(start, reasons)
             val states = mutableListOf<St>()
-            val ids = hashMapOf<String, Int>()
+            val ids = hashMapOf<St, Int>()
             val expanded = mutableListOf<Boolean>()
             val steps = mutableListOf<ZflExploredStep>()
-            val seenSteps = hashSetOf<String>()
+            val seenSteps = hashSetOf<Triple<Int, Int, Signature>>()
             val reachedBy = hashMapOf<String, Int>()
             var cut = false
 
             fun idOf(i: Int) = "s$i"
             val blocked = mutableListOf<ZflBlockedDelivery>()
             states += startState
-            ids[startState.key] = 0
+            ids[startState] = 0
             expanded += false
             var next = 0
             while (next < states.size && !cut) {
@@ -460,20 +457,20 @@ class ZflFlowExplorer(
                         blocked += ZflBlockedDelivery(idOf(from), command, ring.sortedWith(compareBy({ lineOfCommand(it) ?: 0 }, { it })), ring.mapNotNull { lineOfCommand(it) }.minOrNull())
                     }
                     for (successor in made) {
-                        val known = ids[successor.state.key]
+                        val known = ids[successor.state]
                         if (known == null && states.size >= semantics.stateCap) {
                             cut = true
                             break
                         }
                         val to = known ?: states.size
                         if (known == null) {
-                            ids[successor.state.key] = to
+                            ids[successor.state] = to
                             states += successor.state
                             expanded += false
                             reachedBy[idOf(to)] = steps.size
                         }
                         // a step already recorded between the same two states is not recorded again
-                        if (!seenSteps.add("$from>$to>${successor.signature}") && known != null) continue
+                        if (!seenSteps.add(Triple(from, to, successor.signature)) && known != null) continue
                         steps += successor.step.copy(from = idOf(from), to = idOf(to))
                     }
                     if (cut) break
@@ -505,7 +502,7 @@ class ZflFlowExplorer(
                     joinCounts = joins.indices.mapNotNull { joinCount(joins[it], s.joins[it]) },
                 )
             }
-            states.forEach { s -> names.indices.forEach { i -> s.members[i].forEach { reachedStates += names[i] to it } } }
+            states.map { it.members }.distinct().forEach { members -> names.indices.forEach { i -> members[i].forEach { reachedStates += names[i] to it } } }
             states.forEach { s -> s.ends.forEach { reachedEnds += it } }
             val draft = ZflStartExploration(
                 start.name, start.sourceRef.line, ZflExplorationResult.INCOMPLETE, incomplete, plain, steps, cut, emptyList(),
@@ -545,8 +542,9 @@ class ZflFlowExplorer(
         }
 
         private fun chosen(cont: Cont, s: St): ZflChosenOutcome {
-            val option = cont.consumer?.let { outcomes[it.id to cont.trigger]?.list?.getOrNull(cont.option) }
-            val text = option?.let(::outcomeText).orEmpty()
+            val plan = cont.consumer?.let { outcomes[it.id to cont.trigger]?.plans?.getOrNull(cont.option) }
+            val option = plan?.option
+            val text = plan?.text.orEmpty()
             return ZflChosenOutcome(
                 cont.command, cont.option, text, cont.trigger, cont.line, cont.caller, cont.op, cont.used.map { it.substringAfterLast('.').toIntOrNull() ?: 0 },
                 option?.let { o -> cont.silent.sorted().map { o.runs[it].command } }.orEmpty(),
@@ -644,7 +642,7 @@ class ZflFlowExplorer(
             val state = base.build()
             val waits = join.policy!!.joinGroups.filterIndexed { group, _ -> counts != FIRED && counts[group] == 0 }.joinToString(" and ") { it.joinToString(" or ") }
             val step = step(
-                ZflStepKind.DELIVERY, null, null, event, join.policy.sourceRef.line, emptyList(), Branch(s.members, emptyList()), s, state, emptyList(), emptyList(), join.policy,
+                ZflStepKind.DELIVERY, null, null, event, join.policy.sourceRef.line, emptyList(), Branch(s.members, emptyList()), s.members, state.members, emptyList(), emptyList(), join.policy,
                 emptyList(), null, null,
             ).copy(command = join.command, join = if (counts == FIRED) "already fired" else "waits for $waits")
             return Successor(state, step, step.signature())
@@ -662,13 +660,41 @@ class ZflFlowExplorer(
             s.pending.distinct().map { Action.Deliver(it) } + s.conts.distinct().map { Action.Continue(it) } + s.timers.withIndex().filter { it.value == 1 || it.value == 3 }.map { Action.Fire(it.index) }
 
         /** [choice] is the outcome the step took, which it tells when there was another ([telling]). */
-        private class Successor(val state: St, val step: ZflExploredStep, val signature: String, val choice: ZflStepChoice? = null)
+        private class Successor(val state: St, val step: ZflExploredStep, val signature: Signature, val choice: ZflStepChoice? = null)
 
         /** The [successors] of one action with the outcome of each, when they differ in it. Steps that are one in the graph count once. */
         private fun telling(successors: List<Successor>): List<Successor> {
             fun differ(some: List<Successor>) = some.any { it.choice != some.first().choice }
-            if (!differ(successors) || !differ(successors.distinctBy { it.state.key to it.signature })) return successors
+            if (!differ(successors) || !differ(successors.distinctBy { it.state to it.signature })) return successors
             return successors.map { Successor(it.state, it.step.copy(chosen = it.choice), it.signature, it.choice) }
+        }
+
+        /**
+         * What one outcome of an action does, the same in every state with the same members and rules whatever else is pending there
+         * ([EffectKey]): most of the work of a step, done once and then [put] on each of those states. [events] are the ones it
+         * emits and [ran] the runs whose `async call`s it sends.
+         */
+        private class Effect(
+            val members: List<List<String>>, val rules: List<Pair<String, Boolean>>, val cont: Cont?, val events: List<String>, val ran: List<SequenceRun>,
+            val step: ZflExploredStep, val signature: Signature, val choice: ZflStepChoice?,
+        )
+
+        /** [late] and [leaving] are what an effect needs to know of the timers and the retry counters. */
+        private data class EffectKey(val members: List<List<String>>, val rules: List<Pair<String, Boolean>>, val action: Action, val late: Boolean, val leaving: Boolean)
+
+        /** The effects of one start, as its timers are its own. */
+        private val effects = HashMap<EffectKey, List<Effect>>()
+
+        /** The successor [effect] makes of the state that [base] is left with once the action is taken from it. */
+        private fun put(effect: Effect, base: Builder): Successor {
+            val builder = base.copy()
+            builder.members = effect.members
+            builder.rules = effect.rules
+            if (effect.cont != null) builder.conts = (builder.conts + effect.cont).sortedBy { it.key }
+            armAt(builder)
+            emit(builder, effect.events, base.timers)
+            effect.ran.forEach { send(builder, it) }
+            return Successor(builder.build(), effect.step, effect.signature, effect.choice)
         }
 
         private inner class Plan(val option: SequenceRunOutcome) {
@@ -748,12 +774,13 @@ class ZflFlowExplorer(
                     line = action.delivery.line ?: consumer.policy?.sourceRef?.line ?: lineOfCommand(consumer.command)
                     timerLabel = null
                     caller = action.delivery.caller
-                    base.pending.remove(action.delivery)
+                    base.pending -= action.delivery
                     val join = if (trigger != null) joins.indexOfFirst { it.id == consumer.id } else -1
                     if (join >= 0) {
                         val counts = joined(consumer, base.joins[join], trigger!!)
                         val fires = counts != FIRED && counts.all { it > 0 }
-                        base.joins[join] = if (!fires) counts else if (semantics.joinFires == JoinFires.ONCE_PER_INSTANCE) FIRED else counts.map { it - 1 }
+                        val left = if (!fires) counts else if (semantics.joinFires == JoinFires.ONCE_PER_INSTANCE) FIRED else counts.map { it - 1 }
+                        base.joins = base.joins.toMutableList().also { it[join] = left }
                         if (!fires) return listOf(waitForJoin(s, base, consumer, trigger, counts))
                     }
                 }
@@ -765,7 +792,7 @@ class ZflFlowExplorer(
                     line = timer.line
                     timerLabel = timer.label
                     late = base.timers[action.timer] == 3
-                    base.timers[action.timer] = 2
+                    base.timers = base.timers.toMutableList().also { it[action.timer] = 2 }
                     if (action.timer < blockTimers.size) firedTimers += action.timer
                 }
                 is Action.Continue -> error("handled above")
@@ -777,19 +804,20 @@ class ZflFlowExplorer(
 
             // a command in a cycle runs `retryBound` times; past it only outcomes that leave the cycle run (spec:dsl-kotlin/flow-explorer#fx-s9)
             val ring = command?.let { cycleOf(it) }.orEmpty()
-            val leaving = command != null && ring.isNotEmpty() && (base.counts[command] ?: 0) >= semantics.retryBound
-            if (leaving) ring.forEach { base.counts.remove(it) }
-            else if (command != null && ring.isNotEmpty()) base.counts[command] = (base.counts[command] ?: 0) + 1
-            val result = mutableListOf<Successor>()
-            val baseState = base.build()
-            val initial = Branch(base.members, if (late) listOf("unlessRace: the timer fires after an unless event cancelled it") else emptyList(), rules = base.rules)
-            val branches = asDeclared(options.flatMap { (optionIndex, _) -> run(initial, all.plans[optionIndex], line, reasons, 0).map { optionIndex to it } })
-            branches.filter { (optionIndex, _) -> !leaving || leaves(all.list[optionIndex], ring) }.forEach { (optionIndex, branch) ->
-                reached(all.plans[optionIndex], branch)
-                result += succeed(baseState, s, branch, all.plans, optionIndex, consumer, trigger, kind, command, timerLabel, line, emptySet(), 0, leaving, caller)
+            val runs = command?.takeIf { ring.isNotEmpty() }?.let { name -> base.counts.firstOrNull { it.first == name }?.second ?: 0 }
+            val leaving = runs != null && runs >= semantics.retryBound
+            if (leaving) base.counts = base.counts.filter { it.first !in ring }
+            else if (runs != null) base.counts = (base.counts.filter { it.first != command } + (command to runs + 1)).sortedBy { it.first }
+            val made = effects.getOrPut(EffectKey(s.members, s.rules, action, late, leaving)) {
+                val initial = Branch(s.members, if (late) listOf("unlessRace: the timer fires after an unless event cancelled it") else emptyList(), rules = s.rules.toMap())
+                val branches = asDeclared(options.flatMap { (optionIndex, _) -> run(initial, all.plans[optionIndex], line, reasons, 0).map { optionIndex to it } })
+                branches.filter { (optionIndex, _) -> !leaving || leaves(all.list[optionIndex], ring) }.map { (optionIndex, branch) ->
+                    reached(all.plans[optionIndex], branch)
+                    effect(s, branch, all.plans, optionIndex, consumer, trigger, kind, command, timerLabel, line, emptySet(), 0, leaving, caller)
+                }
             }
-            if (leaving && result.isEmpty()) blocked(consumer!!.command, ring, reasons)
-            return telling(result)
+            if (leaving && made.isEmpty()) blocked(consumer!!.command, ring, reasons)
+            return telling(made.map { put(it, base) })
         }
 
         private fun blocked(command: String, ring: Set<String>, reasons: Reasons) {
@@ -798,18 +826,16 @@ class ZflFlowExplorer(
         }
 
         /**
-         * The successor a [branch] of an outcome makes: the events of the runs that finished at this step (all of them unless a run
+         * What a [branch] of an outcome does: the events of the runs that finished at this step (all of them unless a run
          * stopped for its next row), and a continuation for the run that stopped. A command emits at the step of its own last row.
          */
-        private fun succeed(
-            baseState: St, from: St, branch: Branch, plans: List<Plan>, optionIndex: Int, consumer: SequenceConsumer?, trigger: String?,
+        private fun effect(
+            from: St, branch: Branch, plans: List<Plan>, optionIndex: Int, consumer: SequenceConsumer?, trigger: String?,
             kind: ZflStepKind, command: String?, timerLabel: String?, line: Int?, done: Set<Int>, firstOp: Int, leaving: Boolean, caller: String?,
-        ): Successor {
+        ): Effect {
             val plan = plans[optionIndex]
             val option = plan.option
-            val builder = Builder(baseState)
-            builder.members.indices.forEach { builder.members[it] = branch.members[it] }
-            if (semantics.ruleChoice == RuleChoice.PER_TRACE) builder.rules += branch.rules
+            val rules = if (semantics.ruleChoice == RuleChoice.PER_TRACE) (from.rules.toMap() + branch.rules).toList().sortedBy { it.first } else from.rules
             val pause = branch.pause
             val fork = pause?.let { if (it.member == null) it.op + 1 to it.owner else plan.forkAfter(it.op) }
             // the first of the outcomes that agree so far stands for all of them
@@ -820,16 +846,12 @@ class ZflFlowExplorer(
             val (held, finishing) = finishing(plan, branch).filter { it !in done }.partition { pause?.member != null && undoable(it) }
             // the response of a command that an async call runs goes nowhere (spec:dsl-kotlin/flow-explorer#fx-b3)
             val events = if (option.runs.isEmpty()) option.events else eventsOf(option, finishing, answers = caller == null)
-            if (pause != null) {
-                builder.conts += Cont(
+            val cont = pause?.let {
+                Cont(
                     pause.member, option.runs[pause.owner].command, consumer, trigger, shared, pause.op, pause.owner, fork, line, pause.used, branch.silent, branch.muted, branch.noops,
                     done + finishing, branch.reads, leaving, caller, (branch.before + branch.changes).filter { undoable(it.run) }, held.toSet(),
                 )
             }
-            armAt(builder)
-            emit(builder, events, baseState.timers)
-            finishing.filter { option.runs[it].noop == null }.forEach { send(builder, option.runs[it]) }
-            val state = builder.build()
             consumer?.let { ranConsumers += it.id }
             val unconsumed = finishing.flatMap { unconsumedEvents(option.runs[it].command, option.runs[it].events, lineOfRun(it, option, line)) }
             val found = branch.found + calleeFindings(option, branch) + unconsumed
@@ -838,10 +860,10 @@ class ZflFlowExplorer(
             val ran = (resumed + started).distinct().filter { !skipped(it, option, branch) }.map { option.runs[it] }
             val idRuns = if (pause == null && firstOp == 0 && branch.noops.isEmpty() && branch.muted.isEmpty() && branch.silent.none { option.callers.getOrNull(it) != null }) option.runs else finishing.map { option.runs[it] }
             val step = step(
-                kind, command, timerLabel, if (kind == ZflStepKind.CONTINUATION) null else trigger, line, events, branch, from, state, ran, idRuns, consumer?.policy?.takeIf { caller == null }, found,
+                kind, command, timerLabel, if (kind == ZflStepKind.CONTINUATION) null else trigger, line, events, branch, from.members, branch.members, ran, idRuns, consumer?.policy?.takeIf { caller == null }, found,
                 if (0 in branch.noops) option.runs[0].noop else null, caller,
             )
-            return Successor(state, step, step.signature(), command?.let { ZflStepChoice(it, shared, plans[shared].text) })
+            return Effect(branch.members, rules, cont, events, finishing.map { option.runs[it] }.filter { it.noop == null }, step, step.signature(), command?.let { ZflStepChoice(it, shared, plans[shared].text) })
         }
 
         private val undoings = HashMap<List<Any?>, Set<Int>>()
@@ -878,8 +900,7 @@ class ZflFlowExplorer(
          */
         private fun continuation(s: St, cont: Cont, reasons: Reasons): List<Successor> {
             val base = Builder(s)
-            base.conts.remove(cont)
-            val baseState = base.build()
+            base.conts -= cont
             val consumer = cont.consumer ?: return emptyList()
             val plans = outcomesOf(consumer, cont.trigger, reasons).plans
             val ring = if (cont.leaving) cycleOf(consumer.command) else emptySet()
@@ -888,7 +909,7 @@ class ZflFlowExplorer(
             }
             val started = plans[cont.option].ops.take(cont.op + 1).filterIsInstance<OutcomeOp.Enter>().map { it.run }.toSet()
             val initial = Branch(
-                s.members, emptyList(), cont.silent, muted = cont.muted, noops = cont.noops, rules = base.rules, reads = cont.reads, entered = started, before = cont.changes, held = cont.held,
+                s.members, emptyList(), cont.silent, muted = cont.muted, noops = cont.noops, rules = s.rules.toMap(), reads = cont.reads, entered = started, before = cont.changes, held = cont.held,
             )
             fun go(unanswered: Boolean) = asDeclared(open.flatMap { index ->
                 val plan = plans[index]
@@ -896,15 +917,17 @@ class ZflFlowExplorer(
                 branches.map { if (unanswered) it.copy(unanswered = it.silent - cont.silent) else it }.flatMap { run(it, plan, cont.line, reasons, cont.op + 1) }.map { index to it }
             }).map { (index, branch) ->
                 reached(plans[index], branch)
-                succeed(
-                    baseState, s, branch, plans, index, consumer, cont.trigger, ZflStepKind.CONTINUATION, cont.command, null, cont.line, cont.done, cont.op + 1,
+                effect(
+                    s, branch, plans, index, consumer, cont.trigger, ZflStepKind.CONTINUATION, cont.command, null, cont.line, cont.done, cont.op + 1,
                     cont.leaving, cont.caller,
                 )
             }
             // a caller that moved its member for the answer it expected, when a later row of the command called does nothing, emits nothing
-            val result = go(unanswered = false).ifEmpty { if (cont.leaving) emptyList() else go(unanswered = true) }
-            if (cont.leaving && result.isEmpty()) blocked(consumer.command, ring, reasons)
-            return telling(result)
+            val made = effects.getOrPut(EffectKey(s.members, s.rules, Action.Continue(cont), false, cont.leaving)) {
+                go(unanswered = false).ifEmpty { if (cont.leaving) emptyList() else go(unanswered = true) }
+            }
+            if (cont.leaving && made.isEmpty()) blocked(consumer.command, ring, reasons)
+            return telling(made.map { put(it, base) })
         }
 
         /**
@@ -949,7 +972,14 @@ class ZflFlowExplorer(
             option.events.none { event -> runner.consumersOf(event).any { it.command in ring } } && option.runs.drop(1).none { it.command in ring } &&
                 option.runs.none { run -> run.asyncCalls.any { it.action in ring } }
 
-        private fun ZflExploredStep.signature() = listOf(kind, command, timer, trigger, emits, assumed, outcomes, diff, flowNodes, noop, reads, join).joinToString("|")
+        /** What tells two steps between the same states apart. */
+        private class Signature(private val parts: List<Any?>) {
+            private val hash = parts.hashCode()
+            override fun hashCode() = hash
+            override fun equals(other: Any?) = this === other || other is Signature && hash == other.hash && parts == other.parts
+        }
+
+        private fun ZflExploredStep.signature() = Signature(listOf(kind, command, timer, trigger, emits, assumed, outcomes, diff, flowNodes, noop, reads, join))
 
         /**
          * The runs of a step that did their work and emit: not silent, not [skipped], and not undone by a `noop` that called them.
@@ -1018,10 +1048,10 @@ class ZflFlowExplorer(
 
         private fun step(
             kind: ZflStepKind, command: String?, timer: String?, trigger: String?, line: Int?, emits: List<String>, branch: Branch,
-            from: St, to: St, runs: List<SequenceRun>, emittedRuns: List<SequenceRun>, policy: ZflPolicy?, found: List<ZflStepFinding>, noop: SequenceNoop?, caller: String?,
+            from: List<List<String>>, to: List<List<String>>, runs: List<SequenceRun>, emittedRuns: List<SequenceRun>, policy: ZflPolicy?, found: List<ZflStepFinding>, noop: SequenceNoop?, caller: String?,
         ): ZflExploredStep {
-            val diff = names.indices.filter { from.members[it] != to.members[it] }
-                .associate { names[it] to render(from.members[it], tracked[it]) + "→" + render(to.members[it], tracked[it]) }
+            val diff = names.indices.filter { from[it] != to[it] }
+                .associate { names[it] to render(from[it], tracked[it]) + "→" + render(to[it], tracked[it]) }
             val (nodes, edges) = flowIds(command, trigger, runs, emittedRuns, policy, caller)
             val (outcomes, assumptions) = branch.assumed.distinct().partition { it.startsWith(OUTCOME_NOTE) }
             return ZflExploredStep(
@@ -1151,12 +1181,13 @@ class ZflFlowExplorer(
             return callSteps(option.runs[caller].command).firstOrNull { it.action == option.runs[index].command }?.line ?: lineOfCommand(option.runs[caller].command)
         }
 
-        private fun callSteps(command: String): List<ZflCallStep> {
+        private val callStepsOf = mutableMapOf<String, List<ZflCallStep>>()
+
+        private fun callSteps(command: String): List<ZflCallStep> = callStepsOf.getOrPut(command) {
             fun scan(steps: List<ZflActionStep>): List<ZflCallStep> = steps.filterIsInstance<ZflCallStep>().flatMap { call ->
                 listOf(call) + call.handlers.flatMap { handler -> handler.chainedCall?.let { scan(listOf(it)) }.orEmpty() }
             }
-            val flowCommand = flow.commands.firstOrNull { it.name == command } ?: return emptyList()
-            return scan(flowCommand.steps) + flowCommand.occurrences.flatMap { scan(it.steps) }
+            flow.commands.firstOrNull { it.name == command }?.let { found -> scan(found.steps) + found.occurrences.flatMap { scan(it.steps) } }.orEmpty()
         }
 
         private fun markRan(index: Int, run: SequenceRun, option: SequenceRunOutcome) {
@@ -1439,21 +1470,27 @@ class ZflFlowExplorer(
 
         /** [before] are the timers as the step found them: one the step itself arms and cancels was never scheduled, so it cannot fire late. */
         private fun emit(builder: Builder, events: List<String>, before: List<Int>) {
+            if (events.isEmpty()) return
             // the timers are decided on the whole set of events of the step, so an event that disarms one does so in any order
-            val all = events.toSet()
-            timerDefs.forEachIndexed { i, timer ->
-                val disarms = timer.unless.any { it in all }
-                if (builder.timers[i] == 0 && timer.after in all) builder.timers[i] = if (disarms) 2 else 1
-                else if (builder.timers[i] == 1 && disarms) builder.timers[i] = if (semantics.unlessRace && before[i] == 1) 3 else 2
+            builder.timers = builder.timers.mapIndexed { i, now ->
+                val timer = timerDefs[i]
+                val disarms = timer.unless.any { it in events }
+                if (now == 0 && timer.after in events) if (disarms) 2 else 1
+                else if (now == 1 && disarms) if (semantics.unlessRace && before[i] == 1) 3 else 2
+                else now
             }
-            events.forEach { event ->
-                if (event in endEvents) builder.ends += event
-                consumersOf(event).forEach { consumer ->
-                    // spec:dsl-kotlin/flow-explorer#fx-a4: whether an event of a join also runs the `when`s that name it alone
-                    if (!semantics.joinEventAlsoSingle && event in joinEvents && joins.none { it.id == consumer.id }) return@forEach
-                    repeat(copies) { builder.pending += Pend(event, consumer.id) }
-                }
-            }
+            val ends = events.filter { it in endEvents && it !in builder.ends }
+            if (ends.isNotEmpty()) builder.ends = (builder.ends + ends.distinct()).sorted()
+            builder.send(events.flatMap(::deliveriesOf))
+        }
+
+        private val deliveries = mutableMapOf<String, List<Pend>>()
+
+        /** What an [event] leaves pending: a delivery to each of its consumers. */
+        private fun deliveriesOf(event: String): List<Pend> = deliveries.getOrPut(event) {
+            // spec:dsl-kotlin/flow-explorer#fx-a4: whether an event of a join also runs the `when`s that name it alone
+            consumersOf(event).filter { consumer -> semantics.joinEventAlsoSingle || event !in joinEvents || joins.any { it.id == consumer.id } }
+                .flatMap { consumer -> List(copies) { Pend(event, consumer.id) } }
         }
 
         /** How many times a message is delivered (spec:dsl-kotlin/flow-explorer#fx-s2), events and async calls alike. */
@@ -1463,14 +1500,15 @@ class ZflFlowExplorer(
         private fun send(builder: Builder, run: SequenceRun) = run.asyncCalls.forEach { call ->
             val called = runner.calledConsumer(call.action) ?: return@forEach
             known[called.id] = called
-            repeat(copies) { builder.pending += Pend(null, called.id, run.command, call.line) }
+            builder.send(List(copies) { Pend(null, called.id, run.command, call.line) })
         }
 
         /** A `timer at Aggregate.field` is armed once the member holding the field exists, and never again (spec:dsl-kotlin/flow-explorer#fx-g7). */
         private fun armAt(builder: Builder) {
-            timerDefs.forEachIndexed { i, timer ->
-                val index = timer.at?.substringBefore('.')?.let { indexOf[it] } ?: return@forEachIndexed
-                if (builder.timers[i] == 0 && builder.members[index].any { it != NONE }) builder.timers[i] = 1
+            if (timerDefs.none { it.at != null }) return
+            builder.timers = builder.timers.mapIndexed { i, now ->
+                val index = timerDefs[i].at?.substringBefore('.')?.let { indexOf[it] }
+                if (now == 0 && index != null && builder.members[index].any { it != NONE }) 1 else now
             }
         }
 
