@@ -259,7 +259,9 @@ class ZflFlowExplorer(
          * (spec:dsl-kotlin/flow-explorer#fx-s17; no [member]). It keeps the outcome and the operation [op] of its [Plan] that stopped.
          * [fork] is the operation, and the run it is of, up to where the outcomes that agree with this one are all still possible:
          * a condition not evaluated yet, or the end of the read. [silent] and [noops] are the runs that did nothing, [muted] the ones that only answered, [done] the ones
-         * that already emitted their events (each command emits at the step of its own last row).
+         * that already emitted their events (each command emits at the step of its own last row). [found] is, for each run not finished that
+         * a `noop` or a row that does not apply may still undo, the members it changed so far as it found them, by index
+         * (spec:dsl-kotlin/flow-explorer#fx-r16).
          */
         private class Cont(
             val member: Int?, val command: String, val consumer: SequenceConsumer?, val trigger: String?, val option: Int, val op: Int, val owner: Int,
@@ -267,10 +269,11 @@ class ZflFlowExplorer(
             val reads: Map<Pair<Int, Int>, List<String>?>, val leaving: Boolean,
             /** The command whose `async call` runs this one, if one does. */
             val caller: String?,
+            val found: Map<Int, Map<Int, List<String>>>,
         ) {
             /** What tells two continuations apart, built once: a state key and the order of continuations use it for every successor. */
             val key: String = "$member:$command:${consumer?.id}:$trigger:$option:$op:$owner:$fork:$line:$used:${silent.sorted()}:${muted.sorted()}:${noops.sorted()}:${done.sorted()}:" +
-                reads.entries.sortedWith(compareBy({ it.key.first }, { it.key.second })).joinToString(",") { "${it.key}=${it.value}" } + ":$leaving:$caller"
+                reads.entries.sortedWith(compareBy({ it.key.first }, { it.key.second })).joinToString(",") { "${it.key}=${it.value}" } + ":$leaving:$caller" + (if (found.isEmpty()) "" else ":$found")
             override fun equals(other: Any?) = other is Cont && other.key == key
             override fun hashCode() = key.hashCode()
         }
@@ -751,16 +754,19 @@ class ZflFlowExplorer(
             builder.members.indices.forEach { builder.members[it] = branch.members[it] }
             if (semantics.ruleChoice == RuleChoice.PER_TRACE) builder.rules += branch.rules
             val pause = branch.pause
-            val finishing = finishing(plan, branch).filter { it !in done }
+            val fork = pause?.let { if (it.member == null) it.op + 1 to it.owner else plan.forkAfter(it.op) }
+            // the first of the outcomes that agree so far stands for all of them
+            val shared = if (fork == null) optionIndex else plan.prefix(fork).let { prefix -> plans.indexOfFirst { it.prefix(fork) == prefix } }
+            val undoable = if (pause == null) Undoable.NOTHING else undoable(plans, shared, consumer, trigger, pause, fork)
+            // what a `noop` may still undo has not happened yet: its events wait for the end of the command (after a stale read they do not)
+            val withheld = if (pause?.member == null) emptySet() else option.runs.indices.filter { run -> undoable.byNoop.any { isUnder(run, it, option) && !isForeign(run, it, option) } }.toSet()
+            val finishing = finishing(plan, branch).filter { it !in done && it !in withheld }
             // the response of a command that an async call runs goes nowhere (spec:dsl-kotlin/flow-explorer#fx-b3)
             val events = if (option.runs.isEmpty()) option.events else eventsOf(option, finishing, answers = caller == null)
             if (pause != null) {
-                val fork = if (pause.member == null) pause.op + 1 to pause.owner else plan.forkAfter(pause.op)
-                // the first of the outcomes that agree so far stands for all of them
-                val shared = if (fork == null) optionIndex else plan.prefix(fork).let { prefix -> plans.indexOfFirst { it.prefix(fork) == prefix } }
                 builder.conts += Cont(
                     pause.member, option.runs[pause.owner].command, consumer, trigger, shared, pause.op, pause.owner, fork, line, pause.used, branch.silent, branch.muted, branch.noops,
-                    done + finishing, branch.reads, leaving, caller,
+                    done + finishing, branch.reads, leaving, caller, undoable.runs.associateWith { run -> changedSince(branch, run, option) }.filterValues { it.isNotEmpty() },
                 )
             }
             armAt(builder)
@@ -779,6 +785,36 @@ class ZflFlowExplorer(
                 if (0 in branch.noops) option.runs[0].noop else null, caller,
             )
             return Successor(state, step, step.signature())
+        }
+
+        /** The runs that go on after a [Pause] and may still be undone: [byNoop] by a `noop` of theirs, or, in [runs] too, by finding no row that applies. */
+        private class Undoable(val byNoop: Set<Int>, val runs: Set<Int>) {
+            companion object {
+                val NOTHING = Undoable(emptySet(), emptySet())
+            }
+        }
+
+        private val undoables = HashMap<List<Any?>, Undoable>()
+
+        private fun undoable(plans: List<Plan>, shared: Int, consumer: SequenceConsumer?, trigger: String?, pause: Pause, fork: Pair<Int, Int>?): Undoable =
+            undoables.getOrPut(listOf(consumer?.id, trigger, shared, pause.op, fork)) {
+                val possible = if (fork == null) listOf(plans[shared]) else plans[shared].prefix(fork).let { prefix -> plans.filter { it.prefix(fork) == prefix } }
+                val byNoop = mutableSetOf<Int>()
+                val byRows = mutableSetOf<Int>()
+                possible.forEach { plan ->
+                    fun open(run: Int) = run == pause.owner || isUnder(pause.owner, run, plan.option)
+                    plan.ops.drop(pause.op + 1).filter { open(it.run) }.forEach { op ->
+                        if (op is OutcomeOp.Move && lifecycles.transitions(plan.option.runs[op.run].command) != null) byRows += op.run
+                        if (op is OutcomeOp.Mark && (op.mark as? SequenceDecision)?.let { it.holds && it.noop != null } == true) byNoop += op.run
+                    }
+                }
+                Undoable(byNoop, byNoop + byRows)
+            }
+
+        /** The members of the bounded context of the run [run] that changed since it started, as it found them. */
+        private fun changedSince(branch: Branch, run: Int, option: SequenceRunOutcome): Map<Int, List<String>> {
+            val before = undone(branch, run, option)
+            return names.indices.filter { before[it] != branch.members[it] }.associateWith { before[it] }
         }
 
         /**
@@ -810,7 +846,10 @@ class ZflFlowExplorer(
             val open = if (cont.fork == null) listOf(cont.option) else plans[cont.option].prefix(cont.fork).let { prefix ->
                 plans.indices.filter { plans[it].prefix(cont.fork) == prefix && (ring.isEmpty() || leaves(plans[it].option, ring)) }
             }
-            val initial = Branch(s.members, emptyList(), cont.silent, muted = cont.muted, noops = cont.noops, rules = base.rules, reads = cont.reads)
+            // what each run that had started found: the members as they are now, as other steps may have changed them, but the ones it changed itself
+            val started = plans[cont.option].ops.take(cont.op + 1).filterIsInstance<OutcomeOp.Enter>()
+            val entered = started.associate { (run) -> run to (cont.found[run]?.let { found -> s.members.mapIndexed { index, states -> found[index] ?: states } } ?: s.members) }
+            val initial = Branch(s.members, emptyList(), cont.silent, muted = cont.muted, noops = cont.noops, rules = base.rules, reads = cont.reads, entered = entered)
             fun go(unanswered: Boolean) = asDeclared(open.flatMap { index ->
                 val plan = plans[index]
                 val branches = if (cont.member == null) listOf(initial) else nextRow(s, cont, cont.member, plan.option, initial)

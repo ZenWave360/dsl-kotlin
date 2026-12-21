@@ -546,6 +546,116 @@ class ZflNoopExplorerTest {
         assertTrue(nodes.all { it.jsonObject["members"]!!.jsonObject.keys.toList() == listOf("Reservation", "Payment") })
     }
 
+    // ---- a noop after a step that ended (spec:dsl-kotlin/flow-explorer#fx-r16, FX-D15: it undoes its own bounded context)
+
+    private val slowZdl = """
+        @aggregate
+        @lifecycle(field: status, initial: RESERVED)
+        entity Reservation { orderId String required unique  status ReservationStatus }
+        enum ReservationStatus { RESERVED, RELEASING, RELEASED }
+        @aggregate
+        @lifecycle(field: status, initial: FREE)
+        entity Shelf { orderId String required unique  status ShelfStatus }
+        enum ShelfStatus { FREE, USED }
+        input StockInput { orderId String }
+        service StockService for (Reservation) {
+            @transition(from: RESERVED, to: RELEASING)
+            @transition(from: RELEASING, to: RELEASED)
+            slow(StockInput) Reservation
+            @transition(from: RESERVED, to: RELEASED)
+            release(StockInput) Reservation
+        }
+        service ShelfService for (Shelf) {
+            @transition(from: FREE, to: USED)
+            use(StockInput) Shelf
+        }
+    """
+
+    private fun slow(lines: String, semantics: Semantics = Semantics(), more: String = "", enabled: Set<String> = emptySet()): ZflStartExploration {
+        val zfl = """
+            systems {
+                Stock { service StockService { commands: go, slow, release } service ShelfService { commands: use } }
+                Pay { service PayService { commands: pay, getPayment } }
+            }
+            flow F {
+                view V by Reservation.orderId { Reservation Shelf.orderId Payment.orderId }
+                start Go { orderId String }
+                when Go do go {
+                    service Stock.StockService
+                    $lines
+                    emits Done
+                }
+                do slow {
+                    service Stock.StockService
+                    emits Slowed
+                }
+                do release {
+                    service Stock.StockService
+                    emits Freed
+                }
+                do use {
+                    service Stock.ShelfService
+                    emits Used
+                }
+                do pay {
+                    service Pay.PayService
+                    emits Paid
+                }
+                do getPayment { service Pay.PayService }
+                $more
+                end { done: Done freed: Freed, Slowed, Used paid: Paid }
+            }
+        """
+        return ZflFlowExplorer(semantics, enabled = enabled).explore(parse(zfl), mapOf("Stock" to ZdlParser().parseModel(slowZdl), "Pay" to ZdlParser().parseModel(payZdl)))
+            .starts.single().also(::hasNoDeadEnd)
+    }
+
+    @Test
+    fun aNoopUndoesWhatItsCommandDidInTheStepsBeforeToo() {
+        // slow goes RESERVED, RELEASING, RELEASED in two steps, and then the noop takes both back
+        val start = slow("call slow\non { Reservation: RELEASED } noop(\"late\")")
+        assertEquals(listOf("RESERVED", "RELEASING", "RESERVED"), start.states.map { it.members.getValue("Reservation") })
+        val noop = start.steps.single { it.noop != null }
+        assertEquals(mapOf("Reservation" to "RELEASING→RESERVED"), noop.diff)
+        assertEquals(emptyList(), start.steps.flatMap { it.emits })
+        // where the condition does not hold it goes on as before
+        val goesOn = slow("call slow\non { Reservation: RESERVED } noop")
+        assertEquals("RELEASED", goesOn.atRest.single().members["Reservation"])
+        assertEquals(setOf("Slowed", "Done"), goesOn.steps.flatMap { it.emits }.toSet())
+    }
+
+    @Test
+    fun aNoopUndoesACallThatEndedBeforeTheOneWithSeveralRowsAndItsEvents() {
+        val start = slow("call use\ncall pay\ncall slow\non { Reservation: RELEASED } noop")
+        val rest = start.atRest.single()
+        // the call to another bounded context stays, with its event
+        assertEquals(mapOf("Reservation" to "RESERVED", "Shelf" to "FREE", "Payment" to "STARTED"), rest.members)
+        assertEquals(listOf("Paid"), start.steps.flatMap { it.emits })
+        val kept = slow("call use\ncall slow\non { Reservation: RESERVED } noop")
+        assertEquals("USED", kept.atRest.single().members["Shelf"])
+        assertEquals(setOf("Used", "Slowed", "Done"), kept.steps.flatMap { it.emits }.toSet())
+    }
+
+    @Test
+    fun aNoopLeavesWhatOtherStepsChangedSinceItsCommandStarted() {
+        val start = slow("call slow\non { Reservation: RELEASED } noop", more = "when Go do use2 {\nservice Stock.StockService\ncall use\n}")
+        assertEquals(setOf("USED"), start.atRest.map { it.members.getValue("Shelf") }.toSet())
+        assertEquals(setOf("RESERVED"), start.atRest.map { it.members.getValue("Reservation") }.toSet())
+    }
+
+    @Test
+    fun aNoopAfterAStaleReadUndoesTheCallsToItsOwnContext() {
+        val stale = Semantics(crossContextRead = CrossContextRead.STALE)
+        // after the read
+        val after = slow("call getPayment returns Payment\ncall release\non { Reservation: RELEASED } noop", stale)
+        assertEquals(listOf("RESERVED"), after.atRest.map { it.members.getValue("Reservation") })
+        assertEquals(emptyList(), after.steps.flatMap { it.emits })
+        // before it
+        val before = slow("call release\ncall getPayment returns Payment\non { Payment: none } noop", stale)
+        assertEquals(listOf("RESERVED"), before.atRest.map { it.members.getValue("Reservation") })
+        assertEquals(emptyMap(), slow("call getPayment returns Payment\non { Payment: none } noop", stale).steps.last().diff)
+    }
+
     @Test
     fun theNoopOfAnOnLineCrossesItsNodeOfTheGraph() {
         val start = run(flow("call getPayment\non Found noop(\"found\")\non Lost noop(\"lost\")\non rules(r) noop(\"rule\")", getPayment = "response Found\nresponse Lost").replace("start Go", "rules { r \"a rule\" }\nstart Go"))
