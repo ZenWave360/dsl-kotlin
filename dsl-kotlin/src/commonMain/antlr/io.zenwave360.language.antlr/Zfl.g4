@@ -206,11 +206,16 @@ flow_do_body: flow_do_statement*;
 flow_do_statement: flow_do_service | flow_do_call | flow_do_on | flow_do_signal | flow_do_noop;
 flow_do_service: SERVICE flow_service_path;
 // `returns` is contextual: an ID the listener checks, so it stays usable as a name
-flow_do_call: ASYNC? CALL flow_command_name flow_call_returns?;
+flow_do_call: ASYNC? CALL (flow_command_name | flow_qualified_command) flow_call_returns?;
+// a command of a system's ZDL that the flow does not declare: `System.Service.command`
+flow_qualified_command: flow_qualified_system DOT flow_qualified_service DOT flow_qualified_name;
+flow_qualified_system: ID;
+flow_qualified_service: ID;
+flow_qualified_name: ID;
 flow_call_returns: flow_call_returns_keyword flow_view_aggregate;
 flow_call_returns_keyword: ID;
 // `on` takes events, a state condition `{ Member: STATE }` or `rules(name)`
-flow_do_on: annotations ON (flow_event_list | flow_condition | flow_on_rules) (CALL flow_command_name | flow_signal_body | flow_noop);
+flow_do_on: annotations ON (flow_event_list | flow_condition | flow_on_rules) (CALL (flow_command_name | flow_qualified_command) | flow_signal_body | flow_noop);
 flow_do_signal: annotations flow_signal_body;
 flow_do_noop: annotations flow_noop;
 // `noop` and `not` are contextual words, as `view` and `timer`

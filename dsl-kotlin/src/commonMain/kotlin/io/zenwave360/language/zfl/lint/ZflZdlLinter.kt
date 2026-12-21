@@ -5,6 +5,7 @@ import io.zenwave360.language.zdl.ZdlModel
 import io.zenwave360.language.zdl.statemachine.ZdlStateMachines
 import io.zenwave360.language.zfl.semantic.Severity
 import io.zenwave360.language.zfl.semantic.ZflCallStep
+import io.zenwave360.language.zfl.semantic.ZflCallTarget
 import io.zenwave360.language.zfl.semantic.ZflCommand
 import io.zenwave360.language.zfl.semantic.ZflCondition
 import io.zenwave360.language.zfl.semantic.ZflEndVariant
@@ -14,6 +15,7 @@ import io.zenwave360.language.zfl.semantic.ZflSemanticDiagnostic
 import io.zenwave360.language.zfl.semantic.ZflSemanticModel
 import io.zenwave360.language.zfl.semantic.ZflSignalStep
 import io.zenwave360.language.zfl.semantic.ZflView
+import io.zenwave360.language.zfl.semantic.calls
 import io.zenwave360.language.zfl.walk.ZflFlowWalk
 import io.zenwave360.language.zfl.walk.ZflLifecycleWalker
 import io.zenwave360.language.zfl.walk.zflWalkDiagnostics
@@ -33,7 +35,7 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
 
     fun check(model: ZflSemanticModel, zdls: Map<String, ZdlModel>): ZflZdlLintResult {
         val result = mutableListOf<ZflSemanticDiagnostic>()
-        val usedSystems = model.systems.keys + model.flows.flatMap { flow -> flow.commands.mapNotNull { it.system } }
+        val usedSystems = model.systems.keys + model.flows.flatMap { flow -> flow.commands.mapNotNull { it.system } + flow.commands.flatMap { it.calls() }.mapNotNull { it.target?.system } }
         usedSystems.filterNot(zdls::containsKey).distinct().forEach {
             result += ZflSemanticDiagnostic("System '$it' has no ZDL: its aggregates, events and commands are not checked.", Severity.INFO, null)
         }
@@ -55,6 +57,7 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
             checkTimers()
             checkEndStates()
             checkConditions()
+            checkQualifiedCalls()
             return result
         }
 
@@ -242,11 +245,24 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
             }
         }
 
+        /** spec:dsl-kotlin/zfl-language#zfl-x8: `call System.Service.command` names a method of the ZDL of the system. */
+        private fun checkQualifiedCalls() {
+            flow.commands.forEach { command ->
+                command.calls().forEach { call ->
+                    val target = call.target ?: return@forEach
+                    if (!zdl.has(target.system) || zdl.method(target) != null) return@forEach
+                    warn("'${command.name}' calls '${call.action}', but the ZDL of '${target.system}' has no service '${target.service}' with a method '${target.command}'.", command.sourceRef)
+                }
+            }
+        }
+
+        private fun methodOf(call: ZflCallStep): Map<*, *>? =
+            call.target?.let { zdl.method(it) } ?: if (call.target != null) null else zdl.method(flow.commands.firstOrNull { it.name == call.action }?.system, call.action)
+
         private fun checkReturns(call: ZflCallStep) {
             val returns = call.returns ?: return
             if (call.async) return
-            val command = flow.commands.firstOrNull { it.name == call.action }
-            val method = zdl.method(command?.system, call.action) ?: return
+            val method = methodOf(call) ?: return
             val type = method["returnType"] as? String
             when {
                 type == null -> warn("Call '${call.action}' returns '$returns', but its ZDL method returns nothing.", call.returnsRef)
@@ -285,6 +301,11 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
                 (model["services"] as? Map<*, *>).orEmpty().values
                     .firstNotNullOfOrNull { (((it as? Map<*, *>)?.get("methods")) as? Map<*, *>)?.get(command) as? Map<*, *> }
             }
+        }
+
+        fun method(target: ZflCallTarget): Map<*, *>? {
+            val service = (zdls[target.system]?.get("services") as? Map<*, *>)?.get(target.service) as? Map<*, *>
+            return (service?.get("methods") as? Map<*, *>)?.get(target.command) as? Map<*, *>
         }
 
         fun inputFields(system: String?, command: String): List<String>? {

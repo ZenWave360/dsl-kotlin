@@ -539,6 +539,7 @@ class ZflSemanticAnalyzer {
                         returns = stepModel.getStringOrNull("returns"),
                         returnsRef = stepModel.getStringOrNull("returnsLocation")?.let(sourceModel::sourceRef),
                         condition = toCondition(stepModel["condition"]),
+                        target = toTarget(stepModel),
                     )
                     pendingCall = pendingRootCall
                 }
@@ -585,7 +586,7 @@ class ZflSemanticAnalyzer {
                             )
                             return@forEach
                         }
-                        val chainedCall = stepModel.getStringOrNull("action")?.let { MutableCallStep(it, line = stepModel["line"] as? Int) }
+                        val chainedCall = stepModel.getStringOrNull("action")?.let { MutableCallStep(it, line = stepModel["line"] as? Int, target = toTarget(stepModel)) }
                         endOutcomes.forEach { endOutcome ->
                             call.handlers += MutableEndOutcomeHandler(
                                 endOutcome = endOutcome,
@@ -767,6 +768,9 @@ class ZflSemanticAnalyzer {
         )
     }
 
+    private fun toTarget(stepModel: Map<String, Any?>): ZflCallTarget? = stepModel.getMap("target").takeIf { it.isNotEmpty() }
+        ?.let { ZflCallTarget(it.getString("system"), it.getString("service"), it.getString("command")) }
+
     private fun flushPendingCall(call: MutableCallStep?, steps: MutableList<ZflActionStep>) {
         if (call != null) {
             steps += call.toStep()
@@ -846,11 +850,19 @@ class ZflSemanticAnalyzer {
         diagnostics: MutableList<ZflSemanticDiagnostic>,
     ) {
         val calledCommand = commands.find { it.name == call.action }
-        if (!call.async && call.action !in commandNames) {
+        val target = call.target
+        if (target == null && call.action !in commandNames) {
             diagnostics += ZflSemanticDiagnostic(
                 message = "Action '${command.name}' calls unknown action '${call.action}'.",
                 severity = Severity.ERROR,
                 sourceRef = sourceRefOf(flowName, command.name)
+            )
+        }
+        // spec:dsl-kotlin/zfl-language#zfl-x8 - `System.Service.command` is a command the flow does not declare
+        if (target != null && commands.any { it.name == target.command && it.system == target.system && (it.service == null || it.service == target.service) }) {
+            diagnostics += warning(
+                "Action '${command.name}' calls '${call.action}', which the flow declares: write 'call ${target.command}'.",
+                sourceRefOf(flowName, command.name),
             )
         }
         if (call.async && calledCommand != null && calledCommand.emits.isEmpty() && calledCommand.responses.isNotEmpty()) {
@@ -869,7 +881,7 @@ class ZflSemanticAnalyzer {
                     sourceRef = sourceRefOf(flowName, command.name)
                 )
             }
-            if (handler.action != null && handler.action !in commandNames) {
+            if (handler.action != null && handler.chainedCall?.target == null && handler.action !in commandNames) {
                 diagnostics += ZflSemanticDiagnostic(
                     message = "Action '${command.name}' handles endOutcome '${handler.endOutcome}' with unknown action '${handler.action}'.",
                     severity = Severity.ERROR,
@@ -983,9 +995,10 @@ class ZflSemanticAnalyzer {
         val returns: String? = null,
         val returnsRef: SourceRef? = null,
         val condition: ZflCondition? = null,
+        val target: ZflCallTarget? = null,
     ) {
         fun toStep(): ZflCallStep =
-            ZflCallStep(action, async, handlers.map { it.toHandler() }, sourceRef, line, returns, returnsRef, condition)
+            ZflCallStep(action, async, handlers.map { it.toHandler() }, sourceRef, line, returns, returnsRef, condition, target)
     }
 
     private data class MutableEndOutcomeHandler(

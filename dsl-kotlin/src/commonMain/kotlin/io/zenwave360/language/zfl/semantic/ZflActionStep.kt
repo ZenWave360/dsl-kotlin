@@ -30,7 +30,13 @@ data class ZflCallStep(
     val returnsRef: SourceRef? = null,
     /** `on { … } call X` (ZFL-X5): the call only happens when the condition holds. */
     val condition: ZflCondition? = null,
+    /** `call System.Service.command` (ZFL-X8): a command of a system's ZDL, [action] being the qualified name; null for one of the flow. */
+    val target: ZflCallTarget? = null,
 ) : ZflActionStep
+
+/** The command of a qualified call (ZFL-X8): the [system] as in `systems`, and the [service] and method of its ZDL. */
+@Serializable
+data class ZflCallTarget(val system: String, val service: String, val command: String)
 
 @Serializable
 @SerialName("signal")

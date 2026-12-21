@@ -160,7 +160,7 @@ class ZflFlowExplorer(
                 member.machine.states.filter { name to it !in reachedStates }.forEach {
                     add(zdlLine(system, "enums.${member.machine.enumName}.values.$it", member.machine.path), "$name state $it is never reached", "state:$name.$it", system)
                 }
-                member.machine.transitions.filter { !it.aggregate && it.path !in usedRows && flow.commands.any { c -> c.name == it.method } }.forEach {
+                member.machine.transitions.filter { !it.aggregate && it.path !in usedRows && lifecycles.runs(it, system) }.forEach {
                     add(zdlLine(system, it.path, member.machine.path), "$name: the @transition of ${it.method} from ${it.from.joinToString(", ").ifEmpty { NONE }} to ${it.to.joinToString(", ").ifEmpty { "(same)" }} is never taken", "row:${it.path}", system)
                 }
             }
@@ -1082,6 +1082,12 @@ class ZflFlowExplorer(
                     silent = if (silent) branch.silent + runIndex else branch.silent, found = branch.found + listOfNotNull(found),
                     pause = pending?.let { Pause(op, runIndex, index, it) },
                 )
+            // a command of another system that answers a failure: the state its `@failure` says, else the one it has (spec:dsl-kotlin/zfl-language#zfl-x8)
+            if (run.command in lifecycles.external && run.responses.isNotEmpty()) {
+                val failures = transitions.first().outcomes.filter { !it.success && it.error in run.responses }
+                fun failed(state: String) = failures.firstOrNull { it.to != null && (it.from == null || state in it.from) }
+                return listOf(with(current.map { failed(it)?.to ?: it }, current.mapNotNull { state -> failed(state)?.let { OUTCOME_NOTE + outcomeLabel(run.command, it) } }))
+            }
             fun outside(state: String, rows: List<ZdlTransition>): ZflStepFinding =
                 if (state == NONE && rows.none { it.creating }) ZflStepFinding(ZflExplorationChecks.E8, "${run.trigger ?: "a call"} runs ${run.command}, which leaves only ${rows.flatMap { it.from }.distinct().joinToString(", ")}, on $name that does not exist yet", line, name,
                     ZflStoryParts("${run.trigger ?: "a call"} runs ${run.command} on $name before it exists", "$name created first: ${run.command} leaves only ${rows.flatMap { it.from }.distinct().joinToString(", ")}"))
@@ -1242,7 +1248,7 @@ class ZflFlowExplorer(
         /** How many times a message is delivered (spec:dsl-kotlin/flow-explorer#fx-s2), events and async calls alike. */
         private val copies: Int get() = if (semantics.delivery == Delivery.AT_LEAST_ONCE) 2 else 1
 
-        /** The `async call`s of a run that finished; one to a command that is not in the flow leaves it. */
+        /** The `async call`s of a run that finished. One to a command the flow does not declare runs the rows of its ZDL. */
         private fun send(builder: Builder, run: SequenceRun) = run.asyncCalls.forEach { call ->
             val called = runner.calledConsumer(call.action) ?: return@forEach
             known[called.id] = called

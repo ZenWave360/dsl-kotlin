@@ -5,8 +5,12 @@ import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcome
 import io.zenwave360.language.zdl.statemachine.ZdlStateMachine
 import io.zenwave360.language.zdl.statemachine.ZdlStateMachines
 import io.zenwave360.language.zdl.statemachine.ZdlTransition
+import io.zenwave360.language.zfl.semantic.ZflCallTarget
+import io.zenwave360.language.zfl.semantic.ZflCommand
 import io.zenwave360.language.zfl.semantic.ZflFlow
 import io.zenwave360.language.zfl.semantic.ZflViewMember
+import io.zenwave360.language.zfl.semantic.calls
+import io.zenwave360.language.zfl.semantic.externalCalls
 
 /** A view member with a lifecycle. */
 internal class Tracked(val member: ZflViewMember, val machine: ZdlStateMachine)
@@ -23,6 +27,11 @@ internal class ZflLifecycles(val flow: ZflFlow, viewMembers: List<ZflViewMember>
         ordered.firstNotNullOfOrNull { ofZdl -> ofZdl.firstOrNull { it.entity == member.aggregate } }
             ?.let { member.aggregate to Tracked(member, it) }
     }.toMap()
+    /** The commands the flow calls and does not declare, with what a qualified one names (spec:dsl-kotlin/zfl-language#zfl-x8). */
+    val external: Map<String, ZflCallTarget?> = flow.externalCalls().associate { it.action to it.target }
+    /** The commands the flow runs, each with the command of the flow that declares or calls it. */
+    private val commands: List<Pair<String, ZflCommand>> = flow.commands.map { it.name to it } +
+        external.keys.mapNotNull { name -> flow.commands.firstOrNull { command -> command.calls().any { it.action == name } }?.let { name to it } }
     private val byCommand = mutableMapOf<String, Pair<Tracked, List<ZdlTransition>>?>()
 
     /** The member [command] changes and its transitions, from the ZDL of the command's system first; null if none. */
@@ -31,6 +40,11 @@ internal class ZflLifecycles(val flow: ZflFlow, viewMembers: List<ZflViewMember>
     }
 
     private fun machineOf(command: String): Pair<ZdlStateMachine, List<ZdlTransition>>? {
+        external[command]?.let { target ->
+            return machines[target.system].orEmpty().firstNotNullOfOrNull { machine ->
+                machine.transitions.filter { !it.aggregate && it.service == target.service && it.method == target.command }.takeIf { it.isNotEmpty() }?.let { machine to it }
+            }
+        }
         val system = flow.commands.firstOrNull { it.name == command }?.system
         val searched = listOfNotNull(system?.let(machines::get)) + ordered
         return searched.firstNotNullOfOrNull { ofZdl ->
@@ -45,17 +59,21 @@ internal class ZflLifecycles(val flow: ZflFlow, viewMembers: List<ZflViewMember>
      * without a `view` (spec:dsl-kotlin/flow-explorer#fx-s12, `implicitView=serviceAggregates`).
      */
     fun inferredMembers(): List<ZflViewMember> =
-        flow.commands.mapNotNull { command -> machineOf(command.name)?.let { (machine, _) -> machine.entity to command } }
+        commands.mapNotNull { (name, command) -> machineOf(name)?.let { (machine, _) -> machine.entity to command } }
             .distinctBy { it.first }.map { (entity, command) -> ZflViewMember(entity, sourceRef = command.sourceRef) }
 
     /** The system whose ZDL holds the state machine of [entity], the first by name as the lookups are. */
     fun systemOf(entity: String): String? = machines.entries.sortedBy { it.key }.firstOrNull { (_, ofZdl) -> ofZdl.any { it.entity == entity } }?.key
 
+    /** Whether the flow runs the rows of [transition]: it declares its command, or calls it by its qualified name. */
+    fun runs(transition: ZdlTransition, system: String?): Boolean = flow.commands.any { it.name == transition.method } ||
+        external.any { (name, target) -> if (target == null) name == transition.method else target.system == system && target.service == transition.service && target.command == transition.method }
+
     fun creates(command: String, aggregate: String): Boolean =
         transitions(command)?.let { (tracked, transitions) -> tracked.member.aggregate == aggregate && transitions.any { it.creating } } == true
 
     /** The members some command of the flow creates; the others exist from the start, at their lifecycle's `initial` (FX-S11). */
-    val created: Set<String> = members.keys.filter { aggregate -> flow.commands.any { creates(it.name, aggregate) } }.toSet()
+    val created: Set<String> = members.keys.filter { aggregate -> commands.any { (name, _) -> creates(name, aggregate) } }.toSet()
 }
 
 /**

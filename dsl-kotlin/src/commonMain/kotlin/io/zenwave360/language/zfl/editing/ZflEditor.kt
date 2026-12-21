@@ -684,7 +684,7 @@ private class FlowScan(
     }
 
     override fun enterFlow_do_call(ctx: AntlrParser.Flow_do_callContext) {
-        if (inFlow) reference(ctx.flow_command_name())
+        if (inFlow) ctx.flow_command_name()?.let { reference(it) }
     }
 
     override fun enterFlow_do_on(ctx: AntlrParser.Flow_do_onContext) {

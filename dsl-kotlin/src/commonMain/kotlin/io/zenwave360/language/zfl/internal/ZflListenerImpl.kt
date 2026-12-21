@@ -479,9 +479,22 @@ class ZflListenerImpl : ZflBaseListener() {
             .with("type", "call")
             .with("line", ctx.start?.line)
             .with("async", ctx.ASYNC() != null)
-            .with("action", getText(ctx.flow_command_name()))
+            .with("action", callName(ctx.flow_command_name(), ctx.flow_qualified_command()))
+            .with("target", callTarget(ctx.flow_qualified_command()))
             .with("returns", returns?.flow_view_aggregate()?.let { getText(it) })
             .with("returnsLocation", returns?.let { "$callPath.returns" }))
+    }
+
+    /** The command a call names: one of the flow, or `System.Service.command` (ZFL-X8). */
+    private fun callName(name: ZflParser.Flow_command_nameContext?, qualified: ZflParser.Flow_qualified_commandContext?): String? =
+        if (qualified == null) getText(name)
+        else listOf(qualified.flow_qualified_system(), qualified.flow_qualified_service(), qualified.flow_qualified_name()).joinToString(".") { it.text }
+
+    private fun callTarget(qualified: ZflParser.Flow_qualified_commandContext?): MutableMap<String, Any?>? = qualified?.let {
+        buildMap()
+            .with("system", it.flow_qualified_system().text)
+            .with("service", it.flow_qualified_service().text)
+            .with("command", it.flow_qualified_name().text)
     }
 
     /** A bare `noop`, or `noop("reason")`: the command changes nothing and emits nothing (ZFL-X5). */
@@ -562,7 +575,8 @@ class ZflListenerImpl : ZflBaseListener() {
         when {
             ctx.CALL() != null -> {
                 step["kind"] = "call"
-                step["action"] = getText(ctx.flow_command_name())
+                step["action"] = callName(ctx.flow_command_name(), ctx.flow_qualified_command())
+                step["target"] = callTarget(ctx.flow_qualified_command())
             }
             ctx.flow_noop() != null -> {
                 step["kind"] = "noop"
@@ -598,7 +612,8 @@ class ZflListenerImpl : ZflBaseListener() {
                 .with("type", "call")
                 .with("line", line)
                 .with("async", false)
-                .with("action", getText(ctx.flow_command_name()))
+                .with("action", callName(ctx.flow_command_name(), ctx.flow_qualified_command()))
+                .with("target", callTarget(ctx.flow_qualified_command()))
                 .with("returns", null)
                 .with("condition", condition))
             ctx.flow_noop() != null -> appendStep(action, buildMap()

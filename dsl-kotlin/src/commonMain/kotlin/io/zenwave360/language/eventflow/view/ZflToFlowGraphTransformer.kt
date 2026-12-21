@@ -55,7 +55,8 @@ class ZflToFlowGraphTransformer {
                 )
 
                 command.steps.filterIsInstance<ZflCallStep>().forEach { call ->
-                    if (flow.commands.none { it.name == call.action } && call.async) {
+                    ensureQualifiedNodes(nodeMap, command, call)
+                    if (call.target == null && flow.commands.none { it.name == call.action } && call.async) {
                         nodeMap[commandId(call.action)] = FlowGraphNode(
                             id = commandId(call.action),
                             type = FlowGraphNodeType.ACTION,
@@ -400,6 +401,21 @@ class ZflToFlowGraphTransformer {
                     )
                 )
             }
+    }
+
+    /** The command of `call System.Service.command` (ZFL-X8), which the flow does not declare, named as in its ZDL. */
+    private fun ensureQualifiedNodes(nodeMap: MutableMap<String, FlowGraphNode>, command: ZflCommand, call: ZflCallStep) {
+        call.target?.let { target ->
+            nodeMap[commandId(call.action)] = FlowGraphNode(
+                id = commandId(call.action),
+                type = FlowGraphNodeType.ACTION,
+                label = target.command,
+                system = target.system,
+                service = target.service,
+                sourceRef = command.sourceRef
+            )
+        }
+        call.handlers.forEach { handler -> handler.chainedCall?.let { ensureQualifiedNodes(nodeMap, command, it) } }
     }
 
     private fun connectOutcomeHandlers(

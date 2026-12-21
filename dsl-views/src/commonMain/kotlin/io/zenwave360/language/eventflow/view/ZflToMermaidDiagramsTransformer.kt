@@ -436,7 +436,8 @@ class ZflToMermaidDiagramsTransformer(
     /** A noop node is told apart by its id: two commands can have the same label. */
     private fun mermaidNodeId(node: FlowGraphNode): String =
         if (node.type == FlowGraphNodeType.NOOP) flowchartNodeId("noop", node.id.removePrefix("noop:").replace(':', '_'))
-        else flowchartNodeId(flowchartPrefix(node.type), node.label)
+        // a qualified call (ZFL-X8) is labelled with its command only, which another one may have too
+        else flowchartNodeId(flowchartPrefix(node.type), if (node.type == FlowGraphNodeType.ACTION) node.id.removePrefix("command:") else node.label)
 
     private fun flowchartOutcomeNodeId(commandName: String, outcome: String): String =
         flowchartNodeId("outcome", "${commandName}_$outcome")
