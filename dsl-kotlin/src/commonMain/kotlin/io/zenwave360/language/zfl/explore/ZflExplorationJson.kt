@@ -88,6 +88,7 @@ internal object ZflExplorationJson {
     private fun finding(finding: ZflExplorationFinding): JsonObject = buildJsonObject {
         put("check", finding.check)
         put("message", finding.message)
+        finding.story?.let { story -> putJsonObject("story") { put("what", story.what); put("how", story.how); put("expected", story.expected) } }
         finding.subject?.let { put("subject", it) }
         finding.system?.let { put("system", it) }
         finding.line?.let { putJsonObject("range") { put("line", it) } }
@@ -129,6 +130,24 @@ internal object ZflExplorationJson {
         }
         if (state.continuations.isNotEmpty()) putJsonArray("continuations") { state.continuations.forEach { add(it) } }
         putJsonArray("timers") { state.timers.forEach { add(it) } }
+        // the rest of the state, so that no two nodes look the same (spec:dsl-kotlin/flow-explorer#fx-r17)
+        if (state.spentTimers.isNotEmpty()) putJsonArray("spentTimers") { state.spentTimers.forEach { add(it) } }
+        if (state.cancelledTimers.isNotEmpty()) putJsonArray("cancelledTimers") { state.cancelledTimers.forEach { add(it) } }
+        if (state.retries.isNotEmpty()) putJsonObject("retries") { state.retries.forEach { (command, count) -> put(command, count) } }
+        if (state.chosen.isNotEmpty()) putJsonArray("chosen") {
+            state.chosen.forEach { add(buildJsonObject { put("command", it.command); put("option", it.option); put("outcome", it.outcome) }) }
+        }
+        if (state.rules.isNotEmpty()) put("rules", strings(state.rules))
+        if (state.joinCounts.isNotEmpty()) putJsonArray("joinCounts") {
+            state.joinCounts.forEach { join ->
+                add(buildJsonObject {
+                    put("command", join.command)
+                    join.line?.let { put("line", it) }
+                    putJsonArray("counts") { join.counts.forEach { add(it) } }
+                    put("fired", join.fired)
+                })
+            }
+        }
         putJsonArray("ends") { state.ends.forEach { add(it) } }
         put("atRest", state.atRest)
         put("expanded", state.expanded)
@@ -149,6 +168,10 @@ internal object ZflExplorationJson {
         step.noop?.let { put("noop", noop(it)) }
         if (step.reads.isNotEmpty()) put("reads", strings(step.reads))
         step.join?.let { put("join", it) }
+        // what a trace step carries (spec:dsl-kotlin/flow-explorer#fx-r17)
+        put("diff", strings(step.diff))
+        putJsonArray("flowNodes") { step.flowNodes.forEach { add(it) } }
+        putJsonArray("flowEdges") { step.flowEdges.forEach { add(it) } }
     }
 
     private fun noop(noop: ZflStepNoop): JsonObject = buildJsonObject {

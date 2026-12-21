@@ -477,7 +477,7 @@ class ZflFlowExplorerTest {
         val graph = exploration.starts.single().graphJson("OrderFlow", exploration.semantics)
         assertEquals(PARITY_RESULT, digest(result), "result of ${result.length} chars")
         assertEquals(PARITY_GRAPH, digest(graph), "graph of ${graph.length} chars")
-        // without the race of `unless`, the graph is the one this flow has always had
+        // without the race of `unless`, the graph is the one of FX-R5 and FX-R17 only
         val atomic = explore(flow(happy + timer, timerEnd), Semantics(delivery = Delivery.AT_LEAST_ONCE, unlessRace = false))
         assertEquals(PARITY_GRAPH_NO_RACE, digest(atomic.starts.single().graphJson("OrderFlow", exploration.semantics)))
     }
@@ -513,7 +513,7 @@ class ZflFlowExplorerTest {
 
     private companion object {
         const val PARITY_RESULT = "480df578"
-        const val PARITY_GRAPH = "a0673367"
-        const val PARITY_GRAPH_NO_RACE = "b9d306c8"
+        const val PARITY_GRAPH = "216b0b3f"
+        const val PARITY_GRAPH_NO_RACE = "b5bdf76e"
     }
 }

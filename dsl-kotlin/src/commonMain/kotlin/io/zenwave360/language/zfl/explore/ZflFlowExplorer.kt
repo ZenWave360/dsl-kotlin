@@ -152,7 +152,7 @@ class ZflFlowExplorer(
             }
             val found = mutableListOf<ZflExplorationFinding>()
             fun add(line: Int?, message: String, subject: String, system: String? = null) {
-                found += ZflExplorationFinding(ZflExplorationChecks.E6, message, line, emptyList(), subject, system)
+                found += ZflExplorationFinding(ZflExplorationChecks.E6, message, line, emptyList(), subject, system, ZflFindingStories.neverReached(message, subject))
             }
             tracked.forEach { member ->
                 val name = member.member.aggregate
@@ -459,6 +459,11 @@ class ZflFlowExplorer(
                     cancelledTimers = s.timers.withIndex().filter { it.value == 3 }.map { timerDefs[it.index].describe },
                     asyncCalls = s.pending.filter { it.event == null }.map { known.getValue(it.consumer).command },
                     halfJoins = joins.indices.mapNotNull { halfJoin(joins[it], s.joins[it]) },
+                    spentTimers = s.timers.withIndex().filter { it.value == 2 }.map { timerDefs[it.index].describe },
+                    retries = s.counts.filter { it.second > 0 }.toMap(),
+                    chosen = s.conts.map { chosen(it) },
+                    rules = s.rules.associate { it.first to if (it.second) "holds" else "does not hold" },
+                    joinCounts = joins.indices.mapNotNull { joinCount(joins[it], s.joins[it]) },
                 )
             }
             states.forEach { s -> names.indices.forEach { i -> s.members[i].forEach { reachedStates += names[i] to it } } }
@@ -475,7 +480,11 @@ class ZflFlowExplorer(
             val findings = raw.map { found ->
                 // a step finding shows the violating step: the shortest way to where it starts, then that step
                 val trace = found.step?.let { draft.traceTo(it.from) + ZflTraceStep(it.to, it) } ?: draft.traceTo(found.state)
-                ZflExplorationFinding(found.check, found.message + onRules[Triple(found.check, found.line, found.subject)].orEmpty(), found.line, trace, found.subject)
+                val onRule = onRules[Triple(found.check, found.line, found.subject)]
+                ZflExplorationFinding(
+                    found.check, found.message + onRule.orEmpty(), found.line, trace, found.subject,
+                    story = ZflFindingStories.tell(found.check, found.message, found.story, trace, onRule != null),
+                )
             }
             val result = when {
                 incomplete.isNotEmpty() -> ZflExplorationResult.INCOMPLETE
@@ -489,6 +498,19 @@ class ZflFlowExplorer(
             val judged = if (!checksRun) plain else plain.map { if (it.atRest) it.copy(verdict = if (it.id in bad) "bad" else "good") else it }
             return draft.copy(result = result, findings = findings, states = judged)
         }
+
+        private fun chosen(cont: Cont): ZflChosenOutcome {
+            val option = cont.consumer?.let { outcomes[it.id to cont.trigger]?.list?.getOrNull(cont.option) }
+            val text = option?.let { o ->
+                o.runs.joinToString(" → ") { run ->
+                    run.command + run.outcome?.let { " [$it]" }.orEmpty() + (run.events + run.responses).takeIf { it.isNotEmpty() }?.joinToString(", ", " (", ")").orEmpty()
+                }
+            }.orEmpty()
+            return ZflChosenOutcome(cont.command, cont.option, text)
+        }
+
+        private fun joinCount(join: SequenceConsumer, counts: List<Int>): ZflJoinCount? =
+            if (counts != FIRED && counts.all { it == 0 }) null else ZflJoinCount(join.command, join.policy?.sourceRef?.line, if (counts == FIRED) emptyList() else counts, counts == FIRED)
 
         private fun describe(cont: Cont, s: St): String =
             if (cont.member != null) "${cont.command} on ${names[cont.member]} (${render(s.members[cont.member], tracked[cont.member])})"
@@ -823,7 +845,8 @@ class ZflFlowExplorer(
             if (moved.all { it == null }) {
                 val shown = current.sorted().joinToString(" or ").ifEmpty { NONE }
                 val rest = transitions.filter { !it.creating && it.path !in cont.used }.flatMap { it.from }.distinct().joinToString(", ")
-                val found = ZflStepFinding(ZflExplorationChecks.E5, "the next row of ${run.command} found $name in $shown, outside every from: $rest", lineOfRun(cont.owner, option, cont.line), name)
+                val found = ZflStepFinding(ZflExplorationChecks.E5, "the next row of ${run.command} found $name in $shown, outside every from: $rest", lineOfRun(cont.owner, option, cont.line), name,
+                    ZflStoryParts("the next row of ${run.command} finds $name in $shown", "$name in one of $rest"))
                 return listOf(
                     initial.copy(
                         assumed = listOf("continuation: ${run.command} on $name in $shown; no row applies, no state change, its events are not emitted"),
@@ -1017,14 +1040,15 @@ class ZflFlowExplorer(
             val declared = callee.responses.toSet() + callee.emits.map { it.eventName } + callee.occurrences.flatMap { o -> o.responses.map { it.name } + o.emissions.map { it.eventName } }
             callSteps(option.runs[caller].command).filter { it.action == callee.name }.flatMap { call ->
                 call.handlers.filter { it.endOutcome !in declared }.map {
-                    ZflStepFinding(ZflExplorationChecks.E7, "${option.runs[caller].command} handles ${it.endOutcome}, which ${callee.name} does not declare", it.line ?: lineOfCommand(option.runs[caller].command), "on:${it.endOutcome}")
+                    ZflStepFinding(ZflExplorationChecks.E7, "${option.runs[caller].command} handles ${it.endOutcome}, which ${callee.name} does not declare", it.line ?: lineOfCommand(option.runs[caller].command), "on:${it.endOutcome}",
+                        ZflStoryParts("${option.runs[caller].command} waits for ${it.endOutcome} from ${callee.name}, which never answers it", "an on of a response ${callee.name} declares: ${declared.sorted().joinToString(", ")}"))
                 }
             }
         }
 
         private fun unconsumedEvents(command: String, events: List<String>, line: Int?): List<ZflStepFinding> = events.filter { event ->
             event !in endEvents && runner.consumersOf(event).isEmpty() && timerDefs.none { event in it.unless }
-        }.map { event -> ZflStepFinding(ZflExplorationChecks.E7, "$event is emitted and nothing consumes it", emitLine(command, event) ?: line, "emit:$event") }
+        }.map { event -> ZflStepFinding(ZflExplorationChecks.E7, "$event is emitted and nothing consumes it", emitLine(command, event) ?: line, "emit:$event", ZflStoryParts("$event is emitted by $command and nobody listens", "a `when $event`, or $event as an end")) }
 
         /** The line of the `emits` of [event] in [command], including the ones of an `on`. */
         private fun emitLine(command: String, event: String): Int? {
@@ -1057,8 +1081,10 @@ class ZflFlowExplorer(
                     pause = pending?.let { Pause(op, runIndex, index, it) },
                 )
             fun outside(state: String, rows: List<ZdlTransition>): ZflStepFinding =
-                if (state == NONE && rows.none { it.creating }) ZflStepFinding(ZflExplorationChecks.E8, "${run.trigger ?: "a call"} runs ${run.command}, which leaves only ${rows.flatMap { it.from }.distinct().joinToString(", ")}, on $name that does not exist yet", line, name)
-                else ZflStepFinding(ZflExplorationChecks.E5, "${run.command} reached while $name is $state, outside every from: ${rows.flatMap { if (it.creating) listOf(NONE) else it.from }.distinct().joinToString(", ")}", line, name)
+                if (state == NONE && rows.none { it.creating }) ZflStepFinding(ZflExplorationChecks.E8, "${run.trigger ?: "a call"} runs ${run.command}, which leaves only ${rows.flatMap { it.from }.distinct().joinToString(", ")}, on $name that does not exist yet", line, name,
+                    ZflStoryParts("${run.trigger ?: "a call"} runs ${run.command} on $name before it exists", "$name created first: ${run.command} leaves only ${rows.flatMap { it.from }.distinct().joinToString(", ")}"))
+                else ZflStepFinding(ZflExplorationChecks.E5, "${run.command} reached while $name is $state, outside every from: ${rows.flatMap { if (it.creating) listOf(NONE) else it.from }.distinct().joinToString(", ")}", line, name,
+                    ZflStoryParts("${run.command} runs while $name is $state", "$name in one of ${rows.flatMap { if (it.creating) listOf(NONE) else it.from }.distinct().joinToString(", ")}"))
 
             if (!member.member.many) {
                 val state = current.single()

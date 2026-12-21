@@ -3,6 +3,10 @@ package io.zenwave360.language.zfl.explore
 import io.zenwave360.language.zdl.ZdlParser
 import io.zenwave360.language.zfl.explore.ExplorerFixtures.lineOf
 import io.zenwave360.language.zfl.explore.ExplorerFixtures.parse
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -431,5 +435,43 @@ class ZflNoopExplorerTest {
         assertEquals(changed, Semantics.of(changed).differences())
         assertFailsWith<IllegalArgumentException> { Semantics.of(mapOf("unlessRace" to "maybe")) }
         assertFailsWith<IllegalArgumentException> { Semantics.of(mapOf("crossContextRead" to "fresh")) }
+    }
+
+    // ---- the state graph JSON (spec:dsl-kotlin/flow-explorer#fx-r17)
+
+    private fun graph(json: String) = Json.parseToJsonElement(json).jsonObject
+
+    @Test
+    fun everyEdgeOfTheGraphCarriesWhatATraceStepCarriesAndNoNodeLooksLikeAnother() {
+        val start = run(flow(readsPayment))
+        val graph = graph(start.graphJson("F"))
+        val edges = graph["edges"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(start.steps.size, edges.size)
+        edges.forEachIndexed { i, edge ->
+            assertEquals(start.steps[i].diff.mapValues { it.value }, edge["diff"]!!.jsonObject.mapValues { it.value.jsonPrimitive.content })
+            assertEquals(start.steps[i].flowNodes, edge["flowNodes"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals(start.steps[i].flowEdges, edge["flowEdges"]!!.jsonArray.map { it.jsonPrimitive.content })
+        }
+        val noop = edges.single { "noop" in it }
+        assertEquals("payment owns the end", noop["noop"]!!.jsonObject["reason"]!!.jsonPrimitive.content)
+        assertEquals(0, noop["diff"]!!.jsonObject.size)
+        assertTrue(noop["flowNodes"]!!.jsonArray.any { it.jsonPrimitive.content.startsWith("noop:") })
+        // the keys an edge had before are still there
+        listOf("from", "to", "kind", "emits").forEach { assertTrue(it in edges.first(), it) }
+        val nodes = graph["nodes"]!!.jsonArray.map { it.jsonObject.filterKeys { key -> key != "id" } }
+        assertEquals(nodes.size, nodes.toSet().size)
+        // the same input gives the same text
+        assertEquals(start.graphJson("F"), run(flow(readsPayment)).graphJson("F"))
+    }
+
+    @Test
+    fun aNodeTellsTheSpentTimersTheRetriesAndTheRuleBranchesToo() {
+        val start = run(flow("", unless = "unless Paid"), Semantics(unlessRace = true))
+        val nodes = graph(start.graphJson("F"))["nodes"]!!.jsonArray.map { it.jsonObject }
+        assertTrue(nodes.any { "spentTimers" in it }, "a timer fired")
+        assertTrue(nodes.any { "cancelledTimers" in it }, "a timer an unless cancelled that may still fire")
+        val spent = nodes.first { "spentTimers" in it }["spentTimers"]!!.jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(listOf("expire after Reserved"), spent)
+        assertEquals(nodes.size, nodes.map { it.filterKeys { key -> key != "id" } }.toSet().size)
     }
 }

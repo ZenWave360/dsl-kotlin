@@ -4,6 +4,10 @@ import io.zenwave360.language.readTestFile
 import io.zenwave360.language.zfl.explore.ExplorerFixtures.lineOf
 import io.zenwave360.language.zfl.explore.ExplorerFixtures.parse
 import io.zenwave360.language.zfl.lint.ZflLinter
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -373,5 +377,28 @@ class ZflJoinAsyncExplorerTest {
         // no start sees both events of the join: recordPayment and the end `completed`
         val text = readTestFile("flow/subscriptions.zfl")
         assertEquals(setOf<Int?>(lineOf(text, "when PaymentSucceeded and BillingCycleEnded"), lineOf(text, "completed: PaymentRecorded")), exploration.neverReached().toSet())
+    }
+
+    // ---- the state graph JSON (spec:dsl-kotlin/flow-explorer#fx-r17)
+
+    @Test
+    fun theGraphJsonCoversJoinsAndAsyncCallsAndNoTwoNodesLookTheSame() {
+        val zfl = flow(
+            open("emits A, B\nasync call notify") + notify + close, "closed: Closed",
+        )
+        val start = explore(zfl).starts.single()
+        val graph = Json.parseToJsonElement(start.graphJson("F")).jsonObject
+        val nodes = graph["nodes"]!!.jsonArray.map { it.jsonObject }
+        val edges = graph["edges"]!!.jsonArray.map { it.jsonObject }
+        assertTrue(edges.any { it["kind"]!!.jsonPrimitive.content == "asyncCall" })
+        assertTrue(edges.all { "diff" in it && "flowNodes" in it && "flowEdges" in it })
+        assertTrue(edges.any { "join" in it }, "an event the join took without running")
+        assertTrue(nodes.any { "asyncCalls" in it })
+        assertTrue(nodes.any { "halfJoins" in it })
+        val counts = nodes.flatMap { it["joinCounts"]?.jsonArray.orEmpty() }.map { it.jsonObject }
+        assertTrue(counts.any { it["fired"]!!.jsonPrimitive.content == "true" }, "the join fired")
+        assertTrue(counts.any { it["fired"]!!.jsonPrimitive.content == "false" && it["counts"]!!.jsonArray.size == 2 })
+        assertEquals(nodes.size, nodes.map { it.filterKeys { key -> key != "id" } }.toSet().size)
+        assertEquals(start.graphJson("F"), explore(zfl).starts.single().graphJson("F"))
     }
 }

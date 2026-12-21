@@ -3,6 +3,9 @@ package io.zenwave360.language.zfl.explore
 import io.zenwave360.language.zdl.ZdlParser
 import io.zenwave360.language.zfl.lint.ZflLinter
 import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlin.time.measureTime
@@ -43,6 +46,13 @@ class ArcadiaFlowExplorerRunner {
         all.groupBy { it.check }.toSortedMap().forEach { (check, found) ->
             val example = found.first()
             println("== $check e.g. line ${example.line}: ${example.message} [trace ${example.trace.map { it.step.command ?: it.step.timer }}]")
+        }
+        all.forEachIndexed { i, found ->
+            println("== story ${i + 1} ${found.check} line ${found.line}\n   what: ${found.story?.what}\n   how: ${found.story?.how}\n   expected: ${found.story?.expected}")
+        }
+        exploration.starts.forEach { start ->
+            val nodes = Json.parseToJsonElement(start.graphJson(exploration.flow)).jsonObject["nodes"]!!.jsonArray.map { it.jsonObject.filterKeys { key -> key != "id" } }
+            println("== graph ${start.start}: ${nodes.size} nodes, ${nodes.toSet().size} distinct in the JSON")
         }
         exploration.notes.filter { it.startsWith("Information") }.forEach { println("== $it") }
         System.getenv("ARCADIA_EXPLORE_OUT")?.let { File(it).writeText(exploration.toJson(pretty = true)) }

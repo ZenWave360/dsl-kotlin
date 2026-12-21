@@ -94,7 +94,23 @@ data class ZflExploredState(
     /** The commands of the `async call`s sent and not run yet: pending work. */
     val asyncCalls: List<String> = emptyList(),
     val halfJoins: List<ZflHalfJoin> = emptyList(),
+    /** The timers spent: fired, or disarmed by an `unless` event (spec:dsl-kotlin/flow-explorer#fx-r17). */
+    val spentTimers: List<String> = emptyList(),
+    /** The retry counters: runs so far of each command that is in a cycle, by command. */
+    val retries: Map<String, Int> = emptyMap(),
+    /** For each continuation, in the order of [continuations], the outcome of its command already chosen. */
+    val chosen: List<ZflChosenOutcome> = emptyList(),
+    /** The branch each `on rules(x)` keeps for the rest of the trace, as `holds` or `does not hold`. */
+    val rules: Map<String, String> = emptyMap(),
+    /** Per `and` join that has seen an event, how many events each of its groups has, or that it fired for good. */
+    val joinCounts: List<ZflJoinCount> = emptyList(),
 )
+
+/** The outcome of [command] a continuation goes on with: its [option] among the outcomes of the command, and what it is, as text. */
+data class ZflChosenOutcome(val command: String, val option: Int, val outcome: String)
+
+/** The state of an `and` join at [line]: [counts] per group, or [fired] for good. */
+data class ZflJoinCount(val command: String, val line: Int?, val counts: List<Int>, val fired: Boolean)
 
 /** A step between two states (spec:dsl-kotlin/flow-explorer#fx-r5). */
 data class ZflExploredStep(
@@ -137,7 +153,16 @@ data class ZflExploredStep(
 data class ZflStepNoop(val reason: String?, val condition: String?, val line: Int?)
 
 /** A finding of one step: the check, its message, the line it is anchored on and the member or event it is about. */
-data class ZflStepFinding(val check: String, val message: String, val line: Int?, val subject: String? = null)
+data class ZflStepFinding(val check: String, val message: String, val line: Int?, val subject: String? = null, val story: ZflStoryParts? = null)
+
+/** What a check knows of the story of a finding (spec:dsl-kotlin/flow-explorer#fx-r19): what happens and what was expected; how it gets there is the trace's. */
+data class ZflStoryParts(val what: String, val expected: String)
+
+/**
+ * The story of a finding, the same for every client (spec:dsl-kotlin/flow-explorer#fx-r19): [what] happens in plain words, [how]
+ * it gets there (the commands and timers of the trace in one line, without the start step), and what was [expected].
+ */
+data class ZflStory(val what: String, val how: String, val expected: String)
 
 /** One step of a trace, with the state it reaches (spec:dsl-kotlin/flow-explorer#fx-r7). */
 data class ZflTraceStep(val state: String, val step: ZflExploredStep)
@@ -152,6 +177,7 @@ data class ZflCheckFinding(
     val subject: String? = null,
     /** Whether the finding is about the state at rest [state]: only those make it a bad state at rest. */
     val atRest: Boolean = true,
+    val story: ZflStoryParts? = null,
     /** The step a step finding is about: its trace shows the way to where the step starts, then the step itself. */
     val step: ZflExploredStep? = null,
 )
@@ -164,6 +190,8 @@ data class ZflExplorationFinding(
     val subject: String? = null,
     /** For a finding about a ZDL element (E6): the system whose ZDL `line` is a line of. */
     val system: String? = null,
+    /** What happens, how and what was expected; null only for a finding of a custom check that gave none. */
+    val story: ZflStory? = null,
 )
 
 /** A delivery the retry bound blocked because no outcome of its command leaves the cycle it is in: an endless loop of the policies. */
