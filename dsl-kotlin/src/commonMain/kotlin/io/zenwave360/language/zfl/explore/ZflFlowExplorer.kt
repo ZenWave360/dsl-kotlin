@@ -108,6 +108,12 @@ class ZflFlowExplorer(
 
         private val blockTimers: List<TimerDef> = flow.timers.map {
             TimerDef(it.command, it.after, it.at, it.unless, runner.timerConsumer(it), null, it.sourceRef.line, it.command + (it.after?.let { event -> " after $event" } ?: it.at?.let { at -> " at $at" }.orEmpty()))
+        }.let { timers ->
+            // two timers of one command and event are told apart by their line (spec:dsl-kotlin/flow-explorer#fx-r17)
+            timers.map { timer ->
+                if (timers.count { it.describe == timer.describe } < 2) timer
+                else TimerDef(timer.label, timer.after, timer.at, timer.unless, timer.consumer, timer.startEvent, timer.line, "${timer.describe} (line ${timer.line})")
+            }
         }
         private var timerDefs: List<TimerDef> = blockTimers
 
@@ -481,7 +487,7 @@ class ZflFlowExplorer(
             val incomplete = reasons.all.values.toList()
             val plain = states.mapIndexed { i, s ->
                 ZflExploredState(
-                    idOf(i), members(s), s.pending.mapNotNull { pend -> pend.event?.let { ZflPendingDelivery(it, known.getValue(pend.consumer).command) } },
+                    idOf(i), members(s), s.pending.mapNotNull { pend -> pend.event?.let { known.getValue(pend.consumer).let { consumer -> ZflPendingDelivery(it, consumer.command, consumer.policy?.sourceRef?.line) } } },
                     s.timers.withIndex().filter { it.value == 1 }.map { timerDefs[it.index].describe }, s.ends, atRest(s), expanded[i],
                     names.indices.associate { names[it] to s.members[it] },
                     continuations = s.conts.map { describe(it, s) },
@@ -537,7 +543,11 @@ class ZflFlowExplorer(
                     run.command + run.outcome?.let { " [$it]" }.orEmpty() + (run.events + run.responses).takeIf { it.isNotEmpty() }?.joinToString(", ", " (", ")").orEmpty()
                 }
             }.orEmpty()
-            return ZflChosenOutcome(cont.command, cont.option, text)
+            return ZflChosenOutcome(
+                cont.command, cont.option, text, cont.trigger, cont.line, cont.caller, cont.op, cont.used.map { it.substringAfterLast('.').toIntOrNull() ?: 0 },
+                option?.let { o -> cont.silent.sorted().map { o.runs[it].command } }.orEmpty(),
+                cont.found.values.flatMap { it.entries }.sortedBy { it.key }.associate { (member, states) -> names[member] to render(states, tracked[member]) },
+            )
         }
 
         private fun joinCount(join: SequenceConsumer, counts: List<Int>): ZflJoinCount? =

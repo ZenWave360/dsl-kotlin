@@ -65,8 +65,8 @@ enum class ZflStepKind(val label: String) {
 /** An `and` join at [line] that has seen some of its groups and [waits] for the others (spec:dsl-kotlin/flow-explorer#fx-a5). */
 data class ZflHalfJoin(val command: String, val line: Int?, val seen: List<String>, val waits: List<String>)
 
-/** An event waiting for a consumer: the `when` of [command] that names it. */
-data class ZflPendingDelivery(val event: String, val command: String)
+/** An event waiting for a consumer: the `when` of [command], at [line], that names it. */
+data class ZflPendingDelivery(val event: String, val command: String, val line: Int? = null)
 
 /**
  * A state of the exploration (spec:dsl-kotlin/flow-explorer#fx-r4). [id] is `s<n>`, n being the order of discovery in the
@@ -116,8 +116,16 @@ data class ZflPendingAsyncCall(val command: String, val caller: String?, val lin
 /** A member of the view: its [name], whether it is a `[]` member, and the lifecycle [states] in the declared order of its enum (without `none`). */
 data class ZflMemberInfo(val name: String, val many: Boolean, val states: List<String>)
 
-/** The outcome of [command] a continuation goes on with: its [option] among the outcomes of the command, and what it is, as text. */
-data class ZflChosenOutcome(val command: String, val option: Int, val outcome: String)
+/**
+ * The outcome of [command] a continuation goes on with: its [option] among the outcomes of the command, and what it is, as text; and what
+ * else tells the continuation apart (spec:dsl-kotlin/flow-explorer#fx-r17): the event that started it ([trigger]), the [line] of its `when`,
+ * timer or `async call`, the [caller] that sent that call, the operation of the outcome it stopped [at], the [rows] of the
+ * method taken already, by position, the commands that did nothing ([silent]), and the members that a `noop` would set back ([undo]).
+ */
+data class ZflChosenOutcome(
+    val command: String, val option: Int, val outcome: String, val trigger: String? = null, val line: Int? = null, val caller: String? = null, val at: Int = 0,
+    val rows: List<Int> = emptyList(), val silent: List<String> = emptyList(), val undo: Map<String, String> = emptyMap(),
+)
 
 /** The state of an `and` join at [line]: [counts] per group, or [fired] for good. */
 data class ZflJoinCount(val command: String, val line: Int?, val counts: List<Int>, val fired: Boolean)

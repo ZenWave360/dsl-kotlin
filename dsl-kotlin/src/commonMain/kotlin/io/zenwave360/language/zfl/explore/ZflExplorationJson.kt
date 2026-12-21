@@ -121,7 +121,7 @@ internal object ZflExplorationJson {
     private fun node(state: ZflExploredState): JsonObject = buildJsonObject {
         put("id", state.id)
         put("members", strings(state.members))
-        putJsonArray("pending") { state.pending.forEach { add(buildJsonObject { put("event", it.event); put("command", it.command) }) } }
+        putJsonArray("pending") { state.pending.forEach { add(buildJsonObject { put("event", it.event); put("command", it.command); it.line?.let { line -> put("line", line) } }) } }
         if (state.asyncCalls.isNotEmpty()) putJsonArray("asyncCalls") { state.asyncCalls.forEach { add(it) } }
         if (state.pendingAsyncCalls.isNotEmpty()) putJsonArray("pendingAsyncCalls") {
             state.pendingAsyncCalls.forEach { call ->
@@ -149,7 +149,20 @@ internal object ZflExplorationJson {
         if (state.cancelledTimers.isNotEmpty()) putJsonArray("cancelledTimers") { state.cancelledTimers.forEach { add(it) } }
         if (state.retries.isNotEmpty()) putJsonObject("retries") { state.retries.forEach { (command, count) -> put(command, count) } }
         if (state.chosen.isNotEmpty()) putJsonArray("chosen") {
-            state.chosen.forEach { add(buildJsonObject { put("command", it.command); put("option", it.option); put("outcome", it.outcome) }) }
+            state.chosen.forEach { chosen ->
+                add(buildJsonObject {
+                    put("command", chosen.command)
+                    put("option", chosen.option)
+                    put("outcome", chosen.outcome)
+                    chosen.trigger?.let { put("trigger", it) }
+                    chosen.line?.let { put("line", it) }
+                    chosen.caller?.let { put("caller", it) }
+                    put("at", chosen.at)
+                    if (chosen.rows.isNotEmpty()) putJsonArray("rows") { chosen.rows.forEach { add(it) } }
+                    if (chosen.silent.isNotEmpty()) putJsonArray("silent") { chosen.silent.forEach { add(it) } }
+                    if (chosen.undo.isNotEmpty()) put("undo", strings(chosen.undo))
+                })
+            }
         }
         if (state.rules.isNotEmpty()) put("rules", strings(state.rules))
         if (state.joinCounts.isNotEmpty()) putJsonArray("joinCounts") {

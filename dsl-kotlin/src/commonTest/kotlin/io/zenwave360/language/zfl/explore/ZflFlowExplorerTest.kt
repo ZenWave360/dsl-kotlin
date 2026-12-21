@@ -59,7 +59,7 @@ class ZflFlowExplorerTest {
         )
         assertEquals(listOf(listOf("OrderCancelled"), listOf("PaymentCaptured")), start.atRest.map { it.ends })
         assertEquals(emptyList(), start.state("s0")!!.timers)
-        assertEquals(listOf(ZflPendingDelivery("PlaceOrder", "placeOrder")), start.state("s0")!!.pending)
+        assertEquals(listOf(ZflPendingDelivery("PlaceOrder", "placeOrder", ExplorerFixtures.lineOf(flow(happy, happyEnd), "when PlaceOrder"))), start.state("s0")!!.pending)
     }
 
     @Test
@@ -512,7 +512,7 @@ class ZflFlowExplorerTest {
 
     private companion object {
         const val PARITY_RESULT = "60f1d914"
-        const val PARITY_GRAPH = "a8f66c0d"
-        const val PARITY_GRAPH_RACE = "45b6634c"
+        const val PARITY_GRAPH = "ed8bd3ef"
+        const val PARITY_GRAPH_RACE = "825f0598"
     }
 }
