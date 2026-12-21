@@ -91,6 +91,20 @@ class ZflFlowExplorerChainTest {
     }
 
     @Test
+    fun aContinuationInTheStoryNamesTheStateItReaches() {
+        fun step(diff: Map<String, String>) = ZflTraceStep(
+            "s", ZflExploredStep("a", "b", ZflStepKind.CONTINUATION, "authorizePayment", null, null, emptyList(), emptyList(), diff, emptyList(), emptyList()),
+        )
+        assertEquals("authorizePayment → AUTHORIZED", ZflFindingStories.how(listOf(step(mapOf("Payment" to "REQUESTED→AUTHORIZED")))))
+        assertEquals("authorizePayment (no change)", ZflFindingStories.how(listOf(step(emptyMap()))))
+        val zfl = flow("Payment.orderId", callers, "done: Confirmed { Order: CONFIRMED, Payment: CAPTURED }")
+        val start = explore(zfl, zdl = zdl, enabled = setOf("E5")).starts.single()
+        val how = ZflFindingStories.how(start.traceTo(start.atRest.single().id))
+        assertTrue(how.endsWith(" → CAPTURED"), how)
+        assertTrue("(rest)" !in how, how)
+    }
+
+    @Test
     fun aContinuationThatFindsNoRowEmitsNothingAndItsCallerGoesOn() {
         val timer = """
             timer after Go "1 minutes" do voidPayment {

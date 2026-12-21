@@ -34,7 +34,7 @@ internal object ZflFindingStories {
             val name = when (step.kind) {
                 ZflStepKind.TIMER -> "timer ${step.timer ?: step.command}"
                 ZflStepKind.ASYNC_CALL -> "async call ${step.command}"
-                ZflStepKind.CONTINUATION -> "${step.command} (rest)"
+                ZflStepKind.CONTINUATION -> reached(step)?.let { "${step.command} → $it" } ?: "${step.command} (no change)"
                 else -> step.command ?: step.trigger.orEmpty()
             }
             val noop = step.noop?.let { " (noop${it.reason?.let { reason -> ": $reason" }.orEmpty()})" }.orEmpty()
@@ -42,4 +42,8 @@ internal object ZflFindingStories {
             name + noop + rules
         }
     }
+
+    /** The state a continuation reaches in this trace: where its row moved each member that changed (spec:dsl-kotlin/flow-explorer#fx-r19). */
+    private fun reached(step: ZflExploredStep): String? =
+        step.diff.values.map { it.substringAfter("→") }.distinct().joinToString(", ").ifEmpty { null }
 }
