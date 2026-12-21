@@ -38,8 +38,8 @@ class NoopDiagramsTest {
     @Test
     fun theFlowchartDrawsEachNoopExitWithItsConditionAndReason() {
         val lines = diagrams.flowchart.lines().map { it.trim() }
-        assertTrue("""noop_expireReservation_1(["noop<br/>late fire"])""" in lines, diagrams.flowchart)
-        assertTrue("""noop_expireReservation_2(["noop<br/>payment owns the end"])""" in lines, diagrams.flowchart)
+        assertTrue("""noop_expireReservation_1(["noop: late fire"])""" in lines, diagrams.flowchart)
+        assertTrue("""noop_expireReservation_2(["noop: payment owns the end"])""" in lines, diagrams.flowchart)
         assertTrue("""action_expireReservation -.->|"StockReservation: not RESERVED"| noop_expireReservation_1""" in lines, diagrams.flowchart)
         assertTrue("""action_expireReservation -.->|"Payment: not none"| noop_expireReservation_2""" in lines, diagrams.flowchart)
         assertTrue("class noop_expireReservation_1 noop" in lines, diagrams.flowchart)

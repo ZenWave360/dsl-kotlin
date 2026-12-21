@@ -110,8 +110,9 @@ object FlowLaneLayout {
         // An outcome shared by commands in several bands is drawn with its earliest producer (first in text order).
         view.nodes.filter { it.type == FlowNodeType.READ_MODEL }.forEach(::emitted)
         view.nodes.filter { it.type == FlowNodeType.EVENT }.forEach(::emitted)
+        view.nodes.filter { it.type == FlowNodeType.NOOP }.forEach(::emitted)
         // no retained producer (a variant can drop it): its own system or service, else the first command
-        view.nodes.filter { (it.type == FlowNodeType.EVENT || it.type == FlowNodeType.READ_MODEL) && it.id !in result }.forEach { node ->
+        view.nodes.filter { (it.type == FlowNodeType.EVENT || it.type == FlowNodeType.READ_MODEL || it.type == FlowNodeType.NOOP) && it.id !in result }.forEach { node ->
             result[node.id] = if (node.service != null || node.system != null) keyOf(node, lanes) else fallback
         }
 

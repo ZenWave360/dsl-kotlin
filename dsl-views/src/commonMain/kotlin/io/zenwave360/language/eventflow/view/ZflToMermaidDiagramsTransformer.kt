@@ -1,7 +1,6 @@
 package io.zenwave360.language.eventflow.view
 
 import io.zenwave360.language.zfl.semantic.ZflFlow
-import io.zenwave360.language.zfl.semantic.ZflNoopStep
 import io.zenwave360.language.zfl.semantic.ZflPolicy
 import io.zenwave360.language.zfl.semantic.ZflSemanticModel
 import io.zenwave360.language.zfl.semantic.ZflStart
@@ -126,13 +125,15 @@ class ZflToMermaidDiagramsTransformer(
             if (node.type == FlowGraphNodeType.START && startByName.containsKey(node.label)) {
                 return@forEach
             }
-            val nodeId = flowchartNodeId(flowchartPrefix(node.type), node.label)
+            val nodeId = mermaidNodeId(node)
             val shape = when (node.type) {
                 FlowGraphNodeType.START -> "([\"${escape(node.label)}\"])"
                 FlowGraphNodeType.ACTION -> "[\"${escape(node.label)}\"]"
                 FlowGraphNodeType.OUTCOME -> "(\"${escape(node.label)}\")"
                 FlowGraphNodeType.READ_MODEL -> "[\"${escape(node.label)}\"]"
                 FlowGraphNodeType.POLICY -> "{{\"${policyLabelsById[nodeId] ?: escape(node.label)}\"}}"
+                // a `noop` exit (ZFL-X5)
+                FlowGraphNodeType.NOOP -> "([\"${escape(node.label)}\"])"
             }
             nodeLines += "    $nodeId$shape"
             val klass = when (node.type) {
@@ -141,6 +142,7 @@ class ZflToMermaidDiagramsTransformer(
                 FlowGraphNodeType.OUTCOME -> "event"
                 FlowGraphNodeType.READ_MODEL -> "readModel"
                 FlowGraphNodeType.POLICY -> "policy"
+                FlowGraphNodeType.NOOP -> "noop"
             }
             classAssignments += "    class $nodeId $klass"
         }
@@ -177,8 +179,14 @@ class ZflToMermaidDiagramsTransformer(
             if (sourceNode.type == FlowGraphNodeType.START && startByName.containsKey(sourceNode.label)) {
                 return@forEach
             }
-            val sourceId = flowchartNodeId(flowchartPrefix(sourceNode.type), sourceNode.label)
-            val targetId = flowchartNodeId(flowchartPrefix(targetNode.type), targetNode.label)
+            val sourceId = mermaidNodeId(sourceNode)
+            val targetId = mermaidNodeId(targetNode)
+            if (targetNode.type == FlowGraphNodeType.NOOP) {
+                // always dashed, with the condition quoted: it has braces and colons
+                val condition = edge.condition?.let { "|\"${escape(it)}\"|" } ?: ""
+                edgeLines += "    $sourceId -.->$condition $targetId"
+                return@forEach
+            }
             // A local copy: dsl-kotlin's properties cannot be smart cast from this module.
             val outcome = edge.outcome
             if (
@@ -222,20 +230,6 @@ class ZflToMermaidDiagramsTransformer(
                     eventName
                 )
                 edgeLines += "    $eventId --> $terminalId"
-            }
-        }
-
-        // a `noop` exit (ZFL-X5): the command, dashed, to a node that says when and why
-        flow.commands.forEach { command ->
-            val noops = command.occurrences.flatMap { it.steps }.ifEmpty { command.steps }.filterIsInstance<ZflNoopStep>()
-                .distinctBy { it.condition?.text to it.reason }
-            noops.forEachIndexed { index, noop ->
-                val noopId = flowchartNodeId("noop", "${command.name}_${index + 1}")
-                val text = listOf("noop") + listOfNotNull(noop.reason)
-                nodeLines += "    $noopId([\"${text.joinToString("<br/>") { escape(it) }}\"])"
-                classAssignments += "    class $noopId noop"
-                val label = noop.condition?.let { "|\"${escape(it.text)}\"|" } ?: ""
-                edgeLines += "    ${flowchartNodeId("action", command.name)} -.->$label $noopId"
             }
         }
 
@@ -436,7 +430,13 @@ class ZflToMermaidDiagramsTransformer(
             FlowGraphNodeType.OUTCOME -> "event"
             FlowGraphNodeType.READ_MODEL -> "readModel"
             FlowGraphNodeType.POLICY -> "policy"
+            FlowGraphNodeType.NOOP -> "noop"
         }
+
+    /** A noop node is told apart by its id: two commands can have the same label. */
+    private fun mermaidNodeId(node: FlowGraphNode): String =
+        if (node.type == FlowGraphNodeType.NOOP) flowchartNodeId("noop", node.id.removePrefix("noop:").replace(':', '_'))
+        else flowchartNodeId(flowchartPrefix(node.type), node.label)
 
     private fun flowchartOutcomeNodeId(commandName: String, outcome: String): String =
         flowchartNodeId("outcome", "${commandName}_$outcome")

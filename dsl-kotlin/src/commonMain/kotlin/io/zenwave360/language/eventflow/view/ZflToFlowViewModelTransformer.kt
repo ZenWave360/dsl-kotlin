@@ -26,6 +26,7 @@ class ZflToFlowViewModelTransformer(
                     FlowGraphNodeType.OUTCOME -> FlowNodeType.EVENT
                     FlowGraphNodeType.READ_MODEL -> FlowNodeType.READ_MODEL
                     FlowGraphNodeType.POLICY -> FlowNodeType.POLICY
+                    FlowGraphNodeType.NOOP -> FlowNodeType.NOOP
                 },
                 label = node.label,
                 system = node.system,
@@ -36,7 +37,8 @@ class ZflToFlowViewModelTransformer(
                 actor = node.actor,
                 title = node.title,
                 policyKind = node.policyKind,
-                timer = node.timer
+                timer = node.timer,
+                reason = node.reason
             )
         }
 
@@ -54,7 +56,8 @@ class ZflToFlowViewModelTransformer(
                 },
                 label = edge.label,
                 outcome = edge.outcome,
-                sourceRef = edge.sourceRef
+                sourceRef = edge.sourceRef,
+                condition = edge.condition
             )
         }
 
@@ -77,6 +80,11 @@ private fun FlowGraph.forPaths(paths: List<SequencePath>): FlowGraph {
         val incoming = edges.any { it.target == policy.id && it.source in pathNodeIds }
         val outgoing = edges.any { it.source == policy.id && it.target in pathNodeIds }
         if (incoming && outgoing) pathNodeIds += policy.id
+    }
+
+    // a `noop` exit hangs from its command: it is kept when the command is
+    nodes.filter { it.type == FlowGraphNodeType.NOOP }.forEach { noop ->
+        if (edges.any { it.target == noop.id && it.source in pathNodeIds }) pathNodeIds += noop.id
     }
 
     return FlowGraph(

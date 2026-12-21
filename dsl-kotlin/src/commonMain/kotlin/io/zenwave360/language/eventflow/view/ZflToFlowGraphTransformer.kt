@@ -3,6 +3,7 @@ package io.zenwave360.language.eventflow.view
 import io.zenwave360.language.source.SourceRef
 import io.zenwave360.language.zfl.semantic.ZflCallStep
 import io.zenwave360.language.zfl.semantic.ZflCommand
+import io.zenwave360.language.zfl.semantic.ZflNoopStep
 import io.zenwave360.language.zfl.semantic.ZflPolicy
 import io.zenwave360.language.zfl.semantic.ZflSignalStep
 import io.zenwave360.language.zfl.semantic.ZflSemanticModel
@@ -79,6 +80,7 @@ class ZflToFlowGraphTransformer {
                         connectOutcomeHandlers(edgeMap, command, call, flow.commands)
                     }
                 }
+                connectNoopExits(nodeMap, edgeMap, command)
                 ensureHandlerSignalNodes(nodeMap, edgeMap, command)
                 connectHandlerEmitsToOutcomes(nodeMap, edgeMap, command)
 
@@ -215,6 +217,43 @@ class ZflToFlowGraphTransformer {
                     target = eventId(eventName),
                     type = FlowGraphEdgeType.CAUSATION,
                     sourceRef = policy.sourceRef
+                )
+            )
+        }
+    }
+
+    /** One NOOP node per distinct `noop` exit of [command] (ZFL-X5), hanging from it; its edge carries the condition. */
+    private fun connectNoopExits(
+        nodeMap: MutableMap<String, FlowGraphNode>,
+        edgeMap: MutableMap<String, FlowGraphEdge>,
+        command: ZflCommand
+    ) {
+        val noops = command.occurrences.flatMap { it.steps }.ifEmpty { command.steps }
+            .filterIsInstance<ZflNoopStep>()
+            .distinctBy { it.condition?.text to it.reason }
+        noops.forEachIndexed { index, noop ->
+            val id = "noop:${command.name}:${index + 1}"
+            val ref = noop.sourceRef ?: command.sourceRef
+            nodeMap[id] = FlowGraphNode(
+                id = id,
+                type = FlowGraphNodeType.NOOP,
+                label = listOfNotNull("noop", noop.reason).joinToString(": "),
+                system = command.system,
+                service = command.service,
+                sourceRef = ref,
+                reason = noop.reason
+            )
+            val condition = noop.condition?.text
+            addEdge(
+                edgeMap,
+                FlowGraphEdge(
+                    id = edgeId(commandId(command.name), id),
+                    source = commandId(command.name),
+                    target = id,
+                    type = if (condition != null) FlowGraphEdgeType.CONDITIONAL else FlowGraphEdgeType.CAUSATION,
+                    label = condition,
+                    sourceRef = ref,
+                    condition = condition
                 )
             )
         }
