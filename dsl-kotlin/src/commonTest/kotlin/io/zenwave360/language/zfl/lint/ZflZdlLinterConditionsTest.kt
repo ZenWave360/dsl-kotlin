@@ -86,11 +86,11 @@ class ZflZdlLinterConditionsTest {
         }
     """.trimIndent()
 
-    private fun lint(zfl: String): List<String> {
+    private fun lint(zfl: String, paymentsZdl: String = this.paymentsZdl, severity: Severity = Severity.WARNING): List<String> {
         val zdls = mapOf("Inventory" to ZdlParser().parseModel(inventoryZdl), "Payments" to ZdlParser().parseModel(paymentsZdl))
         val result = ZflLinter().lint(zfl, "flow.zfl")
         assertEquals(emptyList(), result.diagnostics.filter { it.severity == Severity.ERROR }.map { it.message })
-        return ZflZdlLinter().lint(result.model, zdls).filter { it.severity == Severity.WARNING }.map { it.message }
+        return ZflZdlLinter().lint(result.model, zdls).filter { it.severity == severity }.map { it.message }
     }
 
     private fun conditions(messages: List<String>) = messages.filter { "conditions on" in it || "returns" in it }
@@ -163,6 +163,18 @@ class ZflZdlLinterConditionsTest {
             emits StockReleased
         """.trimIndent()))
         assertTrue(before.none { "bounded context" in it }, before.toString())
+    }
+
+    @Test
+    fun aDeclaredFailureThatNoOnHandlesIsAnInformation() {
+        val failing = paymentsZdl.replace("getPayment(QueryInput) Payment?", "getPayment(QueryInput) Payment? | PaymentNotFound | PaymentLookupFailed")
+        fun failures(lines: String, severity: Severity = Severity.INFO) =
+            lint(flow("service Inventory.InventoryService\n$lines\nemits StockReleased").replace("do getPayment { service Payments.PaymentsService  response Found }", "do getPayment { service Payments.PaymentsService\nresponse PaymentNotFound\nresponse PaymentLookupFailed }"), failing, severity).filter { "may fail" in it }
+        val call = "call getPayment returns Payment"
+        assertEquals(listOf("'expireReservation' calls 'getPayment', which may fail: PaymentNotFound, PaymentLookupFailed, and no 'on' of the call handles it."), failures(call))
+        assertEquals(listOf("'expireReservation' calls 'getPayment', which may fail: PaymentLookupFailed, and no 'on' of the call handles it."), failures("$call\non PaymentNotFound noop"))
+        assertEquals(emptyList(), failures("$call\non PaymentNotFound noop\non PaymentLookupFailed noop"))
+        assertEquals(emptyList(), failures(call, Severity.WARNING))
     }
 
     @Test

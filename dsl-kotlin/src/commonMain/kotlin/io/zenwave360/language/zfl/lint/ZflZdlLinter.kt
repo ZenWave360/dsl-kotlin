@@ -2,6 +2,7 @@ package io.zenwave360.language.zfl.lint
 
 import io.zenwave360.language.source.SourceRef
 import io.zenwave360.language.zdl.ZdlModel
+import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcomes
 import io.zenwave360.language.zdl.statemachine.ZdlStateMachines
 import io.zenwave360.language.zfl.semantic.Severity
 import io.zenwave360.language.zfl.semantic.ZflCallStep
@@ -26,8 +27,8 @@ data class ZflZdlLintResult(val diagnostics: List<ZflSemanticDiagnostic>, val wa
 /**
  * Cross-file ZFL linter: checks a flow's view, timers and expected end states against the ZDLs of its systems, and walks
  * each variant over the lifecycles of the view (spec:dsl-kotlin/state-machines#fv-r4). The caller parses the ZDLs and maps
- * each system name of the ZFL to its model. Every finding is a warning, except an INFO for a system without a ZDL and
- * for a walk stopped at its bound.
+ * each system name of the ZFL to its model. Every finding is a warning, except an INFO for a system without a ZDL,
+ * for a declared failure that a call does not handle and for a walk stopped at its bound.
  */
 class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()) {
 
@@ -210,6 +211,7 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
                         condition?.states?.forEach { checkState(command.name, it.member, it.states, system, available, it.sourceRef) }
                         if (step is ZflCallStep && step.returns != null) {
                             checkReturns(step)
+                            checkFailures(command.name, step)
                             available += step.returns
                         }
                     }
@@ -267,6 +269,17 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
                 type != returns -> warn("Call '${call.action}' returns '$returns', but its ZDL method returns '$type'.", call.returnsRef)
                 method["returnTypeIsArray"] == true -> warn("Call '${call.action}' returns '$returns', but its ZDL method returns a list of them.", call.returnsRef)
             }
+        }
+
+        /** spec:dsl-kotlin/zfl-language#zfl-x6: a failure that the ZDL method of a `call … returns` declares and no `on` of it handles. */
+        private fun checkFailures(commandName: String, call: ZflCallStep) {
+            if (call.async) return
+            val method = methodOf(call) ?: return
+            val errors = (method["errors"] as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.get("name") as? String }
+            val declared = errors + ZdlCommandOutcomes.outcomesOf(method, "").filter { !it.success }.mapNotNull { it.error }
+            val missing = declared.distinct() - call.handlers.map { it.endOutcome }.toSet()
+            if (missing.isEmpty()) return
+            result += ZflSemanticDiagnostic("'$commandName' calls '${call.action}', which may fail: ${missing.joinToString(", ")}, and no 'on' of the call handles it.", Severity.INFO, call.returnsRef)
         }
 
         private fun warn(message: String, sourceRef: SourceRef?) {
