@@ -91,13 +91,13 @@ class ArcadiaAcceptanceTest {
      * explorer reading FX-S5 as written. Three bad states are left, each with its cause (details in the triage report):
      * 1. the expiry start run alone (`ReservationExpired` as a start of its own, all members none): E1, FX-G12;
      * 2. `StockUnavailable` leaves the Order CREATED and the reservation RESERVED: E3 at `stockGone`; the event names no state of Order,
-     *    so the row `to: CREATED` is kept, and no syntax says what a command does for an outcome (FX-G2);
+     *    so the row `to: CREATED` is kept. The ZDL of the repair has no `@success` and `@failure`, which would say it (CO-R9);
      * 3. Payment AUTHORIZED when `confirmOrder` finds the order cancelled and releaseStock/expireReservation released the stock first: the
-     *    callee outside its `from` is silent and the flow stops (FX-B6), while the repair needs it to answer `ReservationNotHeld`, which
-     *    has no syntax (FX-G2).
+     *    callee outside its `from` does nothing (FX-G2, FX-D14) and the flow stops (FX-B6), while the repair needs it to answer
+     *    `ReservationNotHeld`: a `@failure` without `to` declares events, not a response (CO-R10).
      */
     @Test
-    @Ignore // gap: the expiry start alone (FX-G12), D7 (FX-G2), the answer outside `from` (FX-G2, FX-B6)
+    @Ignore // gap: the expiry start alone (FX-G12), D7 (CO-R9), the answer outside `from` (FX-B6, CO-R10)
     fun theRepairGivesNoBadStateAtRest() {
         val repaired = explore(load(reportRev, "place-order-flow.repaired.zfl", fixedRepair()))
         assertEquals(emptyList(), badAtRest(repaired).map { it.first to it.second.members })
@@ -179,18 +179,20 @@ class ArcadiaAcceptanceTest {
 
     private val unlessTimer = "timer after OrderCreated \"10 minutes\" unless PaymentAuthorized, PaymentDeclined, PaymentRetryExhausted do expireReservation {"
 
-    private fun mutated(flow: (String) -> String = { it }, zdl: Pair<String, (String) -> String>? = null): List<ZflExplorationFinding> {
+    private fun mutated(flow: (String) -> String = { it }, zdl: Pair<String, (String) -> String>? = null, semantics: Semantics = Semantics()): List<ZflExplorationFinding> {
         val file = "place-order-flow.experimental.zfl"
         val base = AcceptanceFixtures.text("arcadia/today", file).replace("timer after OrderCreated \"10 minutes\" do expireReservation {", unlessTimer)
         val overrides = zdl?.let { (name, change) -> mapOf(name to change(AcceptanceFixtures.text("arcadia/today", name))) }.orEmpty()
-        return findings(explore(load("arcadia/today", file, arcadiaZdls, overrides = overrides, flowSource = flow(base))))
+        return findings(explore(load("arcadia/today", file, arcadiaZdls, overrides = overrides, flowSource = flow(base)), semantics))
     }
 
     @Test
     fun removingAnUnlessEventGivesANewFinding() {
-        val base = keys(mutated())
-        val fewer = keys(mutated({ it.replace("unless PaymentAuthorized, PaymentDeclined, PaymentRetryExhausted", "unless PaymentDeclined, PaymentRetryExhausted") }))
-        assertTrue((fewer - base).isNotEmpty(), "no new finding")
+        val remove = { flow: String -> flow.replace("unless PaymentAuthorized, PaymentDeclined, PaymentRetryExhausted", "unless PaymentDeclined, PaymentRetryExhausted") }
+        val atomic = Semantics(unlessRace = false)
+        assertTrue((keys(mutated(remove, semantics = atomic)) - keys(mutated(semantics = atomic))).isNotEmpty(), "no new finding")
+        // with the race of FX-R16, the default, an `unless` is an optimisation: what removing one shows was found already
+        assertEquals(emptySet(), keys(mutated(remove)) - keys(mutated()))
     }
 
     @Test

@@ -51,7 +51,10 @@ enum class ZflStepKind(val label: String) {
     DELIVERY("delivery"),
     /** One armed timer fires. */
     TIMER("timer"),
-    /** The next `@transition` row of a command whose earlier row left the member in a state another row leaves (spec:dsl-kotlin/flow-explorer#fx-g9). */
+    /**
+     * The next `@transition` row of a command whose earlier row left the member in a state another row leaves
+     * (spec:dsl-kotlin/flow-explorer#fx-g9), or the rest of a command after a stale read (spec:dsl-kotlin/flow-explorer#fx-s17).
+     */
     CONTINUATION("continuation"),
 }
 
@@ -81,6 +84,8 @@ data class ZflExploredState(
     val verdict: String? = null,
     /** Rows of a command still to run in a later step, as `command on Member (state)`: pending work, so the state is not at rest (spec:dsl-kotlin/flow-explorer#fx-g9). */
     val continuations: List<String> = emptyList(),
+    /** The timers an `unless` event cancelled that may still fire (spec:dsl-kotlin/flow-explorer#fx-r16): they are not armed, so the state may be at rest. */
+    val cancelledTimers: List<String> = emptyList(),
 )
 
 /** A step between two states (spec:dsl-kotlin/flow-explorer#fx-r5). */
@@ -109,7 +114,17 @@ data class ZflExploredStep(
     val found: List<ZflStepFinding> = emptyList(),
     /** The declared outcomes the step took, as `voidPayment failure (VoidFailed)` (spec:dsl-kotlin/command-outcomes#co-r9). */
     val outcomes: List<String> = emptyList(),
+    /** The `noop` exit the step took: it changes no member and emits nothing (spec:dsl-kotlin/flow-explorer#fx-r15). */
+    val noop: ZflStepNoop? = null,
+    /**
+     * The members a `call … returns` read with `crossContextRead=stale`, as they were then: on the step that reads and on the one
+     * that decides on them (spec:dsl-kotlin/flow-explorer#fx-s17).
+     */
+    val reads: Map<String, String> = emptyMap(),
 )
+
+/** A `noop` exit: its [reason] and the [condition] that held, as written, when it has them, and its line. */
+data class ZflStepNoop(val reason: String?, val condition: String?, val line: Int?)
 
 /** A finding of one step: the check, its message, the line it is anchored on and the member or event it is about. */
 data class ZflStepFinding(val check: String, val message: String, val line: Int?, val subject: String? = null)

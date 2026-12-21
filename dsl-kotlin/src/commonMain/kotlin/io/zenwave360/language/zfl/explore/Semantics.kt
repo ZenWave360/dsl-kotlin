@@ -24,6 +24,8 @@ enum class HalfJoinAtRest(override val label: String) : SemanticsValue { STUCK_I
 enum class InitialMembers(override val label: String) : SemanticsValue { NONE_IF_CREATED_ELSE_INITIAL("noneIfCreatedElseInitial"), ALL_NONE("allNone"), EVERY_STATE("everyState") }
 enum class ImplicitView(override val label: String) : SemanticsValue { SERVICE_AGGREGATES("serviceAggregates"), OFF("off") }
 enum class ArrayMembers(override val label: String) : SemanticsValue { MULTISET("multiset") }
+enum class CrossContextRead(override val label: String) : SemanticsValue { ATOMIC("atomic"), STALE("stale") }
+enum class RuleChoice(override val label: String) : SemanticsValue { PER_TRACE("perTrace"), PER_STEP("perStep") }
 enum class OutsideFlowCommands(override val label: String) : SemanticsValue { IGNORED("ignored") }
 
 /**
@@ -52,6 +54,8 @@ data class Semantics(
     val outsideFromSyntax: OutsideFromSyntax = OutsideFromSyntax.OUTCOMES,
     val createWhenExists: CreateWhenExists = CreateWhenExists.SILENT,
     val timers: Timers = Timers.ZFL_X2,
+    /** FX-S8: an armed timer may still fire after one of its `unless` events (spec:dsl-kotlin/flow-explorer#fx-r16). */
+    val unlessRace: Boolean = true,
     val atTimerArming: AtTimerArming = AtTimerArming.ON_CREATE,
     val legacyTime: LegacyTime = LegacyTime.AFTER_PATTERN,
     /** FX-S9: executions of a command inside one cycle of the policy graph; past it the delivery is dropped. */
@@ -65,6 +69,10 @@ data class Semantics(
     val arrayMembers: ArrayMembers = ArrayMembers.MULTISET,
     val outsideFlowCommands: OutsideFlowCommands = OutsideFlowCommands.IGNORED,
     val stateCap: Int = 100_000,
+    /** FX-S17: whether a `call … returns` of another bounded context is read in the step of its command or in one of its own. */
+    val crossContextRead: CrossContextRead = CrossContextRead.ATOMIC,
+    /** FX-S16: whether an `on rules(x)` keeps its branch for the rest of the trace. */
+    val ruleChoice: RuleChoice = RuleChoice.PER_TRACE,
 ) {
     /** Name and value of every switch, in the order of the spec's table. */
     fun values(): Map<String, String> = linkedMapOf(
@@ -83,6 +91,7 @@ data class Semantics(
         "outsideFromSyntax" to outsideFromSyntax.label,
         "createWhenExists" to createWhenExists.label,
         "timers" to timers.label,
+        "unlessRace" to unlessRace.toString(),
         "atTimerArming" to atTimerArming.label,
         "legacyTime" to legacyTime.label,
         "retryBound" to retryBound.toString(),
@@ -95,6 +104,8 @@ data class Semantics(
         "arrayMembers" to arrayMembers.label,
         "outsideFlowCommands" to outsideFlowCommands.label,
         "stateCap" to stateCap.toString(),
+        "crossContextRead" to crossContextRead.label,
+        "ruleChoice" to ruleChoice.label,
     )
 
     /** The switches that differ from the defaults, which the result and the first line of a trace carry. */
@@ -137,20 +148,26 @@ data class Semantics(
                     "rowChaining" -> semantics.copy(rowChaining = enumOf(name, value))
                     "outsideFromSyntax" -> semantics.copy(outsideFromSyntax = enumOf(name, value))
                     "createWhenExists" -> semantics.copy(createWhenExists = enumOf(name, value))
+                    "unlessRace" -> semantics.copy(unlessRace = boolean(name, value))
                     "legacyTime" -> semantics.copy(legacyTime = enumOf(name, value))
                     "retryBound" -> semantics.copy(retryBound = number(name, value))
-                    "joinOrdered" -> semantics.copy(joinOrdered = value.toBooleanStrictOrNull() ?: throw IllegalArgumentException("$name=$value"))
+                    "joinOrdered" -> semantics.copy(joinOrdered = boolean(name, value))
                     "joinFires" -> semantics.copy(joinFires = enumOf(name, value))
-                    "joinEventAlsoSingle" -> semantics.copy(joinEventAlsoSingle = value.toBooleanStrictOrNull() ?: throw IllegalArgumentException("$name=$value"))
+                    "joinEventAlsoSingle" -> semantics.copy(joinEventAlsoSingle = boolean(name, value))
                     "halfJoinAtRest" -> semantics.copy(halfJoinAtRest = enumOf(name, value))
                     "initialMembers" -> semantics.copy(initialMembers = enumOf(name, value))
                     "implicitView" -> semantics.copy(implicitView = enumOf(name, value))
                     "stateCap" -> semantics.copy(stateCap = number(name, value))
+                    "crossContextRead" -> semantics.copy(crossContextRead = enumOf(name, value))
+                    "ruleChoice" -> semantics.copy(ruleChoice = enumOf(name, value))
                     else -> throw IllegalArgumentException("Unknown or fixed switch '$name'")
                 }
             }
             return semantics
         }
+
+        private fun boolean(name: String, value: String): Boolean =
+            value.toBooleanStrictOrNull() ?: throw IllegalArgumentException("$name=$value")
 
         private fun number(name: String, value: String): Int =
             value.toIntOrNull()?.takeIf { it > 0 } ?: throw IllegalArgumentException("$name=$value is not a positive number")

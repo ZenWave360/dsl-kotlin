@@ -11,7 +11,7 @@ import kotlin.time.measureTime
  * Explores the experimental Arcadia place-order flow, outside this repository, and prints its states and time.
  * Set ARCADIA_EDITIONS_DIR to the arcadia-editions checkout, and ARCADIA_FLOW_FILE to another flow file if needed (as
  * [io.zenwave360.language.zfl.lint.ArcadiaPlaceOrderFlowLintRunner]); without them the runner does nothing.
- * spec:dsl-kotlin/flow-explorer#fx-ac6.
+ * ARCADIA_SEMANTICS overrides switches, as `crossContextRead=stale,unlessRace=false`. spec:dsl-kotlin/flow-explorer#fx-ac6.
  */
 class ArcadiaFlowExplorerRunner {
 
@@ -29,9 +29,10 @@ class ArcadiaFlowExplorerRunner {
         val flowFile = System.getenv("ARCADIA_FLOW_FILE")?.let(::File) ?: root.resolve("arcadia-editions-architecture/business-flows/place-order-flow.experimental.zfl")
         val zdls = systems.mapValues { (_, name) -> ZdlParser().parseModel(root.resolve("arcadia-editions-modulith-api/$name-domain-model.zdl").readText()) }
         val flow = ZflLinter().lint(flowFile.readText(), flowFile.name).model.flows.single()
+        val semantics = Semantics.of(System.getenv("ARCADIA_SEMANTICS").orEmpty().split(",").filter { "=" in it }.associate { it.substringBefore("=") to it.substringAfter("=") })
         lateinit var exploration: ZflExploration
-        val first = measureTime { exploration = ZflFlowExplorer().explore(flow, zdls) }
-        val warm = measureTime { exploration = ZflFlowExplorer().explore(flow, zdls) }
+        val first = measureTime { exploration = ZflFlowExplorer(semantics).explore(flow, zdls) }
+        val warm = measureTime { exploration = ZflFlowExplorer(semantics).explore(flow, zdls) }
         println("== explored ${exploration.flow}: first run $first, second $warm; members ${exploration.members}; notes ${exploration.notes}")
         exploration.starts.forEach { start ->
             println("== start ${start.start}: ${start.result.label}, ${start.states.size} states, ${start.steps.size} steps, ${start.atRest.size} at rest; " +

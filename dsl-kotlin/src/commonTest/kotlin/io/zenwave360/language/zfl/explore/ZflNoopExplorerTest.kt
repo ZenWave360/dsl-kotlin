@@ -1,0 +1,435 @@
+package io.zenwave360.language.zfl.explore
+
+import io.zenwave360.language.zdl.ZdlParser
+import io.zenwave360.language.zfl.explore.ExplorerFixtures.lineOf
+import io.zenwave360.language.zfl.explore.ExplorerFixtures.parse
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+/**
+ * spec:dsl-kotlin/flow-explorer#fx-r15, spec:dsl-kotlin/flow-explorer#fx-r16: `noop`, state and rule conditions, `call … returns` and
+ * the race of `unless`. The number of states of each exploration is worked out by hand, in the comment beside it.
+ */
+class ZflNoopExplorerTest {
+
+    private val stockZdl = """
+        @aggregate
+        @lifecycle(field: status, initial: RESERVED)
+        entity Reservation { orderId String required unique  status ReservationStatus }
+        enum ReservationStatus { RESERVED, RELEASED }
+        input StockInput { orderId String }
+        service StockService for (Reservation) {
+            @transition(to: RESERVED)
+            reserve(StockInput) Reservation
+            @transition(from: RESERVED, to: RELEASED)
+            release(StockInput) Reservation
+            @transition(from: RESERVED, to: RELEASED)
+            expire(StockInput) Reservation
+        }
+    """
+
+    private val payZdl = """
+        @aggregate
+        @lifecycle(field: status, initial: STARTED)
+        entity Payment { orderId String required unique  status PaymentStatus }
+        enum PaymentStatus { STARTED, DONE }
+        input PayInput { orderId String }
+        service PayService for (Payment) {
+            @transition(to: STARTED)
+            pay(PayInput) Payment
+            getPayment(PayInput) Payment?
+        }
+    """
+
+    private val pay = """
+        when Reserved do pay {
+            service Pay.PayService
+            emits Paid
+        }
+    """
+
+    private val giveUp = """
+        when Reserved do release {
+            service Stock.StockService
+            emits Released
+        }
+    """
+
+    private val readsPayment = """
+        call getPayment returns Payment
+        on { Payment: not none } noop("payment owns the end")
+    """
+
+    private val bothEnds = "paid: Paid { Reservation: RESERVED }\nexpired: Expired { Reservation: RELEASED }"
+
+    private fun flow(expire: String, body: String = pay, unless: String = "", getPayment: String = "", end: String = bothEnds) = """
+        systems {
+            Stock { service StockService { commands: reserve, release, expire } }
+            Pay { service PayService { commands: pay, getPayment } }
+        }
+        flow F {
+            view V by Reservation.orderId { Reservation Payment.orderId }
+            start Go { orderId String }
+            when Go do reserve {
+                service Stock.StockService
+                emits Reserved
+            }
+            $body
+            timer after Reserved "10 minutes" $unless do expire {
+                service Stock.StockService
+                $expire
+                emits Expired
+            }
+            do getPayment {
+                service Pay.PayService
+                $getPayment
+            }
+            end { $end }
+        }
+    """
+
+    private fun explore(zfl: String, semantics: Semantics = Semantics(), enabled: Set<String> = emptySet()): ZflExploration =
+        ZflFlowExplorer(semantics, enabled = enabled).explore(parse(zfl), mapOf("Stock" to ZdlParser().parseModel(stockZdl), "Pay" to ZdlParser().parseModel(payZdl)))
+
+    private fun run(zfl: String, semantics: Semantics = Semantics(), enabled: Set<String> = emptySet()): ZflStartExploration =
+        explore(zfl, semantics, enabled).starts.single().also(::hasNoDeadEnd)
+
+    /** A complete exploration never stops at a state with work pending: some outcome of every step holds. */
+    private fun hasNoDeadEnd(start: ZflStartExploration) {
+        assertEquals(emptyList(), start.incomplete)
+        val left = start.steps.map { it.from }.toSet()
+        assertEquals(emptyList(), start.states.filter { !it.atRest && it.id !in left }.map { it.id })
+    }
+
+    // ---- noop and state conditions
+
+    @Test
+    fun aNoopConsumesTheTimerChangesNothingAndCarriesItsReason() {
+        val zfl = flow(readsPayment)
+        val start = run(zfl)
+        // Go; reserve; then pay (P) or the timer (T): P, T, P then the timer in noop, T then pay
+        assertEquals(6, start.states.size)
+        assertEquals(5, start.steps.size)
+        val noop = start.steps.single { it.noop != null }
+        assertEquals(ZflStepNoop("payment owns the end", "Payment: not none", lineOf(zfl, "on { Payment: not none }")), noop.noop)
+        assertEquals(ZflStepKind.TIMER, noop.kind)
+        assertEquals(emptyMap(), noop.diff)
+        assertEquals(emptyList(), noop.emits)
+        assertEquals("STARTED", start.state(noop.from)!!.members["Payment"])
+        assertTrue(start.state(noop.to)!!.atRest)
+        assertTrue("noop:expire:1" in noop.flowNodes, "${noop.flowNodes}")
+        assertTrue(noop.flowEdges.any { "noop:expire:1" in it }, "${noop.flowEdges}")
+        // the expiry only happens while there is no payment, and the explorer invents no response of getPayment
+        val expired = start.steps.single { "Expired" in it.emits }
+        assertEquals("none", start.state(expired.from)!!.members["Payment"])
+        assertTrue(start.steps.all { it.assumed.isEmpty() })
+        // on the edge of the graph and on the trace of the result
+        val json = """"noop":{"reason":"payment owns the end","condition":"Payment: not none","line":${noop.noop!!.line}}"""
+        assertTrue(json in start.graphJson("F"), start.graphJson("F"))
+        assertTrue(json in explore(zfl).toJson())
+    }
+
+    @Test
+    fun aNoopLeavesTheMembersAsTheCommandFoundThemEvenAfterACallThatMovedOne() {
+        // release moves the reservation, the condition sees it, and the noop undoes the step
+        val start = run(flow("call release\non { Reservation: RELEASED } noop", giveUpCalled, end = "released: Released\nexpired: Expired"))
+        val noop = start.steps.single { it.kind == ZflStepKind.TIMER }
+        assertEquals("Reservation: RELEASED", noop.noop!!.condition)
+        assertEquals(emptyMap(), noop.diff)
+        assertEquals(emptyList(), noop.emits)
+        assertEquals("RESERVED", start.atRest.single().members["Reservation"])
+    }
+
+    private val giveUpCalled = """
+        do release {
+            service Stock.StockService
+            emits Released
+        }
+    """
+
+    @Test
+    fun aNoopOfACalledCommandAnswersNothingAndTheCallerGoesOn() {
+        val quiet = """
+            when Reserved do pay {
+                service Pay.PayService
+                call release
+                emits Paid
+            }
+            do release {
+                service Stock.StockService
+                on { Reservation: RESERVED } noop("kept")
+                emits Released
+            }
+        """
+        val paid = run(flow("on { Reservation: RESERVED } noop", quiet)).steps.filter { it.command == "pay" }
+        assertTrue(paid.isNotEmpty() && paid.all { it.emits == listOf("Paid") && it.diff == mapOf("Payment" to "none→STARTED") && it.noop == null })
+    }
+
+    @Test
+    fun aConditionAlsoGuardsEmitsAndCallAndTheLinesRunInOrder() {
+        val guarded = """
+            on { Payment: STARTED } emits LateExpired
+            on { Payment: none } call audit
+        """
+        val audit = """
+            do audit {
+                service Pay.PayService
+                emits Audited
+            }
+        """
+        val start = run(flow(guarded, pay + audit, end = "$bothEnds\nlate: LateExpired"))
+        val fired = start.steps.filter { it.kind == ZflStepKind.TIMER }.associate { start.state(it.from)!!.members.getValue("Payment") to it.emits.toSet() }
+        assertEquals(mapOf("STARTED" to setOf("LateExpired"), "none" to setOf("Expired", "Audited")), fired)
+    }
+
+    @Test
+    fun aConditionOnABracketsMemberHoldsForEveryInstanceAnyForOneAndNotForEach() {
+        fun noops(condition: String, twoLines: Boolean): Boolean {
+            val lines = """
+                when OrderPlaced do notifyCustomer {
+                    service Shop.NotificationService
+                    @outcome(sent)
+                    emits CustomerNotified
+                }
+                when CustomerNotified do notifyCustomer {
+                    service Shop.NotificationService
+                    @outcome(failed)
+                    emits CustomerMissed
+                }
+            """
+            // some command creates notifications, so there is none at the start
+            val after = """
+                when OrderConfirmed do notifyCustomer {
+                    service Shop.NotificationService
+                    @outcome(sent)
+                    emits CustomerNotified
+                }
+            """
+            val confirm = """
+                when ${if (twoLines) "CustomerMissed" else "OrderPlaced"} do confirmOrder {
+                    service Shop.OrderService
+                    on { Notification: $condition } noop
+                    emits OrderConfirmed
+                }
+            """
+            val start = ExplorerFixtures.explore(ExplorerFixtures.flow((if (twoLines) lines else after) + confirm, "confirmed: OrderConfirmed")).starts.single()
+            hasNoDeadEnd(start)
+            val step = start.steps.single { it.command == "confirmOrder" }
+            assertEquals(if (twoLines) "[FAILED, SENT]" else "none", start.state(step.from)!!.members["Notification"])
+            return step.noop != null
+        }
+        val mixed = mapOf(
+            "SENT" to false, "any SENT" to true, "not SENT" to false, "not any SENT" to false, "[SENT, FAILED]" to true, "none" to false, "not none" to true,
+        )
+        assertEquals(mixed, mixed.keys.associateWith { noops(it, twoLines = true) })
+        val none = mapOf("SENT" to false, "any SENT" to false, "not SENT" to true, "not any SENT" to true, "none" to true, "not none" to false)
+        assertEquals(none, none.keys.associateWith { noops(it, twoLines = false) })
+    }
+
+    @Test
+    fun aConditionOnAMemberWithoutLifecycleIsIncompleteNamingItsLine() {
+        val zdl = payZdl.replace("@lifecycle(field: status, initial: STARTED)", "").replace("@transition(to: STARTED)", "")
+        val zfl = flow(readsPayment)
+        val start = ZflFlowExplorer().explore(parse(zfl), mapOf("Stock" to ZdlParser().parseModel(stockZdl), "Pay" to ZdlParser().parseModel(zdl))).starts.single()
+        assertEquals(ZflExplorationResult.INCOMPLETE, start.result)
+        assertEquals(listOf("condition" to lineOf(zfl, "on { Payment: not none }")), start.incomplete.map { it.kind to it.line })
+    }
+
+    @Test
+    fun aConditionAfterACallWhoseRowsChainIsDecidedInTheStepThatReachesIt() {
+        val zdl = stockZdl.replace("enum ReservationStatus { RESERVED, RELEASED }", "enum ReservationStatus { RESERVED, RELEASING, RELEASED }")
+            .replace("@transition(from: RESERVED, to: RELEASED)\n            release", "@transition(from: RESERVED, to: RELEASING)\n            @transition(from: RELEASING, to: RELEASED)\n            release")
+        val zfl = flow("noop", """
+            when Reserved do pay {
+                service Pay.PayService
+                call release
+                on { Reservation: RELEASED } noop("released")
+                emits Paid
+            }
+            do release {
+                service Stock.StockService
+            }
+        """)
+        val start = ZflFlowExplorer(enabled = emptySet()).explore(parse(zfl), mapOf("Stock" to ZdlParser().parseModel(zdl), "Pay" to ZdlParser().parseModel(payZdl))).starts.single()
+        hasNoDeadEnd(start)
+        // the first row is saved in the step of pay; the next one, and then the condition, in a later step
+        assertTrue(start.steps.any { it.command == "pay" && it.diff == mapOf("Reservation" to "RESERVED→RELEASING") && it.noop == null })
+        val later = start.steps.filter { it.kind == ZflStepKind.CONTINUATION }
+        assertTrue(later.isNotEmpty() && later.all { it.noop?.reason == "released" && it.emits.isEmpty() })
+    }
+
+    // ---- call … returns
+
+    @Test
+    fun aDeclaredFailureOfTheCallIsAnotherBranchWithoutTheStateRead() {
+        val failing = "@failure\nresponse PaymentLookupFailed"
+        val handled = run(flow("call getPayment returns Payment\non PaymentLookupFailed emits ExpiryFailed\non { Payment: not none } noop", getPayment = failing, end = "$bothEnds\nfailed: ExpiryFailed"))
+        // with a payment: the noop, or the failure
+        val paid = handled.steps.filter { it.kind == ZflStepKind.TIMER && handled.state(it.from)!!.members["Payment"] == "STARTED" }
+        assertEquals(setOf(emptyList(), listOf("ExpiryFailed")), paid.map { it.emits }.toSet())
+        assertEquals(listOf(true, false), paid.sortedBy { it.emits.size }.map { it.noop != null })
+        // not handled: the flow goes on without the member, so no condition on it holds
+        val unhandled = run(flow(readsPayment, getPayment = failing))
+        val open = unhandled.steps.filter { it.kind == ZflStepKind.TIMER && unhandled.state(it.from)!!.members["Payment"] == "STARTED" }
+        assertEquals(setOf(emptyList(), listOf("Expired")), open.map { it.emits }.toSet())
+        // any other response is not a branch
+        assertEquals(6, run(flow(readsPayment, getPayment = "response PaymentFound")).states.size)
+    }
+
+    @Test
+    fun crossContextReadAtomicReadsInTheStepAndStaleInAStepOfItsOwn() {
+        fun paidThenExpired(start: ZflStartExploration) =
+            start.steps.filter { "Expired" in it.emits && start.state(it.from)!!.members["Payment"] == "STARTED" }
+        val atomic = run(flow(readsPayment), Semantics(crossContextRead = CrossContextRead.ATOMIC))
+        assertEquals(6, atomic.states.size)
+        assertEquals(emptyList(), paidThenExpired(atomic))
+
+        // Go; reserve; pay (P); the read of none (R); P then the read of STARTED; R then pay (RP); R then the expiry (T); P read then noop; RP then the
+        // expiry on the snapshot, which T then pay reaches too
+        val stale = run(flow(readsPayment), Semantics(crossContextRead = CrossContextRead.STALE))
+        assertEquals(9, stale.states.size)
+        assertEquals(9, stale.steps.size)
+        val read = stale.steps.first { it.kind == ZflStepKind.TIMER }
+        assertEquals(mapOf("Payment" to "none"), read.reads)
+        assertEquals(emptyMap(), read.diff)
+        assertEquals(emptyList(), read.emits)
+        assertEquals(listOf("expire after reading Payment none"), stale.state(read.to)!!.continuations)
+        assertEquals(false, stale.state(read.to)!!.atRest)
+        // pay came between the read and the rest of the command, which decides on what it read
+        val late = paidThenExpired(stale).single()
+        assertEquals(ZflStepKind.CONTINUATION, late.kind)
+        assertEquals(mapOf("Payment" to "none"), late.reads)
+        assertEquals(mapOf("Reservation" to "RESERVED→RELEASED"), late.diff)
+        assertEquals(mapOf("crossContextRead" to "stale"), explore(flow(readsPayment), Semantics(crossContextRead = CrossContextRead.STALE)).semantics)
+    }
+
+    @Test
+    fun aStaleReadIsOnlyForAMemberOfAnotherBoundedContext() {
+        val own = """
+            when Reserved do pay {
+                service Pay.PayService
+                call getPayment returns Payment
+                on { Payment: not none } noop
+                emits Paid
+            }
+        """
+        val start = run(flow("on { Reservation: RESERVED } noop", own), Semantics(crossContextRead = CrossContextRead.STALE))
+        assertTrue(start.steps.all { it.reads.isEmpty() && it.kind != ZflStepKind.CONTINUATION })
+    }
+
+    // ---- unless
+
+    @Test
+    fun unlessRaceLetsACancelledTimerFireOnceMoreAndFalseDisarmsIt() {
+        val zfl = flow("", unless = "unless Paid")
+        // Go; reserve; pay, which cancels the timer (P, at rest); the timer (T); both, which T then pay and the late firing after P reach
+        val race = run(zfl, Semantics(unlessRace = true))
+        assertEquals(5, race.states.size)
+        assertEquals(5, race.steps.size)
+        val late = race.steps.single { it.kind == ZflStepKind.TIMER && it.assumed.isNotEmpty() }
+        assertEquals(listOf("unlessRace: the timer fires after an unless event cancelled it"), late.assumed)
+        assertEquals(listOf("expire after Reserved"), race.state(late.from)!!.cancelledTimers)
+        assertEquals(emptyList(), race.state(late.from)!!.timers)
+        // the cancelled timer usually does not fire, so the state is at rest too
+        assertTrue(race.state(late.from)!!.atRest)
+        assertEquals(emptyList(), race.state(late.to)!!.cancelledTimers)
+
+        val atomic = run(zfl, Semantics(unlessRace = false))
+        assertEquals(5, atomic.states.size)
+        assertEquals(4, atomic.steps.size)
+        assertTrue(atomic.steps.none { it.assumed.isNotEmpty() } && atomic.states.all { it.cancelledTimers.isEmpty() })
+        assertEquals(mapOf("unlessRace" to "false"), explore(zfl, Semantics(unlessRace = false)).semantics)
+    }
+
+    @Test
+    fun aLateFiringTheConditionsDoNotCoverIsE5AndANoopCoversIt() {
+        val end = "released: Released\nexpired: Expired"
+        val open = flow("", giveUp, "unless Released", end = end)
+        fun e5(zfl: String, semantics: Semantics = Semantics()) = run(zfl, semantics, setOf("E5")).findings.map { it.line }
+        assertTrue(lineOf(open, "timer after Reserved") in e5(open))
+        assertTrue(lineOf(open, "timer after Reserved") !in e5(open, Semantics(unlessRace = false)))
+        val covered = flow("on { Reservation: not RESERVED } noop(\"late fire\")", giveUp, "unless Released", end = end)
+        assertTrue(lineOf(covered, "timer after Reserved") !in e5(covered))
+    }
+
+    // ---- rules
+
+    private fun ruled(end: String, notify: String = "on rules(small) noop") = ExplorerFixtures.flow(
+        """
+            when OrderPlaced do confirmOrder {
+                service Shop.OrderService
+                on rules(small) noop("too small")
+                emits OrderConfirmed
+            }
+            when OrderPlaced do notifyCustomer {
+                service Shop.NotificationService
+                $notify
+                @outcome(sent)
+                emits CustomerNotified
+            }
+        """,
+        end, extra = "rules { small \"The order is small\" }",
+    )
+
+    @Test
+    fun ruleChoicePerTraceKeepsTheBranchAndPerStepChoosesEachTime() {
+        val zfl = ruled("confirmed: OrderConfirmed\nnotified: CustomerNotified")
+        // PlaceOrder; placeOrder; then confirm or notify, held or not (4); then the other with the same branch: none, or both (2)
+        val trace = ExplorerFixtures.explore(zfl).starts.single()
+        assertEquals(8, trace.states.size)
+        assertEquals(9, trace.steps.size)
+        assertEquals(setOf(emptyList(), listOf("CustomerNotified", "OrderConfirmed")), trace.atRest.map { it.ends }.toSet())
+        assertEquals(setOf("rules(small) holds", "rules(small) does not hold"), trace.steps.flatMap { it.assumed }.toSet())
+        // each time on its own: the second one has two branches again (4 at rest)
+        val step = ExplorerFixtures.explore(zfl, Semantics(ruleChoice = RuleChoice.PER_STEP))
+        assertEquals(10, step.starts.single().states.size)
+        assertEquals(13, step.starts.single().steps.size)
+        assertEquals(4, step.starts.single().atRest.size)
+        assertEquals(mapOf("ruleChoice" to "perStep"), step.semantics)
+    }
+
+    @Test
+    fun aFindingThatOnlyAnAssumedRuleBranchReachesSaysSo() {
+        val stuck = ExplorerFixtures.explore(ruled("confirmed: OrderConfirmed"), enabled = setOf("E1")).starts.single().findings
+        assertTrue(stuck.isNotEmpty())
+        assertTrue(stuck.all { it.message.endsWith("; only on assumed rule branches: rules(small) holds") }, "${stuck.map { it.message }}")
+        // found whatever the rule says: it does not depend on it
+        val wrong = ExplorerFixtures.explore(ruled("placed: OrderPlaced { Notification: FAILED }"), enabled = setOf("E3")).starts.single().findings.single()
+        assertEquals(-1, wrong.message.indexOf("assumed"), wrong.message)
+    }
+
+    // ---- E5 and E6
+
+    @Test
+    fun aNoopThatCoversTheStateKeepsE5Away() {
+        fun e5(expire: String) = run(flow(expire, giveUp, end = "released: Released\nexpired: Expired"), enabled = setOf("E5")).findings.map { it.message }
+        assertTrue(e5("").any { it.startsWith("expire reached while Reservation is RELEASED") })
+        assertTrue(e5("on { Reservation: RELEASED } noop").none { it.startsWith("expire reached") })
+    }
+
+    @Test
+    fun e6FindsANoopNoTraceReachesAndACommandThatNeverPassesItsConditions() {
+        val never = flow("on { Payment: DONE } noop(\"done\")")
+        val found = explore(never, enabled = setOf("E6")).findings
+        assertEquals("noop(\"done\") on Payment: DONE in expire is never reached", found.single { it.subject!!.startsWith("noop:") }.message)
+        assertEquals(lineOf(never, "on { Payment: DONE }"), found.single { it.subject!!.startsWith("noop:") }.line)
+        assertTrue(found.none { it.subject!!.startsWith("noops:") })
+
+        val always = explore(flow("on { Reservation: RESERVED } noop"), enabled = setOf("E6")).findings
+        assertEquals("expire never does anything: its noop conditions hold in every state it is reached in", always.single { it.subject == "noops:expire" }.message)
+        assertTrue(always.none { it.subject!!.startsWith("noop:") })
+        assertTrue(explore(flow(readsPayment), enabled = setOf("E6")).findings.none { it.subject!!.startsWith("noop") })
+    }
+
+    @Test
+    fun theNewSwitchesAreOverriddenByNameAndTheirDefaultsAreTheSpecs() {
+        val defaults = Semantics.DEFAULT.values()
+        assertEquals(listOf("true", "atomic", "perTrace"), listOf("unlessRace", "crossContextRead", "ruleChoice").map { defaults[it] })
+        val changed = mapOf("unlessRace" to "false", "crossContextRead" to "stale", "ruleChoice" to "perStep")
+        assertEquals(changed, Semantics.of(changed).differences())
+        assertFailsWith<IllegalArgumentException> { Semantics.of(mapOf("unlessRace" to "maybe")) }
+        assertFailsWith<IllegalArgumentException> { Semantics.of(mapOf("crossContextRead" to "fresh")) }
+    }
+}

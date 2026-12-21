@@ -348,6 +348,23 @@ class ZflTraceToMermaidTransformerTest {
         assertEquals(timerDiagram.replace("OrderFlow: s13", "OrderFlow: ${state.id}"), ZflTraceToMermaidTransformer(flow).state(start, state.id))
     }
 
+    /** spec:dsl-kotlin/flow-explorer#fx-r15 */
+    @Test
+    fun aNoopStepNotesItsReason() {
+        val zfl = flow(
+            """
+            when OrderPlaced do confirmOrder {
+                service Shop.OrderService
+                on { Order: CREATED } noop("not yet")
+                emits OrderConfirmed
+            }
+            """,
+            "confirmed: OrderConfirmed",
+        )
+        val diagram = diagram(zfl, "E1")
+        assertTrue("Note over OrderService: noop: not yet" in diagram, diagram)
+    }
+
     @Test
     fun anAssumedStepListsWhatItTookForGranted() {
         val diagram = diagram(flow(race, raceEnd), "E3")

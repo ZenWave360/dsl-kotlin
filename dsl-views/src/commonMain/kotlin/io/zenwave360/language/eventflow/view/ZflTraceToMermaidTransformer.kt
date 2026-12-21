@@ -76,7 +76,7 @@ class ZflTraceToMermaidTransformer(private val flow: ZflFlow) {
                     val command = step.command ?: ""
                     val target = seen(participantOfCommand(command, null, step.line))
                     actor = target
-                    body += "    ${target.alias}->>${target.alias}: ${text("$command (next row)")}"
+                    body += "    ${target.alias}->>${target.alias}: ${text("$command (${if (step.reads.isEmpty()) "next row" else "after its read"})")}"
                 }
             }
             val owner = actor
@@ -84,6 +84,7 @@ class ZflTraceToMermaidTransformer(private val flow: ZflFlow) {
                 if (step.emits.isNotEmpty()) body += "    ${owner.alias}-->>${owner.alias}: emits ${text(step.emits.joinToString(", "))}"
                 step.emits.forEach { emitters[it] = owner }
                 if (step.diff.isNotEmpty()) body += "    Note over ${owner.alias}: ${text(step.diff.entries.joinToString(", ") { "${it.key}: ${it.value}" })}"
+                step.noop?.let { noop -> body += "    Note over ${owner.alias}: ${text("noop" + noop.reason?.let { ": $it" }.orEmpty())}" }
                 if (step.assumed.isNotEmpty()) body += "    Note over ${owner.alias}: assumed ${text(step.assumed.joinToString("; "))}"
             }
             if (last && mark != null) {
