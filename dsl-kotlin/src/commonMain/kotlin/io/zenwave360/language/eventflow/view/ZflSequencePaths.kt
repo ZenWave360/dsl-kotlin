@@ -33,8 +33,19 @@ data class SequenceMessage(
      */
     val refs: List<String> = emptyList(),
     /** Names of the rules (`@rules(...)`) the command of this message applies; set on the message that runs the command. */
-    val rules: List<String> = emptyList()
+    val rules: List<String> = emptyList(),
+    /** Set on the two markers that open and close a `loop` block (spec:flows/eventflow#ef-r26); [label] is then the command that repeats. */
+    val loop: SequenceLoopEdge? = null
 )
+
+enum class SequenceLoopEdge { OPEN, CLOSE }
+
+/**
+ * A cycle of a path (spec:flows/eventflow#ef-r26): [command] was entered again after one turn, which is the messages from
+ * [messageFrom] to [messageTo] and the choices from [choiceFrom] to [choiceTo]. The path has [turns] equal turns in a row
+ * and goes on with the exit of the cycle; the diagram draws one turn.
+ */
+data class SequenceLoop(val command: String, val messageFrom: Int, val messageTo: Int, val choiceFrom: Int, val choiceTo: Int, val turns: Int)
 
 /** The alternative taken at an execution that had more than one. [rank] is its declaration order. */
 data class SequenceChoice(val label: String, val rank: Int, val preferred: Boolean)
@@ -110,9 +121,37 @@ data class SequencePath(
     /** The commands run, in order, a call after the command that makes it. */
     val runs: List<SequenceRun> = emptyList(),
     /** The terminal event the path ends with. */
-    val endEvent: String? = null
+    val endEvent: String? = null,
+    /** The cycle the path runs through, if one of its commands is entered again (spec:flows/eventflow#ef-r26); the lists above keep every turn. */
+    val loop: SequenceLoop? = null
 ) {
     val choiceLabels: List<String> get() = choices.map { it.label }
+
+    /** The messages as a diagram draws them: one turn of the cycle between `loop` markers, then the exit. */
+    val drawnMessages: List<SequenceMessage> get() {
+        val cycle = loop ?: return messages
+        val turn = messages.subList(cycle.messageFrom, cycle.messageTo)
+        val first = turn.firstOrNull() ?: return messages
+        val skipped = (cycle.messageTo - cycle.messageFrom) * (cycle.turns - 1)
+        return messages.take(cycle.messageFrom) + SequenceMessage(first.from, first.from, cycle.command, false, loop = SequenceLoopEdge.OPEN) + turn +
+            SequenceMessage(turn.last().to, turn.last().to, cycle.command, false, loop = SequenceLoopEdge.CLOSE) + messages.drop(cycle.messageTo + skipped)
+    }
+
+    /** The choices with the turns of the cycle written once, as `loop <command>`. */
+    val drawnChoiceLabels: List<String> get() {
+        val cycle = loop ?: return choiceLabels
+        val skipped = (cycle.choiceTo - cycle.choiceFrom) * (cycle.turns - 1)
+        return choiceLabels.take(cycle.choiceFrom) + "loop ${cycle.command}" + choiceLabels.drop(cycle.choiceTo + skipped)
+    }
+
+    /** The messages and choices of the path as if the cycle had no turn: what a path that never enters it has. */
+    internal fun withoutTurns(): Pair<List<SequenceMessage>, List<SequenceChoice>>? {
+        val cycle = loop ?: return null
+        val skipped = (cycle.messageTo - cycle.messageFrom) * cycle.turns
+        val skippedChoices = (cycle.choiceTo - cycle.choiceFrom) * cycle.turns
+        return (messages.take(cycle.messageFrom) + messages.drop(cycle.messageFrom + skipped)) to
+            (choices.take(cycle.choiceFrom) + choices.drop(cycle.choiceFrom + skippedChoices))
+    }
 }
 
 fun sequenceParticipantAlias(value: String): String =
@@ -173,7 +212,9 @@ class ZflSequencePaths(
         val stack: List<Int> = emptyList(),
         val marks: List<SequenceMark> = emptyList(),
         /** The `async call`s sent, by the run that sent them. */
-        val asyncCalls: Map<Int, List<SequenceAsyncCall>> = emptyMap()
+        val asyncCalls: Map<Int, List<SequenceAsyncCall>> = emptyMap(),
+        /** The commands entered by a delivery, with where in the messages, runs and choices each began: what finds a cycle (spec:flows/eventflow#ef-r26). */
+        val entries: List<Entry> = emptyList()
     ) {
         fun add(message: SequenceMessage) = copy(messages = messages + message)
         fun choose(choice: SequenceChoice) = copy(choices = choices + choice)
@@ -181,6 +222,8 @@ class ZflSequencePaths(
             copy(marks = marks + SequenceDecision(stack.last(), runs.size, condition, holds, noop, line))
         fun send(call: SequenceAsyncCall) = copy(asyncCalls = asyncCalls + (stack.last() to asyncCalls[stack.last()].orEmpty() + call))
     }
+
+    private data class Entry(val command: String, val message: Int, val run: Int, val choice: Int)
 
     private data class Outcome(
         val state: State,
@@ -273,7 +316,8 @@ class ZflSequencePaths(
      * The messages that make [exec] run because of [event] sent by [sender]. A policy with `@actor`
      * has the actor call the service instead; with `@timer` a note gives the timer; `@title` names the call.
      */
-    private fun enter(state: State, sender: SequenceParticipant, exec: Exec, event: String, startOfFlow: Boolean): Pair<State, SequenceParticipant?> {
+    private fun enter(before: State, sender: SequenceParticipant, exec: Exec, event: String, startOfFlow: Boolean, choiceFrom: Int): Pair<State, SequenceParticipant?> {
+        val state = before.copy(entries = before.entries + Entry(exec.name, before.messages.size, before.runs.size, choiceFrom))
         val found = policyFor(exec, event)
         val policy = annotated(found)
         val name = policy?.title ?: exec.name
@@ -304,7 +348,7 @@ class ZflSequencePaths(
             consumers.forEachIndexed { consumerIndex, exec ->
                 var state = State()
                 if (consumers.size > 1) state = state.choose(SequenceChoice(exec.name, consumerIndex, consumerIndex == 0))
-                val (entered, actor) = enter(state, startParticipant, exec, start.name, true)
+                val (entered, actor) = enter(state, startParticipant, exec, start.name, true, 0)
                 run(exec, entered, start.name).forEach { outcome ->
                     deliver(listOf(outcome.events, outcome.responses), outcome.emitter, answered(outcome, actor), index, start, found, answeredEvents(outcome, actor))
                 }
@@ -317,6 +361,35 @@ class ZflSequencePaths(
                     .thenBy { it.choices.size }
                     .thenComparator { a, b -> compareRanks(a.choices, b.choices) }
             )
+    }
+
+    /**
+     * The first command the path enters again, with the turn between its two entries and how many equal turns follow one
+     * another before the exit (spec:flows/eventflow#ef-r26); null when no command is entered twice.
+     */
+    private fun loopOf(state: State): SequenceLoop? {
+        val entries = state.entries
+        for (seen in entries.indices) {
+            val repeated = (seen + 1 until entries.size).firstOrNull { entries[it].command == entries[seen].command } ?: continue
+            val length = repeated - seen
+            // the turn starts where the cycle is entered the same way each time (the first entry of its command may have come from outside it);
+            // a command run again from outside the cycle is no turn
+            val first = (seen until repeated).firstOrNull { start ->
+                val again = entries.getOrNull(start + length)
+                again != null && again.command == entries[start].command && state.messages[again.message] == state.messages[entries[start].message]
+            } ?: continue
+            val second = first + length
+            fun turn(start: Int): Triple<List<SequenceMessage>, List<SequenceRun>, List<SequenceChoice>>? {
+                val from = entries[start]
+                val to = entries.getOrNull(start + length) ?: return null
+                return Triple(state.messages.subList(from.message, to.message), state.runs.subList(from.run, to.run), state.choices.subList(from.choice, to.choice))
+            }
+            val one = turn(first) ?: continue
+            var turns = 1
+            while (turn(first + turns * length) == one) turns++
+            return SequenceLoop(entries[first].command, entries[first].message, entries[second].message, entries[first].choice, entries[second].choice, turns)
+        }
+        return null
     }
 
     /** The happy path (D22), or null when the flow has no path. */
@@ -354,7 +427,7 @@ class ZflSequencePaths(
         if (terminals.isNotEmpty()) {
             val messages = state.messages + terminals.filter { it !in answered }
                 .map { SequenceMessage(emitter, emitter, it, true, refs = eventRefs(listOf(it))) }
-            out += SequencePath(startIndex, start, terminalOutcome.getValue(terminals.first()), messages, emitter, state.choices, state.runs, terminals.first())
+            out += SequencePath(startIndex, start, terminalOutcome.getValue(terminals.first()), messages, emitter, state.choices, state.runs, terminals.first(), loopOf(state))
             return
         }
         val event = head.first()
@@ -366,8 +439,9 @@ class ZflSequencePaths(
         }
         consumers.forEachIndexed { index, exec ->
             var next = state
+            val choiceFrom = state.choices.size
             if (consumers.size > 1) next = next.choose(SequenceChoice(exec.name, index, index == 0))
-            val (entered, actor) = enter(next, emitter, exec, event, false)
+            val (entered, actor) = enter(next, emitter, exec, event, false, choiceFrom)
             run(exec, entered, event).forEach { outcome ->
                 deliver(listOf(outcome.events) + remaining, outcome.emitter, answered(outcome, actor), startIndex, start, out, answeredEvents(outcome, actor))
             }

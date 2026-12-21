@@ -28,17 +28,61 @@ class PlaceOrderFlowSequencesTest {
                 "from StartOrderCheckout → StockUnavailableResult to stockGone",
                 "from StartOrderCheckout → StockReservedResult → declined to orderCancelled",
                 "from StartOrderCheckout → StockReservedResult → authorized → FulfillmentFailed to orderCancelled",
-                "from StartOrderCheckout → StockReservedResult → failed → retry-exhausted to orderCancelled",
                 "from StartOrderCheckout → StockReservedResult → authorized → FulfillmentScheduled → PaymentCaptureFailed to orderCancelled",
                 "from StartOrderCheckout → StockReservedResult → failed → retried → declined to orderCancelled",
                 "from StartOrderCheckout → StockReservedResult → failed → retried → authorized → FulfillmentFailed to orderCancelled",
-                "from StartOrderCheckout → StockReservedResult → failed → retried → failed → retry-exhausted to orderCancelled",
+                "from StartOrderCheckout → StockReservedResult → failed → loop retryPayment → retry-exhausted to orderCancelled",
                 "from StartOrderCheckout → StockReservedResult → failed → retried → authorized → FulfillmentScheduled → PaymentCaptureFailed to orderCancelled",
                 "from ReservationExpired to orderCancelled"
             ),
             titles
         )
         assertEquals(titles.size, titles.toSet().size, "titles must be unique")
+    }
+
+    @Test
+    fun aCycleIsOneVariantDrawnOnceAsALoopAndTheOthersKeepTheirIds() {
+        val flow = ZflSemanticAnalyzer().analyze(ZflParser().parseModel(readViewsTestFile("flow/place-order-flow.zfl"))).flows.single()
+        val ids = zflFlowVariants(flow).map { it.variant.id }
+        // `sequence:orderCancelled:5` (failed → retry-exhausted, no turn) is the same variant as the loop, which keeps the id of its own path (9)
+        assertEquals(
+            listOf(
+                "completed:0", "completed:1", "stockGone:2", "orderCancelled:3", "orderCancelled:4", "orderCancelled:6", "orderCancelled:7",
+                "orderCancelled:8", "orderCancelled:9", "orderCancelled:10", "orderCancelled:11",
+            ).map { "sequence:$it" },
+            ids
+        )
+        val loop = diagrams(MermaidSequenceRenderMode.SEPARATE_VARIANTS).sequences.single { "loop retryPayment" in it.title }
+        assertEquals(listOf("StockReservedResult", "failed", "loop retryPayment", "retry-exhausted"), loop.branchLabels)
+        val lines = loop.mermaid.lines()
+        val open = lines.indexOf("    loop retryPayment")
+        assertEquals(
+            listOf(
+                "        PaymentsProcessingService-->>PaymentsProcessingService: PaymentFailed",
+                "        PaymentsProcessingService->>PaymentsProcessingService: retryPayment",
+                "        PaymentsProcessingService-->>PaymentsProcessingService: PaymentRetried",
+                "        PaymentsProcessingService->>PaymentsProcessingService: authorizePayment",
+                "    end",
+                "    PaymentsProcessingService-->>PaymentsProcessingService: PaymentFailed",
+                "    PaymentsProcessingService->>PaymentsProcessingService: retryPayment",
+            ),
+            lines.subList(open + 1, open + 8)
+        )
+        // the turn is drawn once, and no other variant has a loop
+        assertEquals(1, lines.count { it == "    loop retryPayment" })
+        assertEquals(1, diagrams(MermaidSequenceRenderMode.SEPARATE_VARIANTS).sequences.count { "loop " in it.mermaid })
+    }
+
+    @Test
+    fun anAltDiagramNeverCutsALoopInTwo() {
+        val model = ZflSemanticAnalyzer().analyze(ZflParser().parseModel(readViewsTestFile("flow/place-order-flow.zfl")))
+        val variants = zflFlowVariants(model.flows.single()).map { it.variant }
+        val loop = variants.first { "loop retryPayment" in it.title }
+        // the line that holds the loop with at least one other variant of its outcome
+        val line = flowVariantTree(variants).first { it.outcome == loop.outcome }.nodes.first { loop.id in it.variantIds && it.variantIds.size > 1 }
+        val lines = ZflToMermaidDiagramsTransformer().transformVariants(model, line.id)!!.mermaid.lines().map { it.trim() }
+        assertTrue(lines.any { it == "loop retryPayment" }, lines.joinToString("\n"))
+        assertEquals(lines.count { it == "loop retryPayment" }, lines.count { it == "end" } - lines.count { it.startsWith("alt ") })
     }
 
     @Test

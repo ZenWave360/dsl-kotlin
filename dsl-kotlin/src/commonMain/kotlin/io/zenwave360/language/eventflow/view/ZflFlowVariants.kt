@@ -27,9 +27,16 @@ fun zflFlowVariants(
     maxCommandVisitsPerPath: Int = 2
 ): List<ZflFlowVariant> {
     val paths = ZflSequencePaths(flow, maxCommandVisitsPerPath).paths()
-    return flow.end.endOutcomes.keys
-        .flatMap { outcome -> paths.filter { it.endOutcome == outcome } }
-        .mapIndexed { index, path ->
+    val ordered = flow.end.endOutcomes.keys.flatMap { outcome -> paths.filter { it.endOutcome == outcome } }
+    // A cycle is one variant whatever its number of turns (spec:flows/eventflow#ef-r26). The ids count the paths before they
+    // are merged, so a variant without a cycle keeps its id; the one that stands for a cycle keeps its first path's.
+    val withoutTurns = ordered.mapNotNull { path -> path.withoutTurns()?.let { Triple(path.endOutcome, it.first, it.second) } }.toSet()
+    val seen = mutableSetOf<Triple<String, List<SequenceMessage>, List<String>>>()
+    return ordered
+        .mapIndexed { index, path -> index to path }
+        .filter { (_, path) -> path.loop != null || Triple(path.endOutcome, path.messages, path.choices) !in withoutTurns }
+        .filter { (_, path) -> path.loop == null || seen.add(Triple(path.endOutcome, path.drawnMessages, path.drawnChoiceLabels)) }
+        .map { (index, path) ->
             ZflFlowVariant(
                 variant = FlowVariant(
                     id = "sequence:${path.endOutcome}:$index",
@@ -42,7 +49,7 @@ fun zflFlowVariants(
         }
 }
 
-fun sequenceVariantSteps(path: SequencePath): List<String> = listOf(path.start.name) + path.choiceLabels
+fun sequenceVariantSteps(path: SequencePath): List<String> = listOf(path.start.name) + path.drawnChoiceLabels
 
 fun sequenceVariantTitle(path: SequencePath): String = variantTitle(sequenceVariantSteps(path), path.endOutcome)
 
