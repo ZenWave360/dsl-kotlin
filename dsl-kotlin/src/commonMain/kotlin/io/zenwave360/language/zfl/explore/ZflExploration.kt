@@ -1,5 +1,7 @@
 package io.zenwave360.language.zfl.explore
 
+import kotlinx.serialization.json.JsonObject
+
 /**
  * What the explorer found for a flow: one entry per `start`, the explored state graph of each, and the semantics it ran with
  * (spec:dsl-kotlin/flow-explorer#fx-r1, spec:dsl-kotlin/flow-explorer#fx-r7). [toJson] is the result of FX-R7, and
@@ -173,7 +175,10 @@ data class ZflStoryParts(val what: String, val expected: String)
 data class ZflStory(val what: String, val how: String, val expected: String)
 
 /** One step of a trace, with the state it reaches (spec:dsl-kotlin/flow-explorer#fx-r7). */
-data class ZflTraceStep(val state: String, val step: ZflExploredStep)
+data class ZflTraceStep(val state: String, val step: ZflExploredStep) {
+    /** The step as the traces of [ZflExploration.toJson] carry it, to put in another document. */
+    fun toJsonObject(): JsonObject = ZflExplorationJson.trace(this)
+}
 
 /** What a check reports on a state: [state] is where the trace ends (spec:dsl-kotlin/flow-explorer#fx-r6). */
 data class ZflCheckFinding(

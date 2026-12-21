@@ -100,7 +100,7 @@ internal object ZflExplorationJson {
         if (finding.trace.isNotEmpty()) putJsonArray("trace") { finding.trace.forEach { add(trace(it)) } }
     }
 
-    private fun trace(trace: ZflTraceStep): JsonObject = buildJsonObject {
+    fun trace(trace: ZflTraceStep): JsonObject = buildJsonObject {
         val step = trace.step
         put("state", trace.state)
         put("kind", step.kind.label)

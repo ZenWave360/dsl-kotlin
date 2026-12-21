@@ -438,6 +438,15 @@ class ZflNoopExplorerTest {
         assertFailsWith<IllegalArgumentException> { Semantics.of(mapOf("crossContextRead" to "fresh")) }
     }
 
+    @Test
+    fun aTraceStepOnItsOwnIsWrittenAsInTheResult() {
+        val exploration = explore(flow(readsPayment))
+        val steps = exploration.starts.single().let { start -> start.atRest.flatMap { start.traceTo(it.id) } }
+        assertTrue(steps.any { it.step.noop != null })
+        val json = exploration.toJson()
+        steps.forEach { assertTrue(it.toJsonObject().toString() in json, "${it.toJsonObject()}") }
+    }
+
     // ---- the state graph JSON (spec:dsl-kotlin/flow-explorer#fx-r17)
 
     private fun graph(json: String) = Json.parseToJsonElement(json).jsonObject
