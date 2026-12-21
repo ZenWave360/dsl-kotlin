@@ -111,6 +111,7 @@ internal object ZflExplorationJson {
         put("diff", strings(step.diff))
         if (step.assumed.isNotEmpty()) putJsonArray("assumed") { step.assumed.forEach { add(it) } }
         if (step.outcomes.isNotEmpty()) putJsonArray("outcomes") { step.outcomes.forEach { add(it) } }
+        step.chosen?.let { putJsonObject("chosen") { put("command", it.command); put("option", it.option); put("outcome", it.outcome) } }
         step.noop?.let { put("noop", noop(it)) }
         if (step.reads.isNotEmpty()) put("reads", strings(step.reads))
         step.join?.let { put("join", it) }
@@ -203,6 +204,7 @@ internal object ZflExplorationJson {
         putJsonArray("emits") { step.emits.forEach { add(it) } }
         if (step.assumed.isNotEmpty()) putJsonArray("assumed") { step.assumed.forEach { add(it) } }
         if (step.outcomes.isNotEmpty()) putJsonArray("outcomes") { step.outcomes.forEach { add(it) } }
+        step.chosen?.let { putJsonObject("chosen") { put("command", it.command); put("option", it.option); put("outcome", it.outcome) } }
         step.noop?.let { put("noop", noop(it)) }
         if (step.reads.isNotEmpty()) put("reads", strings(step.reads))
         step.join?.let { put("join", it) }

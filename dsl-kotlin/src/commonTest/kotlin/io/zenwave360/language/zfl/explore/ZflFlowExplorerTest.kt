@@ -440,7 +440,7 @@ class ZflFlowExplorerTest {
         assertEquals(JsonArray(emptyList()), start.getValue("findings"))
         val rest = start.getValue("atRest").jsonArray.first().jsonObject
         val step = rest.getValue("trace").jsonArray[2].jsonObject
-        assertEquals(setOf("state", "kind", "command", "trigger", "line", "emits", "diff", "flowNodes", "flowEdges"), step.keys)
+        assertEquals(setOf("state", "kind", "command", "trigger", "line", "emits", "diff", "chosen", "flowNodes", "flowEdges"), step.keys)
     }
 
     @Test
@@ -511,8 +511,8 @@ class ZflFlowExplorerTest {
     }
 
     private companion object {
-        const val PARITY_RESULT = "8dafd329"
-        const val PARITY_GRAPH = "ed8bd3ef"
-        const val PARITY_GRAPH_RACE = "825f0598"
+        const val PARITY_RESULT = "b7975dab"
+        const val PARITY_GRAPH = "eef5c695"
+        const val PARITY_GRAPH_RACE = "8131c0a"
     }
 }

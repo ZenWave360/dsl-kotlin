@@ -175,7 +175,12 @@ data class ZflExploredStep(
     val reads: Map<String, String> = emptyMap(),
     /** For an event that an `and` join took without running its command: what the join still waits for, or that it had fired already. */
     val join: String? = null,
+    /** The outcome the step took, when the same event, timer or continuation has steps with other outcomes from that state (spec:dsl-kotlin/flow-explorer#fx-r17). */
+    val chosen: ZflStepChoice? = null,
 )
+
+/** The outcome of [command] a step took: its [option] and what it is, in the words of [ZflChosenOutcome]. */
+data class ZflStepChoice(val command: String, val option: Int, val outcome: String)
 
 /** A `noop` exit: its [reason] and the [condition] that held, as written, when it has them, and its line. */
 data class ZflStepNoop(val reason: String?, val condition: String?, val line: Int?)

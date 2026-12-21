@@ -539,13 +539,14 @@ class ZflFlowExplorer(
             return draft.copy(result = result, findings = findings, states = judged)
         }
 
+        /** An outcome as text, the same for a state that goes on with it and for the step that chose it. */
+        private fun outcomeText(option: SequenceRunOutcome): String = option.runs.joinToString(" → ") { run ->
+            run.command + run.outcome?.let { " [$it]" }.orEmpty() + (run.events + run.responses).takeIf { it.isNotEmpty() }?.joinToString(", ", " (", ")").orEmpty()
+        }
+
         private fun chosen(cont: Cont, s: St): ZflChosenOutcome {
             val option = cont.consumer?.let { outcomes[it.id to cont.trigger]?.list?.getOrNull(cont.option) }
-            val text = option?.let { o ->
-                o.runs.joinToString(" → ") { run ->
-                    run.command + run.outcome?.let { " [$it]" }.orEmpty() + (run.events + run.responses).takeIf { it.isNotEmpty() }?.joinToString(", ", " (", ")").orEmpty()
-                }
-            }.orEmpty()
+            val text = option?.let(::outcomeText).orEmpty()
             return ZflChosenOutcome(
                 cont.command, cont.option, text, cont.trigger, cont.line, cont.caller, cont.op, cont.used.map { it.substringAfterLast('.').toIntOrNull() ?: 0 },
                 option?.let { o -> cont.silent.sorted().map { o.runs[it].command } }.orEmpty(),
@@ -660,10 +661,19 @@ class ZflFlowExplorer(
         private fun actions(s: St): List<Action> =
             s.pending.distinct().map { Action.Deliver(it) } + s.conts.distinct().map { Action.Continue(it) } + s.timers.withIndex().filter { it.value == 1 || it.value == 3 }.map { Action.Fire(it.index) }
 
-        private class Successor(val state: St, val step: ZflExploredStep, val signature: String)
+        /** [choice] is the outcome the step took, which it tells when there was another ([telling]). */
+        private class Successor(val state: St, val step: ZflExploredStep, val signature: String, val choice: ZflStepChoice? = null)
+
+        /** The [successors] of one action with the outcome of each, when they differ in it. Steps that are one in the graph count once. */
+        private fun telling(successors: List<Successor>): List<Successor> {
+            fun differ(some: List<Successor>) = some.any { it.choice != some.first().choice }
+            if (!differ(successors) || !differ(successors.distinctBy { it.state.key to it.signature })) return successors
+            return successors.map { Successor(it.state, it.step.copy(chosen = it.choice), it.signature, it.choice) }
+        }
 
         private inner class Plan(val option: SequenceRunOutcome) {
             val ops: List<OutcomeOp> = operationsOf(option)
+            val text: String by lazy { outcomeText(option) }
 
             /**
              * What the outcome is up to [fork]: the same for the outcomes that only differ from there on. What a run emits is part of it
@@ -779,7 +789,7 @@ class ZflFlowExplorer(
                 result += succeed(baseState, s, branch, all.plans, optionIndex, consumer, trigger, kind, command, timerLabel, line, emptySet(), 0, leaving, caller)
             }
             if (leaving && result.isEmpty()) blocked(consumer!!.command, ring, reasons)
-            return result
+            return telling(result)
         }
 
         private fun blocked(command: String, ring: Set<String>, reasons: Reasons) {
@@ -831,7 +841,7 @@ class ZflFlowExplorer(
                 kind, command, timerLabel, if (kind == ZflStepKind.CONTINUATION) null else trigger, line, events, branch, from, state, ran, idRuns, consumer?.policy?.takeIf { caller == null }, found,
                 if (0 in branch.noops) option.runs[0].noop else null, caller,
             )
-            return Successor(state, step, step.signature())
+            return Successor(state, step, step.signature(), command?.let { ZflStepChoice(it, shared, plans[shared].text) })
         }
 
         private val undoings = HashMap<List<Any?>, Set<Int>>()
@@ -894,7 +904,7 @@ class ZflFlowExplorer(
             // a caller that moved its member for the answer it expected, when a later row of the command called does nothing, emits nothing
             val result = go(unanswered = false).ifEmpty { if (cont.leaving) emptyList() else go(unanswered = true) }
             if (cont.leaving && result.isEmpty()) blocked(consumer.command, ring, reasons)
-            return result
+            return telling(result)
         }
 
         /**

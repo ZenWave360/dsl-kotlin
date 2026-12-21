@@ -3,6 +3,7 @@ package io.zenwave360.language.zfl.explore
 import io.zenwave360.language.zfl.explore.AcceptanceFixtures.arcadiaZdls
 import io.zenwave360.language.zfl.explore.AcceptanceFixtures.load
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import io.zenwave360.language.zdl.ZdlParser
@@ -31,11 +32,48 @@ class ZflStateGraphJsonTest {
 
     private val arcadia by lazy { AcceptanceFixtures.explore(load("arcadia/today", "place-order-flow.experimental.zfl", arcadiaZdls)) }
 
+    private fun graph(start: ZflStartExploration, flow: String = "F") = Json.parseToJsonElement(start.graphJson(flow)).jsonObject
+
+    private fun edges(start: ZflStartExploration) = graph(start)["edges"]!!.jsonArray.map { it.jsonObject }
+
+    private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
+
     @Test
     fun theStartOfTheArcadiaFlowIsOnTheLineOfItsKeyword() {
         val start = arcadia.starts.single { it.start == "StartOrderCheckout" }
         assertEquals(86, start.line)
         assertEquals(86, start.traceTo("s1").first().step.line)
+    }
+
+    @Test
+    fun theStepsOfOneCommandTellTheOutcomeChosenAsTheNodeTheyReachDoes() {
+        val start = arcadia.starts.single { it.start == "StartOrderCheckout" }
+        val nodes = graph(start)["nodes"]!!.jsonArray.map { it.jsonObject }.associateBy { it.text("id") }
+        val authorize = edges(start).filter { it["command"]?.jsonPrimitive?.content == "authorizePayment" && it.text("kind") == "delivery" }.groupBy { it.text("from") }.values.first()
+        assertEquals(3, authorize.size)
+        assertEquals(3, authorize.map { it.getValue("chosen").jsonObject.text("outcome") }.toSet().size)
+        authorize.forEach { edge ->
+            val chosen = edge.getValue("chosen").jsonObject
+            assertEquals(setOf("command", "option", "outcome"), chosen.keys)
+            val node = nodes.getValue(edge.text("to")).getValue("chosen").jsonArray.map { it.jsonObject }.single { it.text("command") == "authorizePayment" }
+            assertEquals(chosen, JsonObject(node.filterKeys { it in chosen.keys }))
+        }
+        // a trace step says the same as its edge
+        val reached = authorize.last()
+        val step = ZflTraceStep(reached.text("to"), start.steps.single { it.from == reached.text("from") && it.to == reached.text("to") }).toJsonObject()
+        assertEquals(reached["chosen"], step["chosen"])
+    }
+
+    @Test
+    fun noTwoStepsOutOfAnArcadiaStateLookTheSame() = arcadia.starts.forEach { start ->
+        val same = edges(start).groupBy { edge -> edge.filterKeys { it != "to" } }.values.filter { it.size > 1 }
+        assertEquals(emptyList(), same.map { group -> "${group.first().text("from")} to ${group.map { it.text("to") }}" }, start.start)
+    }
+
+    @Test
+    fun aStepWithNothingToChooseSaysNothing() {
+        val start = slow(open + "when A, B do slow {\nservice Stock.StockService\nemits Done\n}")
+        assertTrue(edges(start).none { "chosen" in it })
     }
 
     companion object {
