@@ -29,6 +29,15 @@ class ZflStateGraphJsonTest {
         assertEquals(first.toJson(), second.toJson())
     }
 
+    private val arcadia by lazy { AcceptanceFixtures.explore(load("arcadia/today", "place-order-flow.experimental.zfl", arcadiaZdls)) }
+
+    @Test
+    fun theStartOfTheArcadiaFlowIsOnTheLineOfItsKeyword() {
+        val start = arcadia.starts.single { it.start == "StartOrderCheckout" }
+        assertEquals(86, start.line)
+        assertEquals(86, start.traceTo("s1").first().step.line)
+    }
+
     companion object {
         fun assertDistinct(start: ZflStartExploration, flow: String = "F") {
             val nodes = Json.parseToJsonElement(start.graphJson(flow)).jsonObject["nodes"]!!.jsonArray.map { it.jsonObject.filterKeys { key -> key != "id" } }

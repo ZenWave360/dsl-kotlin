@@ -42,10 +42,10 @@ class ArcadiaOutcomesAcceptanceTest {
         assertEquals(
             setOf(
                 reauthorize,
-                "E1 line 275 [] stuck: at rest no end was reached (Order CREATED, StockReservation [RELEASED], Payment RETRY_EXHAUSTED, Fulfillment none)",
+                "E1 line 281 [] stuck: at rest no end was reached (Order CREATED, StockReservation [RELEASED], Payment RETRY_EXHAUSTED, Fulfillment none)",
                 "E3 line 338 [Payment] orderCancelled reached with Payment AUTHORIZED; expected [none, DECLINED, FAILED, RETRY_EXHAUSTED, VOIDED, VOID_FAILED]",
-                "E5 line 155 [Order] confirmOrder reached while Order is CANCELLED, outside every from: CREATED",
-                "E5 line 294 [Order] cancelOrder reached while Order is CANCELLED, outside every from: CREATED, CONFIRMED",
+                "E5 line 162 [Order] confirmOrder reached while Order is CANCELLED, outside every from: CREATED",
+                "E5 line 301 [Order] cancelOrder reached while Order is CANCELLED, outside every from: CREATED, CONFIRMED",
             ),
             removed,
         )

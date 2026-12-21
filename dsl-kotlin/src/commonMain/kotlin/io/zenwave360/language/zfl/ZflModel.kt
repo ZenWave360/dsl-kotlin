@@ -43,12 +43,21 @@ class ZflModel(private val delegate: MutableMap<String, Any?> = buildMap()) : Mu
     fun getProblems(): MutableList<MutableMap<String, Any?>> =
         delegate["problems"] as MutableList<MutableMap<String, Any?>>
 
+    /** Line and character of the keyword of an element, whose range in `locations` starts at its doc comment or annotations. */
+    private val declarations = mutableMapOf<String, Pair<Int, Int>>()
+
+    internal fun setDeclaration(path: String, line: Int, character: Int) {
+        declarations[path] = line to character
+    }
+
+    /** Where the element at [path] is declared: after its doc comment and annotations. */
     fun sourceRef(path: String): SourceRef {
         val position = getLocations()[path] as? IntArray
+        val (line, character) = declarations[path] ?: ((position?.getOrNull(2) ?: 1) to (position?.getOrNull(3) ?: 0))
         return SourceRef(
             file = delegate["source"]?.toString() ?: "<zfl>",
-            line = position?.getOrNull(2)?.coerceAtLeast(1) ?: 1,
-            column = (position?.getOrNull(3) ?: 0) + 1,
+            line = line.coerceAtLeast(1),
+            column = character + 1,
         )
     }
 

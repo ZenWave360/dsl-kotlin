@@ -19,6 +19,7 @@ import io.zenwave360.language.zfl.internal.ZflListenerUtils.getArray
 import io.zenwave360.language.zfl.internal.ZflListenerUtils.camelCase
 import io.zenwave360.language.zfl.internal.ZflListenerUtils.javadoc
 import io.zenwave360.language.zfl.internal.ZflListenerUtils.getLocations
+import io.zenwave360.language.zfl.internal.ZflListenerUtils.declarationToken
 import io.zenwave360.language.zfl.internal.ZflListenerUtils.first
 
 class ZflListenerImpl : ZflBaseListener() {
@@ -64,7 +65,7 @@ class ZflListenerImpl : ZflBaseListener() {
         model.appendTo("flows", name, currentStack.last())
 
         val flowLocation = "flows.$name"
-        model.setLocation(flowLocation, getLocations(ctx))
+        locate(flowLocation, ctx)
         model.setLocation("$flowLocation.name", getLocations(ctx.flow_name()))
     }
 
@@ -87,7 +88,7 @@ class ZflListenerImpl : ZflBaseListener() {
         @Suppress("UNCHECKED_CAST")
         val rules = flow.getOrPut("rules") { mutableListOf<Any?>() } as MutableList<Any?>
         rules.add(rule)
-        model.setLocation("flows.$flowName.rules[${rules.size - 1}]", getLocations(ctx))
+        locate("flows.$flowName.rules[${rules.size - 1}]", ctx)
     }
 
     override fun enterOption(ctx: ZflParser.OptionContext) {
@@ -178,6 +179,8 @@ class ZflListenerImpl : ZflBaseListener() {
 
         model.setLocation("starts.$name", getLocations(ctx))
         model.setLocation("starts.${name}.name", getLocations(ctx.flow_start_name()))
+        // the start of this flow, as another flow may have one with the same name
+        locate("flows.${flow["name"]}.starts.$name", ctx)
     }
 
     override fun exitFlow_start(ctx: ZflParser.Flow_startContext) {
@@ -221,7 +224,7 @@ class ZflListenerImpl : ZflBaseListener() {
         val views = flow.getOrPut("views") { mutableListOf<Any?>() } as MutableList<Any?>
         views.add(view)
         val viewPath = "flows.$flowName.views[${views.size - 1}]"
-        model.setLocation(viewPath, getLocations(ctx))
+        locate(viewPath, ctx)
         model.setLocation("$viewPath.key", getLocations(key))
         expectWord(ctx.flow_view_keyword(), "view", "$viewPath.view")
         expectWord(ctx.flow_view_by(), "by", "$viewPath.by")
@@ -256,6 +259,12 @@ class ZflListenerImpl : ZflBaseListener() {
             model.addProblem(path, ctx.text, "Incomplete $what")
         }
         if (currentStack.size == depth) currentStack.addLast(buildMap())
+    }
+
+    /** The range of an element, which has its doc comment and annotations, and where its keyword is. */
+    private fun locate(path: String, ctx: ParserRuleContext) {
+        model.setLocation(path, getLocations(ctx))
+        declarationToken(ctx)?.let { model.setDeclaration(path, it.line, it.charPositionInLine) }
     }
 
     /** `view`, `timer`, `by`, `after`, `at` and `unless` are contextual words: the grammar reads an ID, this checks which. */
@@ -293,7 +302,7 @@ class ZflListenerImpl : ZflBaseListener() {
             triggers = listOfNotNull(after),
             options = getOptions(ctx.annotations()),
             definition = false,
-            locations = getLocations(ctx),
+            block = ctx,
             annotations = ctx.annotations(),
             baseKey = "$actionName@timer[${after?.let { "after $it" } ?: "at $at"}]",
         )
@@ -311,7 +320,7 @@ class ZflListenerImpl : ZflBaseListener() {
         @Suppress("UNCHECKED_CAST")
         val timers = flow.getOrPut("timers") { mutableListOf<Any?>() } as MutableList<Any?>
         timers.add(timer)
-        model.setLocation("flows.$flowName.timers[${timers.size - 1}]", getLocations(ctx))
+        locate("flows.$flowName.timers[${timers.size - 1}]", ctx)
         currentStack.addLast(timer)
     }
 
@@ -366,7 +375,7 @@ class ZflListenerImpl : ZflBaseListener() {
             triggers = triggers,
             options = getOptions(ctx.annotations()),
             definition = false,
-            locations = getLocations(ctx),
+            block = ctx,
             annotations = ctx.annotations(),
         )
 
@@ -385,7 +394,7 @@ class ZflListenerImpl : ZflBaseListener() {
         val whens = (flow["whens"] as MutableList<Any?>)
         whens.add(whenBlock)
 
-        model.setLocation("flows.$flowName.whens[${whens.size - 1}]", getLocations(ctx))
+        locate("flows.$flowName.whens[${whens.size - 1}]", ctx)
         model.setLocation("flows.$flowName.whens[${whens.size - 1}].triggers", getLocations(ctx.flow_when_trigger()))
 
         val triggerPath = "flows.$flowName.whens[${whens.size - 1}].triggers"
@@ -417,7 +426,7 @@ class ZflListenerImpl : ZflBaseListener() {
             triggers = emptyList(),
             options = getOptions(ctx.annotations()),
             definition = true,
-            locations = getLocations(ctx),
+            block = ctx,
             annotations = ctx.annotations(),
         ))
     }
@@ -707,7 +716,7 @@ class ZflListenerImpl : ZflBaseListener() {
         currentStack.addLast(end)
         val flow = currentStack[currentStack.size - 2]
         flow["end"] = end
-        model.setLocation("flows.${flow["name"]}.end", getLocations(ctx))
+        locate("flows.${flow["name"]}.end", ctx)
     }
 
     override fun exitFlow_end(ctx: ZflParser.Flow_endContext) {
@@ -791,7 +800,7 @@ class ZflListenerImpl : ZflBaseListener() {
         triggers: List<String>,
         options: MutableMap<String, Any?>,
         definition: Boolean,
-        locations: IntArray?,
+        block: ParserRuleContext,
         annotations: ZflParser.AnnotationsContext? = null,
         baseKey: String? = null,
     ): MutableMap<String, Any?> {
@@ -827,7 +836,7 @@ class ZflListenerImpl : ZflBaseListener() {
             .with("responses", mutableListOf<Any?>())
             .with("responseDetails", mutableListOf<Any?>())
         occurrences.add(occurrence)
-        model.setLocation(locationPath, locations)
+        locate(locationPath, block)
         addRuleNames(occurrence, locationPath, annotations)
         return occurrence
     }

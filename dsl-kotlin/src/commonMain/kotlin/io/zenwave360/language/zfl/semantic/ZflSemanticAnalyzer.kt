@@ -982,8 +982,9 @@ class ZflSemanticAnalyzer {
             "actions.$name"
         }
         val preferred = "flows.$flowName.$relative"
-        return if (preferred in sourceModel.getLocations()) sourceModel.sourceRef(preferred)
-        else sourceModel.sourceRef("flows.$flowName")
+        // a command is where its first block is
+        val path = listOf(preferred, "$preferred.occurrences[0]").firstOrNull { it in sourceModel.getLocations() }
+        return sourceModel.sourceRef(path ?: "flows.$flowName")
     }
 
     private data class MutableCallStep(
