@@ -7,7 +7,7 @@ import io.zenwave360.language.eventflow.view.SequenceRun
 import io.zenwave360.language.eventflow.view.SequenceRunOutcome
 import io.zenwave360.language.eventflow.view.ZflFlowVariant
 import io.zenwave360.language.eventflow.view.ZflSequencePaths
-import io.zenwave360.language.eventflow.view.zflFlowVariants
+import io.zenwave360.language.eventflow.view.zflFlowPaths
 import io.zenwave360.language.source.SourceRef
 import io.zenwave360.language.zdl.ZdlModel
 import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcome
@@ -73,7 +73,8 @@ class ZflLifecycleWalker(
         val view = flow.view ?: return null
         val lifecycles = ZflLifecycles(flow, view.members, zdls)
         val runner = ZflSequencePaths(flow, maxCommandVisits, silentOutcomes = true, conditions = true, linesAfterAsyncCall = true)
-        val walked = zflFlowVariants(flow, maxCommandVisits).map { VariantWalker(flow, lifecycles, runner, it) }
+        // each number of turns of a cycle is a walk of its own: they are one variant only for the diagrams (spec:flows/eventflow#ef-r27)
+        val walked = zflFlowPaths(flow, maxCommandVisits).map { VariantWalker(flow, lifecycles, runner, it.variant) }
         val variants = walked.map { it.walk() }
         return ZflFlowWalk(flow.name, view.name, maxWalksPerVariant, variants, endLines(flow, walked, variants))
     }

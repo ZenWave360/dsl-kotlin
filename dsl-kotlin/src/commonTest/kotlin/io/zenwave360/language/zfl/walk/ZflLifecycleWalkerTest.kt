@@ -672,4 +672,54 @@ class ZflLifecycleWalkerTest {
         val json = Json.encodeToString(ZflFlowWalk.serializer(), walk)
         assertEquals(walk, Json.decodeFromString(ZflFlowWalk.serializer(), json))
     }
+
+    @Test
+    fun aCycleIsWalkedWithEachNumberOfTurnsAndNotOnlyAsItIsDrawn() {
+        // the first retry ends FIRST, the second one LATER: only the variant with one retry is wrong, and the diagrams do not draw it
+        val zdl = """
+            @aggregate
+            @lifecycle(field: status, initial: FAILED)
+            entity Payment { orderId String required unique  status PaymentStatus }
+            enum PaymentStatus { FAILED, FIRST, LATER }
+            input PayInput { orderId String }
+            service PayService for (Payment) {
+                @transition(to: FAILED)
+                pay(PayInput) Payment
+                @transition(from: FAILED, to: FAILED)
+                @transition(from: FIRST, to: LATER)
+                retry(PayInput) Payment
+                @transition(from: FAILED, to: FIRST)
+                @transition(from: LATER, to: LATER)
+                again(PayInput) Payment
+            }
+        """
+        val zfl = """
+            systems { Pay { service PayService { commands: pay, retry, again } } }
+            flow RetryFlow {
+                view V by Payment.orderId { Payment }
+                start Go { orderId String }
+                when Go do pay {
+                    service Pay.PayService
+                    emits Declined
+                }
+                when Declined do retry {
+                    service Pay.PayService
+                    emits Retried
+                }
+                when Retried do again {
+                    service Pay.PayService
+                    @outcome(ok)
+                    emits Okay
+                    @outcome(no)
+                    emits Declined
+                }
+                end { ok: Okay { Payment: LATER } }
+            }
+        """
+        val flow = ZflLinter().lint(zfl, "flow.zfl").model.flows.single()
+        val variants = ZflLifecycleWalker().walk(flow, mapOf("Pay" to ZdlParser().parseModel(zdl)))!!.variants
+        assertEquals(listOf(1, 2), variants.map { variant -> variant.walks.single().steps.count { it.command == "retry" } })
+        assertEquals(listOf("At rest Payment is FIRST, but 'ok' expects LATER (in 'from Go → ok to ok')."), variants.flatMap { it.findings }.map { it.message })
+        assertEquals(2, variants.map { it.title }.toSet().size, "${variants.map { it.title }}")
+    }
 }

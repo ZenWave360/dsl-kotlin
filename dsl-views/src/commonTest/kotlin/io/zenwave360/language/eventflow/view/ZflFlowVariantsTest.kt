@@ -17,7 +17,7 @@ class ZflFlowVariantsTest {
                 .execute(content, MermaidSequenceRenderMode.SEPARATE_VARIANTS)
                 .sequences
 
-            // ids count the paths before a cycle's turns are merged (spec:flows/eventflow#ef-r26), so they may skip a number
+            // ids count the paths before a cycle's turns are merged (spec:flows/eventflow#ef-r27), so they may skip a number
             assertEquals(sequences.map { it.title }, variants.map { it.title })
             assertEquals(sequences.map { it.endOutcome }, variants.map { it.id.removePrefix("sequence:").substringBefore(':') })
             assertEquals(variants.size, variants.map { it.id }.toSet().size)
