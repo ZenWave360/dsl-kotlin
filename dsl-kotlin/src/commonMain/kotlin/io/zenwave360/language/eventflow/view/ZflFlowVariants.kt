@@ -25,27 +25,30 @@ data class ZflFlowVariant(
 fun zflFlowVariants(
     flow: ZflFlow,
     maxCommandVisitsPerPath: Int = 2
-): List<ZflFlowVariant> = zflFlowPaths(flow, maxCommandVisitsPerPath).filter { it.drawn }.map { it.variant }
+): List<ZflFlowVariant> = zflFlowPaths(flow, maxCommandVisitsPerPath).filter { it.drawn }.map { ZflFlowVariant(it.variant, it.path) }
 
-/** A path of a flow as a [variant] of its own, and whether the diagrams draw it: another one may stand for it. */
-internal class ZflFlowPath(val variant: ZflFlowVariant, val drawn: Boolean)
+/** A [path] of a flow and the [variant] it is of, and whether the diagrams draw that variant with this path. */
+internal class ZflFlowPath(val variant: FlowVariant, val path: SequencePath, val drawn: Boolean)
 
 /**
  * Every path of [flow], the ones that differ only in the turns of their cycles too, which the diagrams draw as one variant
  * (spec:flows/eventflow#ef-r27). The ids count all of them, so a variant without a cycle keeps its id, and the one that stands for
- * the others keeps its first path's.
+ * the others keeps its first path's. A path that is not drawn is of the variant that is: the one drawn the same, else the first
+ * that draws it with one more cycle.
  */
 internal fun zflFlowPaths(flow: ZflFlow, maxCommandVisitsPerPath: Int): List<ZflFlowPath> {
     val paths = ZflSequencePaths(flow, maxCommandVisitsPerPath).paths()
     val ordered = flow.end.endOutcomes.keys.flatMap { outcome -> paths.filter { it.endOutcome == outcome } }
-    val withoutACycle = ordered.flatMap { path -> path.withoutACycle().map { path.endOutcome to it } }.toSet()
-    val seen = mutableSetOf<Any>()
+    val shown: List<Any> = ordered.map { it.endOutcome to it.drawn }
+    val withMore = mutableMapOf<Any, Int>()
+    ordered.forEachIndexed { index, path -> path.withoutACycle().forEach { withMore.getOrPut(path.endOutcome to it) { index } } }
+    // a path without a cycle is only ever itself, but one with cycles may be drawn as another is
+    fun drawnBy(index: Int): Int = withMore[shown[index]]?.let(::drawnBy) ?: if (ordered[index].parts.isEmpty()) index else shown.indexOf(shown[index])
     return ordered.mapIndexed { index, path ->
-        val shown = path.endOutcome to path.drawn
-        val drawn = shown !in withoutACycle && (path.parts.isEmpty() || seen.add(shown))
-        // a path that is not drawn has every turn in its title, which tells it from the one that is
-        val steps = if (drawn) sequenceVariantSteps(path) else listOf(path.start.name) + path.choiceLabels
-        ZflFlowPath(ZflFlowVariant(FlowVariant("sequence:${path.endOutcome}:$index", variantTitle(steps, path.endOutcome), path.endOutcome, steps), path), drawn)
+        val drawn = drawnBy(index)
+        val of = ordered[drawn]
+        val steps = sequenceVariantSteps(of)
+        ZflFlowPath(FlowVariant("sequence:${of.endOutcome}:$drawn", variantTitle(steps, of.endOutcome), of.endOutcome, steps), path, drawn == index)
     }
 }
 

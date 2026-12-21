@@ -14,7 +14,7 @@ import kotlinx.serialization.Serializable
 data class ZflFlowWalk(
     val flow: String,
     val view: String,
-    /** The bound on walks per variant this was computed with. */
+    /** The bound on walks per variant this was computed with, for each number of turns of its cycles. */
     val maxWalksPerVariant: Int,
     val variants: List<ZflVariantWalk>,
     val endLines: List<ZflEndLineWalk>,
@@ -22,7 +22,10 @@ data class ZflFlowWalk(
     val findings: List<ZflWalkFinding> get() = variants.flatMap { it.findings }
 }
 
-/** Every walk of one variant: the variant itself, then each extra walk a timer firing earlier adds. */
+/**
+ * Every walk of one variant: the variant itself, then each extra walk a timer firing earlier adds; and the same for each other number of
+ * turns of its cycles (spec:flows/eventflow#ef-r27).
+ */
 @Serializable
 data class ZflVariantWalk(
     /** The variant's id, as the variant tree names it (spec:flows/eventflow#ef-r25). */

@@ -1,5 +1,6 @@
 package io.zenwave360.language.zfl.walk
 
+import io.zenwave360.language.eventflow.view.zflFlowVariants
 import io.zenwave360.language.zdl.ZdlParser
 import io.zenwave360.language.zfl.lint.ZflLinter
 import io.zenwave360.language.zfl.semantic.Severity
@@ -675,7 +676,7 @@ class ZflLifecycleWalkerTest {
 
     @Test
     fun aCycleIsWalkedWithEachNumberOfTurnsAndNotOnlyAsItIsDrawn() {
-        // the first retry ends FIRST, the second one LATER: only the variant with one retry is wrong, and the diagrams do not draw it
+        // the first retry ends FIRST, the second one LATER: only the path with one retry is wrong, and the diagrams do not draw it
         val zdl = """
             @aggregate
             @lifecycle(field: status, initial: FAILED)
@@ -717,9 +718,17 @@ class ZflLifecycleWalkerTest {
             }
         """
         val flow = ZflLinter().lint(zfl, "flow.zfl").model.flows.single()
-        val variants = ZflLifecycleWalker().walk(flow, mapOf("Pay" to ZdlParser().parseModel(zdl)))!!.variants
-        assertEquals(listOf(1, 2), variants.map { variant -> variant.walks.single().steps.count { it.command == "retry" } })
-        assertEquals(listOf("At rest Payment is FIRST, but 'ok' expects LATER (in 'from Go → ok to ok')."), variants.flatMap { it.findings }.map { it.message })
-        assertEquals(2, variants.map { it.title }.toSet().size, "${variants.map { it.title }}")
+        val walk = ZflLifecycleWalker().walk(flow, mapOf("Pay" to ZdlParser().parseModel(zdl)))!!
+        // one variant, the one the diagrams draw, which fails as one of its paths does
+        val drawn = zflFlowVariants(flow).single().variant
+        val variant = walk.variants.single()
+        assertEquals(drawn.id to drawn.title, variant.variantId to variant.title)
+        assertEquals(setOf(1, 2), variant.walks.map { path -> path.steps.count { it.command == "retry" } }.toSet())
+        assertTrue(variant.failing)
+        assertEquals(listOf("At rest Payment is FIRST, but 'ok' expects LATER (in '${drawn.title}')."), variant.findings.map { it.message })
+        assertEquals(listOf(drawn.id to drawn.title), variant.walks.flatMap { it.findings }.map { it.variantId to it.variantTitle })
+        val end = walk.endLines.single().members.single()
+        assertEquals(listOf(drawn.id) to setOf("FIRST", "LATER"), end.failingVariants to end.reached.toSet())
+        assertEquals(false, variant.members.single().reachesExpected)
     }
 }

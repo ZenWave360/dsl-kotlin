@@ -5,7 +5,7 @@ import io.zenwave360.language.eventflow.view.SequenceDecision
 import io.zenwave360.language.eventflow.view.SequenceRead
 import io.zenwave360.language.eventflow.view.SequenceRun
 import io.zenwave360.language.eventflow.view.SequenceRunOutcome
-import io.zenwave360.language.eventflow.view.ZflFlowVariant
+import io.zenwave360.language.eventflow.view.ZflFlowPath
 import io.zenwave360.language.eventflow.view.ZflSequencePaths
 import io.zenwave360.language.eventflow.view.zflFlowPaths
 import io.zenwave360.language.source.SourceRef
@@ -47,6 +47,9 @@ import io.zenwave360.language.zfl.semantic.ZflTimer
  * A timer armed and not yet disarmed may fire before any later step of the variant: each such place is an extra walk, the
  * timer and what it triggers running there. A variant has at most [maxWalksPerVariant] walks; the walk says when it stops.
  *
+ * The paths that differ only in the turns of their cycles are one variant (spec:flows/eventflow#ef-r27), told by the id and the title the
+ * diagrams give it. Each path is walked, up to its own bound, and the variant fails when any of them does.
+ *
  * `noop` exits and state conditions are honoured (spec:dsl-kotlin/flow-explorer#fx-r15): a walk where a condition cannot be what
  * its commands did is not one, and is left out. So a timer that finds its `noop` condition holding changes and triggers nothing,
  * and a variant that a timer turns into a `noop` is not walked with that firing. A variant with no walk cannot happen. A rule, or
@@ -75,15 +78,19 @@ class ZflLifecycleWalker(
         val runner = ZflSequencePaths(flow, maxCommandVisits, silentOutcomes = true, conditions = true, linesAfterAsyncCall = true)
         val answering = ZflSequencePaths(flow, maxCommandVisits, silentOutcomes = true, conditions = true, linesAfterAsyncCall = true, mayStaySilent = { lifecycles.transitions(it) != null })
         // each number of turns of a cycle is a walk of its own: they are one variant only for the diagrams (spec:flows/eventflow#ef-r27)
-        val walked = zflFlowPaths(flow, maxCommandVisits).map { VariantWalker(flow, lifecycles, runner, answering, it.variant) }
-        val variants = walked.map { it.walk() }
+        val paths = zflFlowPaths(flow, maxCommandVisits)
+        val walked = paths.filter { it.drawn }.map { drawn ->
+            // the path the diagrams draw first
+            paths.filter { it.variant.id == drawn.variant.id }.sortedBy { !it.drawn }.map { VariantWalker(flow, lifecycles, runner, answering, it) }
+        }
+        val variants = walked.map { ofVariant -> ofVariant.first().together(ofVariant.map { it.walk() }) }
         return ZflFlowWalk(flow.name, view.name, maxWalksPerVariant, variants, endLines(flow, walked, variants))
     }
 
-    private fun endLines(flow: ZflFlow, walked: List<VariantWalker>, variants: List<ZflVariantWalk>): List<ZflEndLineWalk> =
+    private fun endLines(flow: ZflFlow, walked: List<List<VariantWalker>>, variants: List<ZflVariantWalk>): List<ZflEndLineWalk> =
         flow.end.outcomes.flatMap { outcome ->
             outcome.variants.filter { it.expectedStates.isNotEmpty() }.map { line ->
-                val ending = walked.indices.filter { walked[it].endLine === line }.map { variants[it] }
+                val ending = walked.indices.filter { walked[it].first().endLine === line }.map { variants[it] }
                 ZflEndLineWalk(outcome.name, line.events, line.sourceRef, line.expectedStates.mapNotNull { (member, expected) ->
                     if (ending.none { variant -> variant.members.any { it.member == member } }) return@mapNotNull null
                     ZflEndMemberWalk(
@@ -103,12 +110,12 @@ class ZflLifecycleWalker(
         val runner: ZflSequencePaths,
         /** The same, with the outcomes where a command called does nothing: what a timer or a policy the variant does not follow may do. */
         val answering: ZflSequencePaths,
-        variant: ZflFlowVariant,
+        flowPath: ZflFlowPath,
     ) {
         private val answers = DeclaredAnswers(flow)
-        private val id = variant.variant.id
-        private val title = variant.variant.title
-        private val path = variant.path
+        private val id = flowPath.variant.id
+        private val title = flowPath.variant.title
+        private val path = flowPath.path
         /** The variant's steps: a run an event triggers, with the runs of its calls. */
         private val steps: List<List<SequenceRun>> = path.runs.fold(mutableListOf<MutableList<SequenceRun>>()) { steps, run ->
             if (run.trigger != null || steps.isEmpty()) steps += mutableListOf(run) else steps.last() += run
@@ -123,6 +130,16 @@ class ZflLifecycleWalker(
         /** Steps of the search for completions visited so far; the search stops at [maxWork]. */
         private var work = 0
         private var workBoundReached = false
+
+        /** The walk of the variant from the [walks] of its paths, this one's first: it fails when any of them does. */
+        fun together(walks: List<ZflVariantWalk>): ZflVariantWalk {
+            val first = walks.singleOrNull()?.let { return it } ?: walks.first()
+            val all = walks.flatMap { it.walks }
+            return first.copy(walks = all, members = members(all), findings = distinct(walks.flatMap { it.findings }), boundReached = walks.any { it.boundReached })
+        }
+
+        /** One finding per place and detail, one without a timer firing earlier when there is one. */
+        private fun distinct(findings: List<ZflWalkFinding>): List<ZflWalkFinding> = findings.sortedBy { it.timer != null }.distinctBy { Triple(it.check, it.sourceRef, it.detail) }
 
         fun walk(): ZflVariantWalk {
             val walks = mutableListOf<ZflWalk>()
@@ -162,9 +179,7 @@ class ZflLifecycleWalker(
                     }
                 }
             }
-            // one finding per place and detail, one without a timer firing earlier when there is one
-            val findings = walks.flatMap { it.findings }.sortedBy { it.timer != null }
-                .distinctBy { Triple(it.check, it.sourceRef, it.detail) }.toMutableList()
+            val findings = distinct(walks.flatMap { it.findings }).toMutableList()
             if (boundReached) {
                 findings += ZflWalkFinding(
                     ZflWalkCheck.BOUND_REACHED, Severity.INFO,
