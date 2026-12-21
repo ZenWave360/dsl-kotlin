@@ -88,16 +88,18 @@ class ArcadiaAcceptanceTest {
 
     /**
      * GAP, FX-AC2: the repair of report 1.9f (R1 to R4, as ZFL and ZDL text in the fixtures) does not give 0 bad states at rest, with the
-     * explorer reading FX-S5 as written. Three bad states are left, each with its cause (details in the triage report):
+     * explorer reading FX-S5 as written. Four bad states are left, each with its cause (details in the triage report):
      * 1. the expiry start run alone (`ReservationExpired` as a start of its own, all members none): E1, FX-G12;
      * 2. `StockUnavailable` leaves the Order CREATED and the reservation RESERVED: E3 at `stockGone`; the event names no state of Order,
      *    so the row `to: CREATED` is kept. The ZDL of the repair has no `@success` and `@failure`, which would say it (CO-R9);
      * 3. Payment AUTHORIZED when `confirmOrder` finds the order cancelled and releaseStock/expireReservation released the stock first: the
      *    callee outside its `from` does nothing (FX-G2, FX-D14) and the flow stops (FX-B6), while the repair needs it to answer
-     *    `ReservationNotHeld`: a `@failure` without `to` declares events, not a response (CO-R10).
+     *    `ReservationNotHeld`: a `@failure` without `to` declares events, not a response (CO-R10);
+     * 4. Payment CAPTURED and Fulfillment SCHEDULED on a cancelled order, `completed` and `orderCancelled` both reached: when that same
+     *    call is rejected on a released reservation, confirmOrder goes on to `emits OrderConfirmed` (FX-R15, FX-D15).
      */
     @Test
-    @Ignore // gap: the expiry start alone (FX-G12), D7 (CO-R9), the answer outside `from` (FX-B6, CO-R10)
+    @Ignore // gap: the expiry start alone (FX-G12), D7 (CO-R9), the answer outside `from` (FX-B6, CO-R10, FX-D15)
     fun theRepairGivesNoBadStateAtRest() {
         val repaired = explore(load(reportRev, "place-order-flow.repaired.zfl", fixedRepair()))
         assertEquals(emptyList(), badAtRest(repaired).map { it.first to it.second.members })
