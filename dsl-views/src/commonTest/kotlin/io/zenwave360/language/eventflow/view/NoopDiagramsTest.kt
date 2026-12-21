@@ -75,7 +75,7 @@ class NoopDiagramsTest {
 
     @Test
     fun aNoopInACalledCommandAnswersNothingAndTheCallerGoesOn() {
-        // spec:dsl-kotlin/zfl-language#zfl-x5 (estimate): no `on` of the caller fires, the caller continues
+        // spec:dsl-kotlin/zfl-language#zfl-x5 (owner 2026-12-21): no `on` of the caller fires, the caller continues
         val noopInCallee = """
             systems { S { service Svc { commands: caller, callee } } }
             flow F {
