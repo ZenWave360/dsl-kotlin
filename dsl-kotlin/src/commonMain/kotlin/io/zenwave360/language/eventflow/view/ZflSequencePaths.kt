@@ -51,7 +51,12 @@ data class SequenceRun(
     val outcome: String? = null,
     /** The `noop` the run ended with, if it did (spec:dsl-kotlin/zfl-language#zfl-x5); only with [ZflSequencePaths] `conditions`. */
     val noop: SequenceNoop? = null,
+    /** The `async call`s the run sent (spec:dsl-kotlin/flow-explorer#fx-s3); only with [ZflSequencePaths] `conditions`. */
+    val asyncCalls: List<SequenceAsyncCall> = emptyList(),
 )
+
+/** An `async call [action]`, at its line. */
+data class SequenceAsyncCall(val action: String, val line: Int?)
 
 /** A `noop` exit: its reason, the condition it is written with, as text, and its line. */
 data class SequenceNoop(val reason: String?, val condition: String?, val line: Int?)
@@ -127,6 +132,8 @@ class ZflSequencePaths(
     /** Events written on one `emits A, B` line without `@outcome` are emitted together, not as alternatives (spec:dsl-kotlin/flow-explorer#fx-s4). */
     private val emitLinesTogether: Boolean = false,
     private val conditions: Boolean = false,
+    /** With [conditions], whether the lines after an `async call` run too, or it ends the command (spec:dsl-kotlin/flow-explorer#fx-b2). */
+    private val linesAfterAsyncCall: Boolean = false,
 ) {
     /** A call was not followed because it was deeper than [maxCallDepth]. */
     var depthTruncated: Boolean = false
@@ -152,12 +159,15 @@ class ZflSequencePaths(
         val runs: List<SequenceRun> = emptyList(),
         val callers: List<Int?> = emptyList(),
         val stack: List<Int> = emptyList(),
-        val marks: List<SequenceMark> = emptyList()
+        val marks: List<SequenceMark> = emptyList(),
+        /** The `async call`s sent, by the run that sent them. */
+        val asyncCalls: Map<Int, List<SequenceAsyncCall>> = emptyMap()
     ) {
         fun add(message: SequenceMessage) = copy(messages = messages + message)
         fun choose(choice: SequenceChoice) = copy(choices = choices + choice)
         fun decide(condition: ZflCondition?, holds: Boolean, noop: SequenceNoop?, line: Int?) =
             copy(marks = marks + SequenceDecision(stack.last(), runs.size, condition, holds, noop, line))
+        fun send(call: SequenceAsyncCall) = copy(asyncCalls = asyncCalls + (stack.last() to asyncCalls[stack.last()].orEmpty() + call))
     }
 
     private data class Outcome(
@@ -383,6 +393,9 @@ class ZflSequencePaths(
     /** Every occurrence of [command], in the flow order. */
     fun consumersOfCommand(command: String): List<SequenceConsumer> = consumerList.filter { it.command == command }
 
+    /** The occurrence a call of [command] runs: its `do` block, else its first one (spec:dsl-kotlin/flow-explorer#fx-g5). */
+    fun calledConsumer(command: String): SequenceConsumer? = calleeFor(command)?.let { consumerList[execs.indexOf(it)] }
+
     /** The occurrence a `timer` block runs, by the block it comes from. */
     fun timerConsumer(timer: io.zenwave360.language.zfl.semantic.ZflTimer): SequenceConsumer? =
         consumerList.firstOrNull { it.policy?.fromTimerBlock == true && it.policy.sourceRef == timer.sourceRef }
@@ -409,7 +422,7 @@ class ZflSequencePaths(
         // a run's result is known once its alternative is, and is recorded on the run
         val finished = outcomes.map { outcome ->
             val runs = outcome.state.runs.toMutableList()
-            runs[index] = runs[index].copy(events = outcome.events, responses = outcome.responses, outcome = outcome.label, noop = outcome.noop)
+            runs[index] = runs[index].copy(events = outcome.events, responses = outcome.responses, outcome = outcome.label, noop = outcome.noop, asyncCalls = outcome.state.asyncCalls[index].orEmpty())
             outcome.copy(state = outcome.state.copy(runs = runs, stack = state.stack))
         }
         if (maxOutcomes != null && finished.size > maxOutcomes) {
@@ -420,7 +433,8 @@ class ZflSequencePaths(
     }
 
     private fun walk(steps: List<ZflActionStep>, owner: SequenceParticipant, state: State): List<Outcome> {
-        val guarded = if (conditions) steps.indexOfFirst { it is ZflNoopStep || (it is ZflCallStep && !it.async) || conditionOf(it) != null } else -1
+        val guarded = if (conditions) steps.indexOfFirst { it is ZflNoopStep || it is ZflCallStep || conditionOf(it) != null } else -1
+        if (guarded >= 0 && (steps[guarded] as? ZflCallStep)?.async == true) return cut(asyncLine(steps, guarded, owner, state))
         if (guarded >= 0 && (steps[guarded] !is ZflCallStep || conditionOf(steps[guarded]) != null)) return cut(guardedLine(steps, guarded, owner, state))
         val callIndex = steps.indexOfFirst { it is ZflCallStep && !it.async }
         val before = if (callIndex < 0) steps else steps.subList(0, callIndex)
@@ -483,6 +497,14 @@ class ZflSequencePaths(
         if (condition == null) return before + taken
         val passed = state.decide(condition, false, null, line)
         return before + taken + walk(rest, owner, passed).ifEmpty { listOf(Outcome(passed, emptyList(), emptyList(), owner)) }
+    }
+
+    /** The `async call` at [index] of [steps]: it is sent with what the command emits, and ends it unless [linesAfterAsyncCall]. */
+    private fun asyncLine(steps: List<ZflActionStep>, index: Int, owner: SequenceParticipant, state: State): List<Outcome> {
+        val call = steps[index] as ZflCallStep
+        val sent = state.send(SequenceAsyncCall(call.action, call.line))
+        val lines = steps.take(index) + if (linesAfterAsyncCall) steps.drop(index + 1) else emptyList()
+        return walk(lines, owner, sent).ifEmpty { listOf(Outcome(sent, emptyList(), emptyList(), owner)) }
     }
 
     private fun noopExit(state: State, owner: SequenceParticipant, condition: ZflCondition?, reason: String?, line: Int?): Outcome {

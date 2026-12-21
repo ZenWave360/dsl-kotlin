@@ -56,7 +56,12 @@ enum class ZflStepKind(val label: String) {
      * (spec:dsl-kotlin/flow-explorer#fx-g9), or the rest of a command after a stale read (spec:dsl-kotlin/flow-explorer#fx-s17).
      */
     CONTINUATION("continuation"),
+    /** One pending `async call` runs its command (spec:dsl-kotlin/flow-explorer#fx-b1). */
+    ASYNC_CALL("asyncCall"),
 }
+
+/** An `and` join at [line] that has seen some of its groups and [waits] for the others (spec:dsl-kotlin/flow-explorer#fx-a5). */
+data class ZflHalfJoin(val command: String, val line: Int?, val seen: List<String>, val waits: List<String>)
 
 /** An event waiting for a consumer: the `when` of [command] that names it. */
 data class ZflPendingDelivery(val event: String, val command: String)
@@ -74,7 +79,7 @@ data class ZflExploredState(
     val timers: List<String>,
     /** The events of `end` reached so far. */
     val ends: List<String>,
-    /** No action is enabled: nothing pending, no row to continue and no timer armed. */
+    /** No action is enabled: no delivery or async call pending, no row to continue and no timer armed. */
     val atRest: Boolean,
     /** False for a state whose successors were not all generated before the state cap. */
     val expanded: Boolean,
@@ -86,6 +91,9 @@ data class ZflExploredState(
     val continuations: List<String> = emptyList(),
     /** The timers an `unless` event cancelled that may still fire (spec:dsl-kotlin/flow-explorer#fx-r16): they are not armed, so the state may be at rest. */
     val cancelledTimers: List<String> = emptyList(),
+    /** The commands of the `async call`s sent and not run yet: pending work. */
+    val asyncCalls: List<String> = emptyList(),
+    val halfJoins: List<ZflHalfJoin> = emptyList(),
 )
 
 /** A step between two states (spec:dsl-kotlin/flow-explorer#fx-r5). */
@@ -121,6 +129,8 @@ data class ZflExploredStep(
      * that decides on them (spec:dsl-kotlin/flow-explorer#fx-s17).
      */
     val reads: Map<String, String> = emptyMap(),
+    /** For an event that an `and` join took without running its command: what the join still waits for, or that it had fired already. */
+    val join: String? = null,
 )
 
 /** A `noop` exit: its [reason] and the [condition] that held, as written, when it has them, and its line. */

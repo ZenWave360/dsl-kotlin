@@ -107,6 +107,7 @@ internal object ZflExplorationJson {
         if (step.outcomes.isNotEmpty()) putJsonArray("outcomes") { step.outcomes.forEach { add(it) } }
         step.noop?.let { put("noop", noop(it)) }
         if (step.reads.isNotEmpty()) put("reads", strings(step.reads))
+        step.join?.let { put("join", it) }
         putJsonArray("flowNodes") { step.flowNodes.forEach { add(it) } }
         putJsonArray("flowEdges") { step.flowEdges.forEach { add(it) } }
     }
@@ -115,6 +116,17 @@ internal object ZflExplorationJson {
         put("id", state.id)
         put("members", strings(state.members))
         putJsonArray("pending") { state.pending.forEach { add(buildJsonObject { put("event", it.event); put("command", it.command) }) } }
+        if (state.asyncCalls.isNotEmpty()) putJsonArray("asyncCalls") { state.asyncCalls.forEach { add(it) } }
+        if (state.halfJoins.isNotEmpty()) putJsonArray("halfJoins") {
+            state.halfJoins.forEach { join ->
+                add(buildJsonObject {
+                    put("command", join.command)
+                    join.line?.let { put("line", it) }
+                    putJsonArray("seen") { join.seen.forEach { add(it) } }
+                    putJsonArray("waits") { join.waits.forEach { add(it) } }
+                })
+            }
+        }
         if (state.continuations.isNotEmpty()) putJsonArray("continuations") { state.continuations.forEach { add(it) } }
         putJsonArray("timers") { state.timers.forEach { add(it) } }
         putJsonArray("ends") { state.ends.forEach { add(it) } }
@@ -136,6 +148,7 @@ internal object ZflExplorationJson {
         if (step.outcomes.isNotEmpty()) putJsonArray("outcomes") { step.outcomes.forEach { add(it) } }
         step.noop?.let { put("noop", noop(it)) }
         if (step.reads.isNotEmpty()) put("reads", strings(step.reads))
+        step.join?.let { put("join", it) }
     }
 
     private fun noop(noop: ZflStepNoop): JsonObject = buildJsonObject {

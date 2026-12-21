@@ -366,6 +366,32 @@ class ZflTraceToMermaidTransformerTest {
     }
 
     @Test
+    fun aStepOfAnAndJoinSaysWhatItWaitsForAndAnAsyncCallIsNamed() {
+        val zfl = flow(
+            """
+            when OrderPlaced do authorizePayment {
+                service Shop.PaymentService
+                @outcome(authorized)
+                emits PaymentAuthorized
+                @outcome(declined)
+                emits PaymentDeclined
+            }
+            when PaymentAuthorized and PaymentDeclined do confirmOrder {
+                service Shop.OrderService
+                emits OrderConfirmed
+            }
+            """,
+            "confirmed: OrderConfirmed",
+        )
+        val waiting = diagram(zfl, "E1")
+        assertTrue("Note over OrderService: confirmOrder join: waits for PaymentDeclined" in waiting, waiting)
+        assertTrue("OrderService->>OrderService: confirmOrder" !in waiting, waiting)
+
+        val called = diagram(flow("when OrderPlaced do confirmOrder {\nservice Shop.OrderService\nasync call capturePayment\n}\ndo capturePayment {\nservice Shop.PaymentService\nemits PaymentCaptured\n}", "confirmed: OrderConfirmed"), "E1")
+        assertTrue("PaymentService->>PaymentService: capturePayment (async call)" in called, called)
+    }
+
+    @Test
     fun anAssumedStepListsWhatItTookForGranted() {
         val diagram = diagram(flow(race, raceEnd), "E3")
         assertTrue("    Note over OrderService: assumed outsideFrom: confirmOrder on Order in CANCELLED#59; no state change, no event" in diagram.lines(), diagram)

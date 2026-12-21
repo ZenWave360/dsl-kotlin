@@ -28,7 +28,8 @@ object ZflExplorationChecks {
  * E5, E7 and E8 on the steps where they happen, which the explorer recorded. E6 is not here: it looks at what no start reached
  * ([ZflCoverage]). Every finding is anchored on the line the table of FX-R6 says, with the shortest trace to its state.
  */
-internal class ZflBuiltInChecks(private val flow: ZflFlow, private val enabled: Set<String>) : ZflExplorationCheck {
+internal class ZflBuiltInChecks(private val flow: ZflFlow, private val enabled: Set<String>, private val halfJoinAtRest: HalfJoinAtRest = HalfJoinAtRest.STUCK_IF_NO_END) :
+    ZflExplorationCheck {
 
     private class EndLine(val outcome: String, val variant: ZflEndVariant)
 
@@ -37,7 +38,7 @@ internal class ZflBuiltInChecks(private val flow: ZflFlow, private val enabled: 
     }
 
     override fun check(start: ZflStartExploration): List<ZflCheckFinding> = buildList {
-        if (ZflExplorationChecks.E1 in enabled) addAll(stuck(start))
+        if (ZflExplorationChecks.E1 in enabled) addAll(stuck(start) + halfJoins(start))
         if (ZflExplorationChecks.E2 in enabled) addAll(severalEnds(start))
         if (ZflExplorationChecks.E3 in enabled) addAll(wrongEndStates(start))
         if (ZflExplorationChecks.E4 in enabled) addAll(cycles(start))
@@ -55,10 +56,21 @@ internal class ZflBuiltInChecks(private val flow: ZflFlow, private val enabled: 
     }
 
     /** E1: at rest, no `end` reached; anchored on the last step of the trace. */
-    private fun stuck(start: ZflStartExploration) = start.atRest.filter { it.ends.isEmpty() }.map { state ->
+    private fun stuck(start: ZflStartExploration) = start.atRest.filter { it.ends.isEmpty() && (halfJoinAtRest != HalfJoinAtRest.VALID || it.halfJoins.isEmpty()) }.map { state ->
         val last = start.traceTo(state.id).last().step
         ZflCheckFinding(ZflExplorationChecks.E1, "stuck: at rest no end was reached (${members(state)})", last.line, state.id)
     }
+
+    /** With `halfJoinAtRest=alwaysWarn`, every half-done join at rest, whatever ends were reached (spec:dsl-kotlin/flow-explorer#fx-a5); anchored on its `when`. */
+    private fun halfJoins(start: ZflStartExploration): List<ZflCheckFinding> =
+        if (halfJoinAtRest != HalfJoinAtRest.ALWAYS_WARN) emptyList() else start.atRest.flatMap { state ->
+            state.halfJoins.map { join ->
+                ZflCheckFinding(
+                    ZflExplorationChecks.E1, "half-done join at rest: ${join.command} has ${join.seen.joinToString(" and ")} and waits for ${join.waits.joinToString(" and ")}",
+                    join.line, state.id, "join:${join.command}|${join.line}",
+                )
+            }
+        }
 
     /** E2: more than one `end` outcome reached; anchored on the `end` line of the second one, in the order of the trace. */
     private fun severalEnds(start: ZflStartExploration): List<ZflCheckFinding> = start.atRest.mapNotNull { state ->

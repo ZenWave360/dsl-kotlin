@@ -186,7 +186,7 @@ class ZflFlowExplorerTest {
     }
 
     @Test
-    fun anAndJoinAndAnAsyncCallMakeTheStartIncompleteNamingTheConstructAndItsLine() {
+    fun anAndJoinAndAnAsyncCallAreExploredAndDoNotMakeTheStartIncomplete() {
         val join = """
             when PaymentAuthorized and OrderPlaced do confirmOrder {
                 service Shop.OrderService
@@ -195,11 +195,9 @@ class ZflFlowExplorerTest {
         """
         val joined = flow(authorize + join, "confirmed: OrderConfirmed")
         val start = explore(joined).starts.single()
-        assertEquals(ZflExplorationResult.INCOMPLETE, start.result)
-        assertEquals(
-            listOf(ZflIncompleteReason("join", "`and` join not explored, in confirmOrder", lineOf(joined, "when PaymentAuthorized and OrderPlaced"))),
-            start.incomplete,
-        )
+        assertEquals(emptyList(), start.incomplete)
+        assertTrue(start.atRest.any { it.ends == listOf("OrderConfirmed") && it.members["Order"] == "CONFIRMED" })
+        assertEquals(setOf(lineOf(joined, "when PaymentAuthorized and OrderPlaced")), start.steps.filter { it.command == "confirmOrder" }.map { it.line }.toSet())
 
         val async = """
             when PaymentAuthorized do confirmOrder {
@@ -212,10 +210,12 @@ class ZflFlowExplorerTest {
             }
         """
         val asynced = explore(flow(authorize + async, "confirmed: CustomerNotified")).starts.single()
-        assertEquals(ZflExplorationResult.INCOMPLETE, asynced.result)
-        assertEquals(listOf("asyncCall"), asynced.incomplete.map { it.kind })
-        assertTrue(asynced.incomplete.single().detail.contains("async call"))
-        assertNotNull(asynced.incomplete.single().line)
+        assertEquals(emptyList(), asynced.incomplete)
+        // the notification is sent or failed: two steps from the state the call was sent in
+        val called = asynced.steps.filter { it.kind == ZflStepKind.ASYNC_CALL }
+        assertEquals(setOf(listOf("CustomerNotified")), called.map { it.emits }.toSet())
+        assertEquals(setOf<String?>("notifyCustomer"), called.map { it.command }.toSet())
+        called.forEach { assertNotNull(it.line) }
     }
 
     @Test

@@ -114,10 +114,7 @@ data class Semantics(
         return values().filter { (name, value) -> defaults[name] != value }
     }
 
-    /**
-     * The switches whose value this version does not run, as `name=value`. An `and` join and an `async call` are not here: they
-     * make a start incomplete only when it reaches one (spec:dsl-kotlin/flow-explorer#fx-r10).
-     */
+    /** The switches whose value this version does not run, as `name=value` (spec:dsl-kotlin/flow-explorer#fx-r10). */
     fun unsupported(): List<String> = buildList {
         if (chainedCall != ChainedCall.SAME_STEP_THEN_CONTINUE) add("chainedCall=${chainedCall.label}")
         if (chainedUnhandled != ChainedUnhandled.CONTINUE) add("chainedUnhandled=${chainedUnhandled.label}")

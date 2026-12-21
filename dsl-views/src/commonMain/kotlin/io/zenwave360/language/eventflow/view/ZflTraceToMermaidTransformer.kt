@@ -59,8 +59,16 @@ class ZflTraceToMermaidTransformer(private val flow: ZflFlow) {
                         body += "    ${sender.alias}->>${target.alias}: ${text(command)}"
                     } else {
                         body += "    ${(sender ?: target).alias}-->>${target.alias}: ${text(step.trigger ?: "")}"
-                        body += "    ${target.alias}->>${target.alias}: ${text(command)}"
+                        // an event a join only takes does not run its command
+                        if (step.join == null) body += "    ${target.alias}->>${target.alias}: ${text(command)}"
                     }
+                    step.join?.let { body += "    Note over ${target.alias}: ${text("$command join: $it")}" }
+                }
+                ZflStepKind.ASYNC_CALL -> {
+                    val command = step.command ?: ""
+                    val target = seen(participantOfCommand(command, null, null))
+                    actor = target
+                    body += "    ${target.alias}->>${target.alias}: ${text("$command (async call)")}"
                 }
                 ZflStepKind.TIMER -> {
                     val timerStart = flow.starts.firstOrNull { it.name == step.timer && step.command == null }
