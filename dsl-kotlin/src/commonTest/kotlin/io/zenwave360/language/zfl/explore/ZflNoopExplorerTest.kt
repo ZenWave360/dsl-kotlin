@@ -340,20 +340,21 @@ class ZflNoopExplorerTest {
         assertTrue(race.state(late.from)!!.atRest)
         assertEquals(emptyList(), race.state(late.to)!!.cancelledTimers)
 
-        val atomic = run(zfl, Semantics(unlessRace = false))
+        // the default disarms it
+        val atomic = run(zfl)
         assertEquals(5, atomic.states.size)
         assertEquals(4, atomic.steps.size)
         assertTrue(atomic.steps.none { it.assumed.isNotEmpty() } && atomic.states.all { it.cancelledTimers.isEmpty() })
-        assertEquals(mapOf("unlessRace" to "false"), explore(zfl, Semantics(unlessRace = false)).semantics)
+        assertEquals(mapOf("unlessRace" to "true"), explore(zfl, Semantics(unlessRace = true)).semantics)
     }
 
     @Test
     fun aLateFiringTheConditionsDoNotCoverIsE5AndANoopCoversIt() {
         val end = "released: Released\nexpired: Expired"
         val open = flow("", giveUp, "unless Released", end = end)
-        fun e5(zfl: String, semantics: Semantics = Semantics()) = run(zfl, semantics, setOf("E5")).findings.map { it.line }
+        fun e5(zfl: String, semantics: Semantics = Semantics(unlessRace = true)) = run(zfl, semantics, setOf("E5")).findings.map { it.line }
         assertTrue(lineOf(open, "timer after Reserved") in e5(open))
-        assertTrue(lineOf(open, "timer after Reserved") !in e5(open, Semantics(unlessRace = false)))
+        assertTrue(lineOf(open, "timer after Reserved") !in e5(open, Semantics()))
         val covered = flow("on { Reservation: not RESERVED } noop(\"late fire\")", giveUp, "unless Released", end = end)
         assertTrue(lineOf(covered, "timer after Reserved") !in e5(covered))
     }
@@ -430,8 +431,8 @@ class ZflNoopExplorerTest {
     @Test
     fun theNewSwitchesAreOverriddenByNameAndTheirDefaultsAreTheSpecs() {
         val defaults = Semantics.DEFAULT.values()
-        assertEquals(listOf("true", "atomic", "perTrace"), listOf("unlessRace", "crossContextRead", "ruleChoice").map { defaults[it] })
-        val changed = mapOf("unlessRace" to "false", "crossContextRead" to "stale", "ruleChoice" to "perStep")
+        assertEquals(listOf("false", "atomic", "perTrace"), listOf("unlessRace", "crossContextRead", "ruleChoice").map { defaults[it] })
+        val changed = mapOf("unlessRace" to "true", "crossContextRead" to "stale", "ruleChoice" to "perStep")
         assertEquals(changed, Semantics.of(changed).differences())
         assertFailsWith<IllegalArgumentException> { Semantics.of(mapOf("unlessRace" to "maybe")) }
         assertFailsWith<IllegalArgumentException> { Semantics.of(mapOf("crossContextRead" to "fresh")) }

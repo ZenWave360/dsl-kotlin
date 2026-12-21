@@ -36,7 +36,7 @@ import io.zenwave360.language.zfl.semantic.ZflStart
  * An event is delivered once to each `when` that names it, each with its own body (spec:dsl-kotlin/flow-explorer#fx-s2), and a
  * timer runs the body of its own `timer` block. A `start` with `@time("… after E and not A or B")` is a timer of the other
  * starts' explorations, armed by E and disarmed by A and B (spec:dsl-kotlin/flow-explorer#fx-s8, `legacyTime=afterPattern`).
- * A timer an `unless` event cancelled may still fire once (spec:dsl-kotlin/flow-explorer#fx-r16, `unlessRace`).
+ * With `unlessRace=true` a timer an `unless` event cancelled may still fire once (spec:dsl-kotlin/flow-explorer#fx-r16).
  *
  * An `and` join takes its events one delivery at a time and runs its command with the one that completes it
  * (spec:dsl-kotlin/flow-explorer#fx-s10); an `async call` is pending work of its own (spec:dsl-kotlin/flow-explorer#fx-s3).

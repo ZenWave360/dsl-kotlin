@@ -54,8 +54,8 @@ data class Semantics(
     val outsideFromSyntax: OutsideFromSyntax = OutsideFromSyntax.OUTCOMES,
     val createWhenExists: CreateWhenExists = CreateWhenExists.SILENT,
     val timers: Timers = Timers.ZFL_X2,
-    /** FX-S8: an armed timer may still fire after one of its `unless` events (spec:dsl-kotlin/flow-explorer#fx-r16). */
-    val unlessRace: Boolean = true,
+    /** FX-S8: `true` lets an armed timer still fire after one of its `unless` events, a check to ask for (spec:dsl-kotlin/flow-explorer#fx-r16). */
+    val unlessRace: Boolean = false,
     val atTimerArming: AtTimerArming = AtTimerArming.ON_CREATE,
     val legacyTime: LegacyTime = LegacyTime.AFTER_PATTERN,
     /** FX-S9: executions of a command inside one cycle of the policy graph; past it the delivery is dropped. */

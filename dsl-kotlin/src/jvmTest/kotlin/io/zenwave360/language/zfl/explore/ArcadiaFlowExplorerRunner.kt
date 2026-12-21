@@ -14,7 +14,7 @@ import kotlin.time.measureTime
  * Explores the experimental Arcadia place-order flow, outside this repository, and prints its states and time.
  * Set ARCADIA_EDITIONS_DIR to the arcadia-editions checkout, and ARCADIA_FLOW_FILE to another flow file if needed (as
  * [io.zenwave360.language.zfl.lint.ArcadiaPlaceOrderFlowLintRunner]); without them the runner does nothing.
- * ARCADIA_SEMANTICS overrides switches, as `crossContextRead=stale,unlessRace=false`. spec:dsl-kotlin/flow-explorer#fx-ac6.
+ * ARCADIA_SEMANTICS overrides switches, as `crossContextRead=stale,unlessRace=true`. spec:dsl-kotlin/flow-explorer#fx-ac6.
  */
 class ArcadiaFlowExplorerRunner {
 

@@ -189,10 +189,10 @@ class ArcadiaAcceptanceTest {
     @Test
     fun removingAnUnlessEventGivesANewFinding() {
         val remove = { flow: String -> flow.replace("unless PaymentAuthorized, PaymentDeclined, PaymentRetryExhausted", "unless PaymentDeclined, PaymentRetryExhausted") }
-        val atomic = Semantics(unlessRace = false)
-        assertTrue((keys(mutated(remove, semantics = atomic)) - keys(mutated(semantics = atomic))).isNotEmpty(), "no new finding")
-        // with the race of FX-R16, the default, an `unless` is an optimisation: what removing one shows was found already
-        assertEquals(emptySet(), keys(mutated(remove)) - keys(mutated()))
+        assertTrue((keys(mutated(remove)) - keys(mutated())).isNotEmpty(), "no new finding")
+        // with the race of FX-R16 an `unless` is an optimisation: what removing one shows was found already
+        val race = Semantics(unlessRace = true)
+        assertEquals(emptySet(), keys(mutated(remove, semantics = race)) - keys(mutated(semantics = race)))
     }
 
     @Test
