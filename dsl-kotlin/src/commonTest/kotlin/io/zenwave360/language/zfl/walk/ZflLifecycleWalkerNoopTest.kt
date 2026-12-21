@@ -213,4 +213,57 @@ class ZflLifecycleWalkerNoopTest {
         assertEquals(setOf(listOf("STARTED")), fired(1))
         assertEquals(setOf(listOf("none")), fired(2))
     }
+
+    /** One: first, close; Two: second, close. Both emit Started, so the two run the same close; [toFirst] and [toSecond] say what it finds. */
+    private fun similar(toFirst: String, toSecond: String, first: String = "", close: String = ""): List<ZflVariantWalk> {
+        val zdl = """
+            @aggregate
+            @lifecycle(field: status, initial: DRAFT)
+            entity Doc { orderId String required unique  status DocStatus }
+            enum DocStatus { DRAFT, LEFT, RIGHT }
+            input DocInput { orderId String }
+            service DocService for (Doc) {
+                @transition(to: $toFirst)
+                first(DocInput) Doc
+                @transition(to: $toSecond)
+                second(DocInput) Doc
+                @transition(from: DRAFT, to: DRAFT)
+                close(DocInput) Doc
+            }
+        """
+        val zfl = """
+            systems { Docs { service DocService { commands: first, second, close } } }
+            flow DocFlow {
+                view V by Doc.orderId { Doc }
+                start One { orderId String }
+                start Two { orderId String }
+                rules { smallAmount "the amount is small" }
+                when One do first { service Docs.DocService $first emits Started }
+                when Two do second { service Docs.DocService emits Started }
+                when Started do close { service Docs.DocService $close emits Closed }
+                end { closed: Closed }
+            }
+        """
+        val result = ZflLinter().lint(zfl, "flow.zfl")
+        assertEquals(emptyList(), result.diagnostics.filter { it.severity == Severity.ERROR }.map { it.message })
+        return ZflLifecycleWalker().walk(result.model.flows.single(), mapOf("Docs" to ZdlParser().parseModel(zdl)))!!.variants
+    }
+
+    @Test
+    fun theSameCommandInStatesThatDifferOnlyInTheirOrderIsWalkedInEach() {
+        val variants = similar(toFirst = "[LEFT, RIGHT]", toSecond = "[RIGHT, LEFT]")
+        assertEquals(listOf(listOf("LEFT", "RIGHT"), listOf("RIGHT", "LEFT")), variants.map { it.walks.single().steps.last().before })
+        assertEquals(listOf(listOf("LEFT", "RIGHT"), listOf("RIGHT", "LEFT")), variants.map { it.findings.single().states })
+        assertEquals(variants.map { it.variantId to it.title }, variants.map { variant -> variant.findings.single().let { it.variantId to it.variantTitle } })
+        assertEquals(2, variants.map { it.variantId }.distinct().size)
+    }
+
+    @Test
+    fun theSameCommandInTheSameStatesIsWalkedApartWhenARuleWasNotTheSame() {
+        // the document is DRAFT either way after first, but close goes on only where the amount was not small; first has a variant per line
+        fun walks(close: String) = similar("DRAFT", "DRAFT", first = "on rules(smallAmount) emits Started", close = close).map { variant -> variant.walks.first().steps.first().command to variant.walks.size }
+        assertEquals(listOf("first" to 1, "first" to 1, "second" to 1), walks(close = "on rules(smallAmount) noop"))
+        // where close does not ask, both are walks
+        assertEquals(listOf("first" to 2, "first" to 2, "second" to 1), walks(close = ""))
+    }
 }
