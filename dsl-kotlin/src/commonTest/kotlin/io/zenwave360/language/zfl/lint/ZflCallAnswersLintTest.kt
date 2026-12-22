@@ -125,12 +125,18 @@ class ZflCallAnswersLintTest {
     }
 
     @Test
-    fun aCallThatReadsAMemberDoesNotTellAgainWhatTheCommandOmits() {
+    fun aFailureOfACallThatReadsAMemberIsTheInformationOfTheCallAndNoWarning() {
+        // spec:dsl-kotlin/zfl-language#zfl-x6: a failure that a `call … returns` does not handle is an information
         val zdl = stock("", "Stock | Unavailable | Gone")
-        fun all(zfl: String) = ZflZdlLinter().lint(ZflLinter().lint(zfl, "flow.zfl").model, mapOf("Inventory" to ZdlParser().parseModel(zdl))).map { it.message }.filter { "can also answer" in it || "may fail" in it }
-        val reading = { lines: String -> reserving(lines).replace("call reserve", "call reserve returns Stock") }
-        assertEquals(also("Unavailable, Gone"), all(reading("response Stock")))
-        // Unavailable is listed, and the call does not handle it
-        assertEquals(listOf("'place' calls 'reserve', which may fail: Unavailable, and no 'on' of the call handles it.") + also("Gone"), all(reading("response Stock\nresponse Unavailable")))
+        fun all(zfl: String) = ZflZdlLinter().lint(ZflLinter().lint(zfl, "flow.zfl").model, mapOf("Inventory" to ZdlParser().parseModel(zdl)))
+            .filter { "can also answer" in it.message || "may fail" in it.message }.map { it.severity to it.message }
+        fun fails(names: String) = Severity.INFO to "'place' calls 'reserve', which may fail: $names, and no 'on' of the call handles it."
+        fun warned(names: String) = Severity.WARNING to also(names).single()
+        fun reading(lines: String) = reserving(lines).replace("call reserve", "call reserve returns Stock")
+        listOf("", "response Stock", "response Stock\nresponse Unavailable").forEach { assertEquals(listOf(fails("Unavailable, Gone")), all(reading(it)), it) }
+        // a call that does not read the member tells nothing of what it may fail with: the warning does, once
+        fun andPlainly(lines: String) = reading(lines).replace("    end {", "    when OrderPlaced do audit {\n service Orders.OrderService\n call reserve\n }\n    when OrderPlaced do notify {\n service Orders.OrderService\n call reserve\n }\n    end {")
+        assertEquals(setOf(fails("Unavailable, Gone"), warned("Unavailable, Gone")), all(andPlainly("response Stock")).also { assertEquals(2, it.size) }.toSet())
+        assertEquals(setOf(fails("Unavailable, Gone"), warned("Gone")), all(andPlainly("response Stock\nresponse Unavailable")).also { assertEquals(2, it.size) }.toSet())
     }
 }
