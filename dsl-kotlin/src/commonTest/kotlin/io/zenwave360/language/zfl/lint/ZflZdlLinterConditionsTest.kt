@@ -198,8 +198,8 @@ class ZflZdlLinterConditionsTest {
         // three services have a getPayment: another of the same system, declared first, and one of another system
         val payments = paymentsZdl.replace("service PaymentsService", "service AuditService for (Payment) {\n getPayment(QueryInput) Payment? | AuditFailed\n }\n service PaymentsService")
             .replace("getPayment(QueryInput) Payment?\n            getPayments", "getPayment(QueryInput) Payment? | PaymentLookupFailed\n            getPayments")
-        fun found(payments: String) = lint(flow("service Inventory.InventoryService\ncall getPayment returns Payment\nemits StockReleased"), payments, Severity.INFO).filter { "may fail" in it }
-        assertEquals(listOf("'expireReservation' calls 'getPayment', which may fail: PaymentLookupFailed, and no 'on' of the call handles it."), found(payments))
+        fun found(payments: String) = lint(flow("service Inventory.InventoryService\ncall getPayment returns Payment\nemits StockReleased"), payments).filter { "can also answer" in it }
+        assertEquals(listOf("'getPayment' can also answer PaymentLookupFailed, which the flow does not list."), found(payments))
         // its own service does not have it: nothing is said of the method of another one
         assertEquals(emptyList(), found(payments.replace("getPayment(QueryInput) Payment? | PaymentLookupFailed", "")))
     }

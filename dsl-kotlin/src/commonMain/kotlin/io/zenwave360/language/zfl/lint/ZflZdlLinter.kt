@@ -61,6 +61,7 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
             checkConditions()
             checkQualifiedCalls()
             checkAnswers()
+            checkOmitted()
             return result
         }
 
@@ -282,12 +283,46 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
             }
         }
 
+        /** spec:dsl-kotlin/zfl-language#zfl-x8: what the method of a command that the flow declares and calls can answer and the command does not list. */
+        private fun checkOmitted() {
+            flow.commands.forEach { command ->
+                val names = omitted(command).ifEmpty { return@forEach }
+                warn("'${command.name}' can also answer ${names.joinToString(", ")}, which the flow does not list.", blockCalled(command)?.sourceRef ?: command.sourceRef)
+            }
+        }
+
+        /**
+         * The return type and the failures that the method of [command] has and none of its blocks lists, by name or by an event of theirs. The
+         * return type only when the command lists something, and no `call … returns` reads it (spec:dsl-kotlin/zfl-language#zfl-x6). None for
+         * a command with no `call` that waits for it, nor for a wrapper: its ZDL does not say which of its fields is a failure.
+         */
+        private fun omitted(command: ZflCommand): List<String> {
+            val calls = flow.commands.flatMap { it.calls() }.filter { !it.async && it.target == null && it.action == command.name }
+            val known = calls.firstOrNull()?.let(::answersOf) ?: return emptyList()
+            if (known.wrapped.any { it in known.parts }) return emptyList()
+            val listed = listed(command)
+            val failures = known.unansweredFailures(listed).flatten().filter { it in known.failures }
+            val type = methodOf(calls.first())?.get("returnType") as? String
+            val success = type.takeIf { known.failures.isNotEmpty() && listed.isNotEmpty() && calls.none { it.returns == type } && listed.none { known.kindOf(it) == ZdlAnswerKind.SUCCESS } }
+            return listOfNotNull(success) + failures
+        }
+
+        /** Every name that a block of [command] emits or responds, also in an `on` of a call it makes. */
+        private fun listed(command: ZflCommand): Set<String> {
+            val steps = command.steps + command.occurrences.flatMap { it.steps }
+            return (command.emits.map { it.eventName } + command.responses + steps.filterIsInstance<ZflSignalStep>().map { it.endOutcome } +
+                command.calls().flatMap { call -> call.handlers.flatMap { it.signal?.events.orEmpty() } }).toSet()
+        }
+
+        /** The block of [command] that a call runs: its `do`, or else its first one. */
+        private fun blockCalled(command: ZflCommand) = command.occurrences.firstOrNull { it.triggers.isEmpty() } ?: command.occurrences.firstOrNull()
+
         /** What the block of [command] that a call runs, its `do` or else its first one, responds without emitting it, with the line of each. */
         private fun answered(command: ZflCommand): List<Pair<String, Int?>> {
             fun of(call: ZflCallStep): List<Pair<String, Int?>> = call.handlers.flatMap { handler ->
                 handler.signal?.takeIf { it.response && !it.emits }?.events.orEmpty().map { it to handler.line } + handler.chainedCall?.let(::of).orEmpty()
             }
-            val steps = (command.occurrences.firstOrNull { it.triggers.isEmpty() } ?: command.occurrences.firstOrNull())?.steps?.ifEmpty { null } ?: command.steps
+            val steps = blockCalled(command)?.steps?.ifEmpty { null } ?: command.steps
             return steps.flatMap { step ->
                 when (step) {
                     is ZflSignalStep -> if (step.response && !step.emits) listOf(step.endOutcome to step.line) else emptyList()
@@ -319,10 +354,11 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
             }
         }
 
-        /** spec:dsl-kotlin/zfl-language#zfl-x6: a failure that the ZDL method of a `call … returns` declares and no `on` of it handles. */
+        /** spec:dsl-kotlin/zfl-language#zfl-x6: a failure that the ZDL method of a `call … returns` declares and no `on` of it handles; not one that [checkOmitted] tells. */
         private fun checkFailures(commandName: String, call: ZflCallStep) {
             if (call.async) return
-            val missing = (answersOf(call) ?: return).failures - call.handlers.map { it.endOutcome }.toSet()
+            val missing = (answersOf(call) ?: return).failures - call.handlers.map { it.endOutcome }.toSet() -
+                (if (call.target == null) flow.commands.firstOrNull { it.name == call.action }?.let(::omitted) else null).orEmpty().toSet()
             if (missing.isEmpty()) return
             result += ZflSemanticDiagnostic("'$commandName' calls '${call.action}', which may fail: ${missing.joinToString(", ")}, and no 'on' of the call handles it.", Severity.INFO, call.returnsRef)
         }
