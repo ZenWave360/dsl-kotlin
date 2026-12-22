@@ -737,6 +737,19 @@ class ZflNoopExplorerTest {
         assertEquals(listOf(setOf("Used"), setOf("Slowed", "Done")) to "USED", emitted(""))
     }
 
+    @Test
+    fun aNoopThatDoesNotApplyAfterACallChangesNothingForTheCaller() {
+        // nest, which declares Freed, answers what release emits, with the line and without it (spec:dsl-kotlin/flow-explorer#fx-r15)
+        fun steps(line: String) = slow("call nest\non Freed emits Paid", more = "do nest {\nservice Stock.StockService\non { Payment: DONE } response Freed\ncall release\n$line\n}")
+            .steps.map { Triple(it.command, it.emits, it.diff) }
+        val without = steps("")
+        assertEquals(listOf(setOf("Freed", "Paid")), without.filter { it.first == "go" }.map { it.second.toSet() })
+        assertEquals(without, steps("on { Reservation: RESERVED } noop"))
+        assertEquals(without, steps("on { Reservation: RESERVED } noop\non { Payment: DONE } noop"))
+        // and one that applies gives no answer, and takes back what release did
+        assertEquals(listOf(Triple("go", listOf("Done"), emptyMap<String, String>())), steps("on { Reservation: RELEASED } noop").filter { it.first == "go" })
+    }
+
     // ---- what is never reached
 
     @Test

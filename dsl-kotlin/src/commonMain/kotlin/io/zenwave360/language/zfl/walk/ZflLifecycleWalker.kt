@@ -370,13 +370,9 @@ class ZflLifecycleWalker(
         private fun outcomesOf(step: List<SequenceRun>): List<SequenceRunOutcome> {
             val plain = SequenceRunOutcome(step, results(step))
             fun handled(outcome: SequenceRunOutcome, index: Int, own: SequenceRun) = (own.events + own.responses).any { commands.handles(outcome, index, it) }
-            fun SequenceRun.emitsAs(own: SequenceRun) = events == own.events && this.outcome == own.outcome
-            /** Whether the run [index] of [outcome] emits what [own] does. The variant shows a command that emits nothing itself with what its call emits; with a `noop` after the call it has nothing. */
-            fun emitsAs(outcome: SequenceRunOutcome, index: Int, own: SequenceRun) = outcome.runs[index].emitsAs(own) ||
-                outcome.runs[index].let { it.events.isEmpty() && it.outcome == null } && (index + 1..outcome.runs.lastIndex).any { isUnder(it, index, outcome) && outcome.runs[it].emitsAs(own) }
             fun matches(outcome: SequenceRunOutcome, sameAnswers: Boolean) = outcome.runs.size == step.size && outcome.runs.zip(step).withIndex().all { (index, both) ->
                 val (run, own) = both
-                run.noop == null && run.command == own.command && emitsAs(outcome, index, own) &&
+                run.noop == null && run.command == own.command && run.events == own.events && run.outcome == own.outcome &&
                     // a call that brings a member answers with it, not with the response the variant shows
                     (run.responses == own.responses || !sameAnswers && run.responses.isEmpty() ||
                         // a declared failure of a command of another system that no `on` handles is not in the variant: the command goes on (spec:dsl-kotlin/flow-explorer#fx-r15)
@@ -386,6 +382,10 @@ class ZflLifecycleWalker(
             val same = found.filter { matches(it, sameAnswers = true) }.ifEmpty { found.filter { matches(it, sameAnswers = false) } }
             val shape = same.firstOrNull() ?: return silentOutcomesOf(step) ?: listOf(plain)
             fun after(of: SequenceRunOutcome, index: Int) = (index + 1..of.runs.lastIndex).firstOrNull { !isUnder(it, index, of) } ?: of.runs.size
+            /** Whether the run [at] of [outcome] has no event because a call it ends with ended in a `noop`, where the run [own] of the variant has the ones of that call. */
+            fun lostToANoop(outcome: SequenceRunOutcome, at: Int, own: Int) = outcome.runs[at].let { it.events.isEmpty() && it.outcome == null } &&
+                (at + 1..outcome.runs.lastIndex).any { outcome.runs[it].noop != null && isUnder(it, at, outcome) } &&
+                (own + 1..shape.runs.lastIndex).any { isUnder(it, own, shape) && shape.runs[it].events == step[own].events && shape.runs[it].outcome == step[own].outcome }
             /** Whether the runs of [outcome] from [at] on are the ones of the variant from [own] on, but for the calls that end in a `noop`, which run less, or are not made. */
             fun follows(outcome: SequenceRunOutcome, at: Int, own: Int): Boolean {
                 if (own == step.size) return at == outcome.runs.size
@@ -393,7 +393,8 @@ class ZflLifecycleWalker(
                 val run = outcome.runs.getOrNull(at)
                 if (run != null && run.command == step[own].command) {
                     if (run.noop != null) return free && follows(outcome, after(outcome, at), after(shape, own))
-                    if (run.emitsAs(shape.runs[own]) && run.responses == shape.runs[own].responses && follows(outcome, at + 1, own + 1)) return true
+                    val same = run.events == step[own].events && run.outcome == step[own].outcome || (own == 0 || free) && lostToANoop(outcome, at, own)
+                    if (same && run.responses == shape.runs[own].responses && follows(outcome, at + 1, own + 1)) return true
                 }
                 return free && follows(outcome, at, after(shape, own))
             }

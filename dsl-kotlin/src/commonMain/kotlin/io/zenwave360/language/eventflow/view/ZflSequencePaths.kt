@@ -722,6 +722,8 @@ class ZflSequencePaths(
         }
         val several = replies.size > 1
         val restEmits = rest.any { it is ZflSignalStep && (it.emits || it.response) }
+        // with only `noop` lines after the call, the command ends with what the call emits where none of them applies, as without them (spec:dsl-kotlin/flow-explorer#fx-r15)
+        val onlyNoops = conditions && rest.isNotEmpty() && rest.all { it is ZflNoopStep }
         val results = mutableListOf<Outcome>()
         replies.forEach { reply ->
             if (spent(results.size)) return@forEach
@@ -749,7 +751,7 @@ class ZflSequencePaths(
                 } else if (continued.isEmpty() && silentOutcomes) {
                     results += Outcome(replied, emptyList(), emptyList(), owner)
                 } else {
-                    results += continued
+                    results += if (!onlyNoops) continued else continued.map { if (it.noop == null) it.copy(events = reply.events, label = reply.label) else it }
                 }
                 return@forEach
             }

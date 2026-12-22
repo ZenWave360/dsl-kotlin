@@ -218,6 +218,7 @@ class ZflExplorerAndWalkTest {
             do sell { service Stock.ItemService emits Sold }
             when Sold do late { service Orders.OrderService emits Failed }
             end { ${if ("emits Done" in lines) "done: Done" else ""}
+                ${if ("emits Good" in lines) "good: Good" else ""}
                 failed: Failed
             }
         }
@@ -240,9 +241,13 @@ class ZflExplorerAndWalkTest {
         }
         endings.forEach { ending ->
             compare(ending, "" to "")
-            listOf("Orders.OrderService", "Stock.ItemService").forEach { service -> listOf("call outer\nemits Done", "call outer").forEach { compare(it, service to ending) } }
+            listOf("Orders.OrderService", "Stock.ItemService").forEach { service ->
+                listOf("call outer\nemits Done", "call outer").forEach { compare(it, service to ending) }
+                // outer declares Sold, and answers it with what sell emits
+                compare("call outer\non Sold emits Good\nemits Done", service to "on { Item: LOST } response Sold\n$ending")
+            }
         }
-        assertTrue(compared >= 180)
+        assertTrue(compared >= 250)
         assertEquals("", differ.joinToString("\n", limit = 4), "${differ.size} of $compared")
     }
 
