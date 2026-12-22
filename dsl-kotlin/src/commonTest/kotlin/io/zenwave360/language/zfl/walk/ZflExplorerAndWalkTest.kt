@@ -180,8 +180,8 @@ class ZflExplorerAndWalkTest {
     fun aCommandThatReturnsAWrapperDoesTheSame() = agree("outcomes", "Sale | Closed withEvents Sold")
 
     /** A flow in the two forms of its call: sell declared, with every answer of its ZDL method, and called by its qualified name; the ends of each at rest. */
-    private fun forms(case: String, stock: String, answers: List<String>, flowOf: (name: String, sell: String) -> String): String? {
-        val zdls = mapOf("Orders" to ordersZdl("PLACED"), "Stock" to stock).mapValues { (_, zdl) -> models.getOrPut(zdl) { ZdlParser().parseModel(zdl) } }
+    private fun forms(case: String, stock: String, answers: List<String>, orders: String = ordersZdl("PLACED"), flowOf: (name: String, sell: String) -> String): String? {
+        val zdls = mapOf("Orders" to orders, "Stock" to stock).mapValues { (_, zdl) -> models.getOrPut(zdl) { ZdlParser().parseModel(zdl) } }
         fun ends(zfl: String) = ends(ZflFlowExplorer(Semantics(afterAsyncCall = AfterAsyncCall.SAME_STEP), enabled = emptySet()).explore(flows.getOrPut(zfl) { parse(zfl) }, zdls).starts.single()
             .also { assertEquals(emptyList(), it.incomplete) }.atRest.flatMap { rest -> rest.ends.ifEmpty { listOf("none") }.map { it to rest.memberStates } }).text()
         compared++
@@ -279,6 +279,33 @@ class ZflExplorerAndWalkTest {
         listOf("" to "Stock.ItemService.sell", typed.joinToString("\n") { "response $it" } to "sell").forEach { (sell, name) ->
             agree(shapes("error: Denied").values.flatMap { row -> listOf("HELD", "GONE").flatMap { initial -> typedCalls.map { Triple("PLACED", stockZdl(initial, row), it.replace("CALL", "call $name")) } } }) { flow(it, sell) }
         }
+    }
+
+    /** outer relays what sell answers, and its own `@failure` has a `from` that leaves out the state its order is in. */
+    private val relaying = ordersZdl("PLACED").replace("            outer(OrderInput) Order", "            @transition(from: CHECKED, to: CHECKED)\n@success(to: CHECKED)\n@failure(from: CLOSED, error: Failure)\nouter(OrderInput) Order | Failure").replace("service OrderService", "output Failure { reason String }\nservice OrderService")
+
+    private fun relayed(name: String, sell: String, relay: String) =
+        flow("call outer\non Order emits Good\non Failure emits Bad\nemits Done", sell, first = "do outer { service Orders.OrderService\ncall $name\n$relay }")
+
+    @Test
+    fun aRelayedFailureIsTheSameInBothFormsAndInTheWalk() {
+        val relays = listOf("on Item response Order\non Denied response Failure", "on Item response Order\non Denied response Failure\non Closed response Failure", "on Denied response Failure\nresponse Order")
+        val stocks = (shapes("error: Denied") + rows).mapValues { stockZdl("HELD", it.value).replace("Item | Denied | Closed withEvents Sold", union) }
+        val declares = typed.joinToString("\n") { "response $it" }
+        val differ = stocks.flatMap { (kind, stock) ->
+            relays.flatMap { relay ->
+                listOfNotNull(forms("$kind\n  $relay", stock, typed, relaying) { name, sell -> relayed(name, sell, relay) }) + listOf("Stock.ItemService.sell" to "", "sell" to declares).mapNotNull { (name, sell) ->
+                    val zfl = relayed(name, sell, relay)
+                    val explored = ZflFlowExplorer(enabled = emptySet()).explore(parse(zfl), listOf("Orders" to relaying, "Stock" to stock).associate { (system, zdl) -> system to ZdlParser().parseModel(zdl) }).starts.single()
+                    // Closed has no `@failure`, so sell may always answer it; Denied too, unless its `from` leaves HELD out
+                    val fails = "Closed" in relay || "from: LOST" !in stock && "from: SOLD, error" !in stock
+                    assertEquals(fails, explored.atRest.any { "Failed" in it.ends }, "$kind $name\n  $relay")
+                    difference("$kind $name\n  $relay", zfl, mapOf("Orders" to relaying, "Stock" to stock))
+                }
+            }
+        }
+        assertTrue(walked >= 40, "$walked of $compared have a walk")
+        assertEquals("", differ.joinToString("\n", limit = 6), "${differ.size} of $compared")
     }
 
     @Test

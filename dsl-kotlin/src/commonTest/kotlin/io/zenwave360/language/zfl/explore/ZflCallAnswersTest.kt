@@ -305,6 +305,39 @@ class ZflCallAnswersTest {
     }
 
     @Test
+    fun aFailureThatACommandRelaysStaysWhereItsOwnFromLeavesTheStateOut() {
+        // the other answer of place comes with another answer of reserve: it says nothing of what place does when reserve fails
+        val orders = ordersZdl.replace("CREATED(1)", "CREATED(1) CANCELLED(2)").replace("@failure(events: OrderRefused)", "@failure(from: CANCELLED, error: OrderFailed)")
+            .replace("Order withEvents [OrderPlaced | OrderRefused]", "Order | OrderFailed withEvents OrderPlaced").replace("event OrderPlaced", "output OrderFailed { reason String }\nevent OrderPlaced")
+        val stock = held("@success(to: RESERVED)\n@failure(to: LOST, error: Unavailable)")
+        val zdls = mapOf("Orders" to orders, "Inventory" to stock).mapValues { ZdlParser().parseModel(it.value) }
+        forms("on Reserved emits OrderPlaced\non Unavailable response OrderFailed", listOf("Reserved", "Unavailable")).forEach { (form, zfl) ->
+            assertEquals(setOf(ends("OrderPlaced", "RESERVED"), "[] {Order=none, Stock=LOST}"), explore(zfl, zdls).rests, form)
+            // the diagrams have no variant for a path with no end
+            assertEquals(setOf(ends("OrderPlaced", "RESERVED")), walk(zfl, zdls), "walk of $form")
+        }
+    }
+
+    @Test
+    fun aFailureThatADeclaredCommandTakesFromItsOwnCallStays() {
+        val stock = held("@success(to: RESERVED)\n@failure(from: LOST, error: Unavailable)", "@transition(from: HELD, to: RESERVED)", method)
+            .replace("service StockService for (Stock) {", "output Fine { orderId String }\noutput Blocked { orderId String }\nservice StockService for (Stock) {\n    check(ReserveInput) Fine | Blocked")
+        fun relay(call: String, decision: String = "") = text("declared.zfl").replace("commands: reserve", "commands: reserve, check")
+            .replace(Regex("""response Reserved\s+response Unavailable"""), "${decision}call $call\non Blocked response Unavailable\non Fine response Reserved")
+        val rests = setOf(ends("OrderPlaced", "RESERVED"), ends("OrderRefused", "HELD"))
+        val check = "    do check {\n service Inventory.StockService\n response Fine\n response Blocked\n }\n    end {"
+        same(rests, mapOf("qualified" to relay("Inventory.StockService.check"), "declared" to relay("check").replace("    end {", check)), stock, listOf("E3"))
+        // nor has a failure answered with no call made another answer to compare with: it stays, as the flow says it
+        val own = "call check\non Blocked response Reserved\non Fine response Reserved"
+        val zfl = text("declared.zfl").replace("commands: reserve", "commands: reserve, check").replace(Regex("""response Reserved\s+response Unavailable"""), "response Unavailable\n$own").replace("    end {", check)
+        assertEquals(setOf(ends("OrderPlaced", "RESERVED"), ends("OrderRefused", "HELD")), explore(zfl, zdls(stock)).rests)
+        // the answer hangs from a rule, and where it holds there is no other
+        val rule = text("declared.zfl").replace("    start Place", "    rules { small \"the order is small\" }\n    start Place").replace(Regex("""response Reserved\s+response Unavailable"""), "on rules(small) response Unavailable\nresponse Reserved")
+        assertEquals(rests, explore(rule, zdls(stock)).rests)
+        assertEquals(rests, walk(rule, zdls(stock)))
+    }
+
+    @Test
     fun aCommandWithNoOtherAnswerKeepsTheOneItCannotGive() {
         val error = held("@success(to: RESERVED)\n@failure(from: LOST, error: Unavailable)", "@transition(from: HELD, to: RESERVED)", method)
         val zfl = forms("on Unavailable emits OrderRefused", listOf("Unavailable")).getValue("declared").replace(Regex("""completed: .*"""), "")

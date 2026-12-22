@@ -109,7 +109,7 @@ internal class CommandSteps(
         val muted: Set<Int> = emptySet(),
         /** For each run that found a state its method declares rejections for, by its place, that state and the rejection, how well the branch is what it declares. */
         val declared: Map<String, DeclaredAnswer> = emptyMap(),
-        /** For each run of a method that declares failures, by its place and the state it found, whether the method can answer there what the branch says. */
+        /** For each run of a method that declares failures, by its place, the state it found and the [choices] in it, whether the method can answer there what the branch says. */
         val possible: Map<String, Boolean> = emptyMap(),
         /** The rows taken, with the run that took each. */
         val rows: List<Pair<Int, String>> = emptyList(),
@@ -275,7 +275,7 @@ internal class CommandSteps(
     /**
      * The [branches] of a step, by outcome, without the ones where a command does not do what its ZDL declares for the state it
      * found, when another does (spec:dsl-kotlin/command-outcomes#co-r10), and without the ones where it answers a failure that is not
-     * possible in that state, when it has another answer there (spec:dsl-kotlin/command-outcomes#co-r9).
+     * possible in that state, when it has another answer there with the same [choices] (spec:dsl-kotlin/command-outcomes#co-r9).
      */
     fun <T> asDeclared(branches: List<Pair<T, Branch>>): List<Pair<T, Branch>> =
         branches.flatMap { it.second.declared.keys }.distinct().fold(possible(branches)) { left, place ->
@@ -385,7 +385,23 @@ internal class CommandSteps(
         if (transitions.first().outcomes.none { !it.success && (it.error != null || it.events.isNotEmpty()) }) return null
         val states = branch.states(index)
         val found = if (many && used.isEmpty() && transitions.any { it.creating }) states + NONE else states
-        return "${answers.place(option, run)} in ${states.sorted()}" to canAnswer(option, run, found, transitions, used)
+        return "${answers.place(option, run)} in ${states.sorted()} ${choices(option, run)}" to canAnswer(option, run, found, transitions, used)
+    }
+
+    /**
+     * What happens inside the run [index], whatever it answers itself: what the commands it calls answer, at any depth, and what its conditions
+     * and theirs decide. An answer that comes with other choices is no alternative: it does not say what the command does with these.
+     */
+    private fun choices(option: SequenceRunOutcome, index: Int): List<String> {
+        val calls = option.runs.indices.filter { isUnder(it, index, option) }
+        return calls.map { "${it - index} ${option.runs[it]}" } + option.marks.filter { it.run == index || it.run in calls }.mapNotNull { mark ->
+            when (mark) {
+                is SequenceDecision -> "${mark.run - index} ${mark.condition?.text} ${mark.holds} ${mark.noop} ${mark.line}"
+                is SequenceRead -> "${mark.run - index} ${mark.member} ${mark.failed}"
+                // the walk has outcomes that do not say that a call answered, only that it did nothing
+                is SequenceAnswer -> if (mark.silent) "${mark.callee - index} silent" else null
+            }
+        }
     }
 
     /**
