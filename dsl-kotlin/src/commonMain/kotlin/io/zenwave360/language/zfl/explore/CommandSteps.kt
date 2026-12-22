@@ -1,11 +1,12 @@
 package io.zenwave360.language.zfl.explore
 
 import io.zenwave360.language.eventflow.view.SequenceAnswer
-import io.zenwave360.language.eventflow.view.SequenceCallAnswers
 import io.zenwave360.language.eventflow.view.SequenceDecision
 import io.zenwave360.language.eventflow.view.SequenceRead
 import io.zenwave360.language.eventflow.view.SequenceRun
 import io.zenwave360.language.eventflow.view.SequenceRunOutcome
+import io.zenwave360.language.zdl.statemachine.ZdlAnswerKind
+import io.zenwave360.language.zdl.statemachine.ZdlCommandAnswers
 import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcome
 import io.zenwave360.language.zdl.statemachine.ZdlTransition
 import io.zenwave360.language.zfl.explore.ZflFlowExplorer.Companion.NONE
@@ -28,7 +29,7 @@ internal class CommandSteps(
     val tracked: List<Tracked> = lifecycles.members.values.toList()
     val names: List<String> = tracked.map { it.member.aggregate }
     val indexOf: Map<String, Int> = names.withIndex().associate { it.value to it.index }
-    private val answers = DeclaredAnswers(flow)
+    private val answers = DeclaredAnswers(flow, lifecycles::answers)
 
     /** The commands some step ran past their conditions. */
     val passed = mutableSetOf<String>()
@@ -382,7 +383,7 @@ internal class CommandSteps(
             )
         }
         val answer = answerOf(option, runIndex, transitions)
-        // a command of another system that answers a failure does what its `@failure` says (spec:dsl-kotlin/zfl-language#zfl-x8)
+        // a command that answers a failure does what its `@failure` says (spec:dsl-kotlin/zfl-language#zfl-x8)
         // where one of its rows applies; elsewhere it does what its ZDL declares, as any other
         if (answer.failures != null && transitions.any { row -> if (row.creating) member.member.many || current.single() == NONE else current.any { it in row.from } }) {
             val failed = current.map { state -> if (transitions.none { applicable(it, state, allowOverwrite = false) }) null else failureTargets(state, answer.failures, transitions, emptyList(), run.command) }
@@ -446,23 +447,34 @@ internal class CommandSteps(
     }
 
     /**
-     * What a run says that picks its rows: the [run], with the events of its ZDL that a command of another system answers, and the
-     * [rows] without the failures that are a branch of their own; or the [failures] it answers, as its ZDL declares them.
+     * What a run says that picks its rows: the [run], with the events of its ZDL that it answers, and the [rows] with the outcomes that may be
+     * it, without the failures that are a branch of their own; or the [failures] it answers, as its ZDL declares them.
      */
     private class Answer(val run: SequenceRun, val rows: List<ZdlTransition>, val failures: List<ZdlCommandOutcome>? = null)
 
+    /**
+     * What the run [index] answers, by its ZDL method (spec:dsl-kotlin/zfl-language#zfl-x8), whether the flow declares its command or not. The
+     * events a run emits decide by themselves, and so does the flow when the method cannot be read (spec:dsl-kotlin/command-outcomes#co-r9).
+     */
     private fun answerOf(option: SequenceRunOutcome, index: Int, transitions: List<ZdlTransition>): Answer {
         val run = option.runs[index]
-        if (run.command !in lifecycles.external) return Answer(run, transitions)
         val known = lifecycles.answers(run.command)
-        // an event of its ZDL is not a failure: it is what the row that is taken emits
-        val events = run.responses.filter { it !in known?.failures.orEmpty() && it in known?.successes.orEmpty().flatten() }
-        if (run.responses.isNotEmpty() && events.isEmpty()) return Answer(run, transitions, transitions.first().outcomes.filter { !it.success && it.error in run.responses })
+        if (known == null || run.events.isNotEmpty()) return Answer(run, transitions)
+        val (successes, others) = run.responses.partition { known.kindOf(it) == ZdlAnswerKind.SUCCESS }
+        if (successes.isEmpty() && others.any { known.kindOf(it) == ZdlAnswerKind.FAILURE }) {
+            return Answer(run, transitions, transitions.first().outcomes.filter { !it.success && (it.error in others || it.events.any { event -> event in others }) })
+        }
+        // an event of its ZDL is what the row that is taken emits; a result takes the outcomes of a success, whatever they emit
+        val events = successes.filter { it in known.events }
+        val results = (successes + run.unheard).filter { it in known.results }
+        if (events.isEmpty() && results.isNotEmpty()) {
+            return Answer(run, transitions.map { row -> row.copy(outcomes = row.outcomes.filter { it.success && (it.returns == null || it.returns in results) }.map { it.copy(events = emptyList()) }) })
+        }
         // one that no `on` handles says where the row goes only when it names a state or an outcome of the rows
         val unheard = run.unheard.map(::normalizedName).let { names ->
             run.unheard.takeIf { it.isNotEmpty() && transitions.any { row -> row.to.any { state -> nameMatches(state, names) } || row.outcomes.any { o -> o.success && o.events.containsAll(run.unheard) } } }
         }.orEmpty()
-        val own = failuresOfTheirOwn(run.command, option, index, known)
+        val own = failuresOfTheirOwn(run.command, known)
         return Answer(
             if (events.isEmpty() && unheard.isEmpty()) run else run.copy(events = events + unheard),
             if (own.isEmpty()) transitions else transitions.map { row -> row.copy(outcomes = row.outcomes.filterNot { !it.success && it.error in own }) },
@@ -496,12 +508,9 @@ internal class CommandSteps(
         }
     }
 
-    /** The failures of [command] that have an outcome of their own where the run [index] is called: the ones an `on` handles, and all of them when the call reads a member. */
-    private fun failuresOfTheirOwn(command: String, option: SequenceRunOutcome, index: Int, known: SequenceCallAnswers?): List<String> {
-        if (known == null) return emptyList()
-        val calls = option.callers.getOrNull(index)?.let { caller -> callSteps(option.runs[caller].command) }.orEmpty().filter { it.action == command }
-        return known.failures.filter { failure -> calls.any { call -> call.returns != null || call.handlers.any { it.endOutcome == failure } } }
-    }
+    /** The failures of [command] that have an outcome of their own: the ones it answers for a command of the flow, all of them for one of another system. */
+    private fun failuresOfTheirOwn(command: String, known: ZdlCommandAnswers): List<String> =
+        if (command in lifecycles.external) known.failures else flow.commands.firstOrNull { it.name == command }?.responses.orEmpty().filter { it in known.failures }
 
     private class Moved(
         val instances: List<String>, val assumptions: List<String>, val pending: List<String>?, val rows: List<String>, val moves: List<Move>, val taken: List<Taken>, val applied: Set<Int>,

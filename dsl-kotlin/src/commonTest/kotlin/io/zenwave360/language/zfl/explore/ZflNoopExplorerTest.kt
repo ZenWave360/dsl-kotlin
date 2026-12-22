@@ -43,7 +43,7 @@ class ZflNoopExplorerTest {
         service PayService for (Payment) {
             @transition(to: STARTED)
             pay(PayInput) Payment
-            getPayment(PayInput) Payment?
+            getPayment(PayInput) Payment? | PaymentLookupFailed | Found | Lost
         }
     """
 

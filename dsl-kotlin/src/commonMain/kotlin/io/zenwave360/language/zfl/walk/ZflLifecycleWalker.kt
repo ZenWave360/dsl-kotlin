@@ -10,6 +10,7 @@ import io.zenwave360.language.eventflow.view.ZflSequencePaths
 import io.zenwave360.language.eventflow.view.zflFlowPaths
 import io.zenwave360.language.source.SourceRef
 import io.zenwave360.language.zdl.ZdlModel
+import io.zenwave360.language.zdl.statemachine.ZdlAnswerKind
 import io.zenwave360.language.zfl.explore.CommandSteps
 import io.zenwave360.language.zfl.explore.CommandSteps.Branch
 import io.zenwave360.language.zfl.explore.OutcomeOp
@@ -374,13 +375,22 @@ class ZflLifecycleWalker(
                 val (run, own) = both
                 run.noop == null && run.command == own.command && run.events == own.events && run.outcome == own.outcome &&
                     // a call that brings a member answers with it, not with the response the variant shows
-                    (run.responses == own.responses || !sameAnswers && run.responses.isEmpty() ||
+                    (run.responses == own.responses || !sameAnswers && run.responses.isEmpty() && !(unanswerable(own) && handled(outcome, index, own)) ||
                         // a declared failure of a command of another system that no `on` handles is not in the variant: the command goes on (spec:dsl-kotlin/flow-explorer#fx-r15)
                         own.responses.isEmpty() && run.command in lifecycles.external && !handled(outcome, index, run))
             }
             val found = runOutcomes(step.first().command, step.first().trigger)
-            val same = found.filter { matches(it, sameAnswers = true) }.ifEmpty { found.filter { matches(it, sameAnswers = false) } }
-            val shape = same.firstOrNull() ?: return silentOutcomesOf(step) ?: listOf(plain)
+            fun lostRead(outcome: SequenceRunOutcome) = outcome.marks.any { it is SequenceRead && it.failed }
+            val same = found.filter { matches(it, sameAnswers = true) }.let { exact ->
+                // a variant that goes on after a failure of a call that reads a member goes on the same way when the member is read, or when the call does nothing
+                if (exact.isNotEmpty() && !exact.all(::lostRead)) exact else (exact + found.filter { matches(it, sameAnswers = false) } + if (exact.isEmpty()) emptyList() else silentOutcomesOf(step)).distinct()
+            }
+            // a variant that goes on with an answer the ZDL method cannot give is not walked (spec:dsl-kotlin/zfl-language#zfl-x8)
+            val shape = same.firstOrNull() ?: return when {
+                step.drop(1).any(::unanswerable) -> emptyList()
+                step.any { it.command in lifecycles.external && lifecycles.answers(it.command) != null } -> silentOutcomesOf(step)
+                else -> listOf(plain)
+            }
             fun after(of: SequenceRunOutcome, index: Int) = (index + 1..of.runs.lastIndex).firstOrNull { !isUnder(it, index, of) } ?: of.runs.size
             /** Whether the run [at] of [outcome] has no event because a call it ends with ended in a `noop`, where the run [own] of the variant has the ones of that call. */
             fun lostToANoop(outcome: SequenceRunOutcome, at: Int, own: Int) = outcome.runs[at].let { it.events.isEmpty() && it.outcome == null } &&
@@ -403,18 +413,18 @@ class ZflLifecycleWalker(
             return (same + others).map { it.copy(events = plain.events) }.distinct()
         }
 
-        /**
-         * The outcomes of [step] where a command of another system does nothing, for a variant that goes on without its answer while its ZDL
-         * says it always gives one that an `on` handles; null when no ZDL says what its commands answer.
-         */
-        private fun silentOutcomesOf(step: List<SequenceRun>): List<SequenceRunOutcome>? {
-            if (step.none { lifecycles.answers(it.command) != null }) return null
+        /** Whether a call that [run] is of answers what the method of its ZDL cannot (spec:dsl-kotlin/zfl-language#zfl-x8). */
+        private fun unanswerable(run: SequenceRun): Boolean = run.events.isEmpty() && run.responses.isNotEmpty() &&
+            lifecycles.answers(run.command)?.let { known -> run.responses.all { known.kindOf(it) == ZdlAnswerKind.UNKNOWN } } == true
+
+        /** The outcomes of [step] where a command called does nothing, for a variant that goes on without an answer that an `on` handles. */
+        private fun silentOutcomesOf(step: List<SequenceRun>): List<SequenceRunOutcome> {
             return answersOf(step.first().command, step.first().trigger).map { it.outcome }.filter { outcome ->
                 val silent = outcome.marks.filterIsInstance<SequenceAnswer>().filter { it.silent }.map { it.callee }
                 outcome.runs.size == step.size && outcome.runs.zip(step).withIndex().all { (index, both) ->
                     val (run, own) = both
                     run.noop == null && run.command == own.command && run.events == own.events && run.outcome == own.outcome &&
-                        (if (index in silent) own.responses.isEmpty() && run.command in lifecycles.external else run.responses == own.responses)
+                        (if (index in silent) own.responses.none { commands.handles(outcome, index, it) } else run.responses == own.responses)
                 }
             }
         }

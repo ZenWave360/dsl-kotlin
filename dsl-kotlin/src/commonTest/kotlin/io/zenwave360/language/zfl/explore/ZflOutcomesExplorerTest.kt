@@ -124,7 +124,7 @@ class ZflOutcomesExplorerTest {
             event VoidAccepted { orderId String }
 
             service PaymentService for (Payment) {
-                getStatus(PaymentInput) NoneResult
+                getStatus(PaymentInput) NoneResult | StartedResult
 
                 @success(to: VOIDED, events: VoidAccepted)
                 @failure(from: AUTHORIZED)

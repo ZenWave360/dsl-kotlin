@@ -41,6 +41,7 @@ class ZflExplorerAndWalkTest {
         input ItemInput { orderId String }
         output Denied { reason String }
         output Closed { reason String }
+        output Sale { item Item denied Denied }
         event Sold { orderId String }
         service ItemService for (Item) {
             @transition(to: HELD) hold(ItemInput) Item
@@ -88,10 +89,11 @@ class ZflExplorerAndWalkTest {
     )
 
     /** What sell does in the flow; none when the flow calls it by its qualified name. */
-    private val sells = listOf("", "emits response Sold\nresponse Denied", "emits response Sold\nresponse Other", "on { Item: LOST } response Denied\nresponse Other", "on { Item: GONE } noop\nemits response Sold")
+    private val sells = listOf("", "emits response Sold\nresponse Denied", "emits response Sold\nresponse Other", "response Item\nresponse Denied\nresponse Closed", "response Sold\nresponse Other", "on { Item: LOST } response Denied\nresponse Other", "on { Item: GONE } noop\nemits response Sold")
 
     private val calls = listOf(
         "CALL\nemits Done", "CALL\non Denied emits Bad\nemits Done", "CALL\non Sold emits Good\non Denied emits Bad\nemits Done", "CALL\non Denied noop\nemits Done",
+        "CALL\non Item emits Good\non Denied emits Bad\nemits Done", "CALL\non Item emits Good\non Other emits Bad\nemits Done", "CALL returns Item\non Item emits Good\non { Item: none } emits Bad\nemits Done",
         "CALL returns Item\non { Item: SOLD } emits Good\non { Item: none } emits Bad\nemits Done", "CALL returns Item\non Denied emits Bad\non { Item: not SOLD } noop\nemits Done",
     )
 
@@ -136,17 +138,17 @@ class ZflExplorerAndWalkTest {
     }
 
     /** Every way to call sell, with each thing the ZDL may declare for it, where its row applies and where it does not. */
-    private fun agree(kind: String) {
+    private fun agree(kind: String, signature: String = "Item | Denied | Closed withEvents Sold") {
         val differ = mutableListOf<String>()
         rejections.forEach { rejection ->
             listOf("HELD", "GONE").forEach { initial ->
                 sells.forEach { sell ->
                     // a call handles only what the command declares
-                    calls.filter { call -> sell.isEmpty() || listOf("Sold", "Denied").all { "on $it" !in call || it in sell } }.forEach { call ->
+                    calls.filter { call -> sell.isEmpty() || listOf("Sold", "Denied", "Item", "Other").all { "on $it" !in call || "response $it" in sell } }.forEach { call ->
                         val lines = call.replace("CALL", if (sell.isEmpty()) "call Stock.ItemService.sell" else "call sell")
                         difference(
                             "$kind, ${rejection.ifEmpty { "nothing declared" }}, from $initial\n  sell: $sell\n  check: $lines", flow(lines, sell),
-                            mapOf("Orders" to ordersZdl("PLACED"), "Stock" to stockZdl(initial, "${rows.getValue(kind)}\n$rejection")),
+                            mapOf("Orders" to ordersZdl("PLACED"), "Stock" to stockZdl(initial, "${rows.getValue(kind)}\n$rejection").replace("Item | Denied | Closed withEvents Sold", signature)),
                         )?.let { differ += it }
                     }
                 }
@@ -167,6 +169,31 @@ class ZflExplorerAndWalkTest {
 
     @Test
     fun aCommandWhoseRowsChainDoesTheSame() = agree("chained rows")
+
+    @Test
+    fun aCommandThatReturnsAWrapperDoesTheSame() = agree("outcomes", "Sale | Closed withEvents Sold")
+
+    @Test
+    fun aCommandTheFlowDeclaresDoesWhatItDoesCalledByItsQualifiedName() {
+        // spec:dsl-kotlin/zfl-language#zfl-x8: the declared one answers all that its ZDL method can. A rejection that `returns` a type is left out: it is
+        // answered by the name of the type where the flow names it, and only the declared one does when no `on` handles it (spec:dsl-kotlin/command-outcomes#co-r10)
+        val answers = "response Item\nresponse Denied\nresponse Closed"
+        val differ = mutableListOf<String>()
+        rows.forEach { (kind, row) ->
+            rejections.filter { "returns" !in it }.forEach { rejection ->
+                listOf("HELD", "GONE").forEach { initial ->
+                    calls.filter { "on Sold" !in it && "on Other" !in it }.forEach { call ->
+                        val zdls = mapOf("Orders" to ordersZdl("PLACED"), "Stock" to stockZdl(initial, "$row\n$rejection").replace(" withEvents Sold", "")).mapValues { (_, zdl) -> ZdlParser().parseModel(zdl) }
+                        fun ends(name: String, sell: String) = ends(ZflFlowExplorer(enabled = emptySet()).explore(parse(flow(call.replace("CALL", "call $name"), sell)), zdls).starts.single().atRest.flatMap { rest -> rest.ends.ifEmpty { listOf("none") }.map { it to rest.memberStates } })
+                        val declared = ends("sell", answers).text()
+                        val qualified = ends("Stock.ItemService.sell", "").text()
+                        if (declared != qualified) differ += "$kind, $rejection, from $initial\n  $call\n  declared:  $declared\n  qualified: $qualified"
+                    }
+                }
+            }
+        }
+        assertEquals("", differ.joinToString("\n", limit = 10), "${differ.size}")
+    }
 
     private val someRows = rows.filterKeys { it == "one row" || it == "chained rows" }.values
     private val someRejections = listOf("", "@failure(from: GONE)", "@failure(from: GONE, error: Denied)")
