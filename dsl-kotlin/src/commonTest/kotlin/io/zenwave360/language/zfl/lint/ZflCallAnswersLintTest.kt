@@ -114,6 +114,17 @@ class ZflCallAnswersLintTest {
     }
 
     @Test
+    fun aFailureIsToldWhateverTheReturnTypeIsAndTheSuccessNotWhenItIsAWrapper() {
+        fun sale(outcomes: String, signature: String) = stock(outcomes, signature).replace("service StockService", "output Address { street String }\noutput Sale { orderId String address Address }\nservice StockService")
+        assertEquals(also("Unavailable"), omitted(reserving("response Sale"), sale("", "Sale | Unavailable")))
+        assertEquals(also("Gone"), omitted(reserving("response Sale"), sale("@failure(error: Gone)", "Sale")))
+        // the parts of the wrapper may be what the flow lists: the success is not told
+        assertEquals(emptyList(), omitted(reserving("response Unavailable"), sale("", "Sale | Unavailable")))
+        assertEquals(also("Unavailable"), omitted(reserving("response Address"), sale("", "Sale | Unavailable")))
+        assertEquals(emptyList(), omitted(reserving("response Address"), sale("", "Sale")))
+    }
+
+    @Test
     fun aCallThatReadsAMemberDoesNotTellAgainWhatTheCommandOmits() {
         val zdl = stock("", "Stock | Unavailable | Gone")
         fun all(zfl: String) = ZflZdlLinter().lint(ZflLinter().lint(zfl, "flow.zfl").model, mapOf("Inventory" to ZdlParser().parseModel(zdl))).map { it.message }.filter { "can also answer" in it || "may fail" in it }

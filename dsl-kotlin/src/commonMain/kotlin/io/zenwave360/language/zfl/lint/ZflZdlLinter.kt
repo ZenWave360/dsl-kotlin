@@ -293,17 +293,17 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
 
         /**
          * The return type and the failures that the method of [command] has and none of its blocks lists, by name or by an event of theirs. The
-         * return type only when the command lists something, and no `call … returns` reads it (spec:dsl-kotlin/zfl-language#zfl-x6). None for
-         * a command with no `call` that waits for it, nor for a wrapper: its ZDL does not say which of its fields is a failure.
+         * return type only when the command lists something, no `call … returns` reads it (spec:dsl-kotlin/zfl-language#zfl-x6), and it is no
+         * wrapper, as its parts may be what the command lists. None for a command with no `call` that waits for it.
          */
         private fun omitted(command: ZflCommand): List<String> {
             val calls = flow.commands.flatMap { it.calls() }.filter { !it.async && it.target == null && it.action == command.name }
             val known = calls.firstOrNull()?.let(::answersOf) ?: return emptyList()
-            if (known.wrapped.any { it in known.parts }) return emptyList()
             val listed = listed(command)
             val failures = known.unansweredFailures(listed).flatten().filter { it in known.failures }
             val type = methodOf(calls.first())?.get("returnType") as? String
-            val success = type.takeIf { known.failures.isNotEmpty() && listed.isNotEmpty() && calls.none { it.returns == type } && listed.none { known.kindOf(it) == ZdlAnswerKind.SUCCESS } }
+            val wrapper = known.wrapped.any { it in known.parts }
+            val success = type.takeIf { !wrapper && known.failures.isNotEmpty() && listed.isNotEmpty() && calls.none { it.returns == type } && listed.none { known.kindOf(it) == ZdlAnswerKind.SUCCESS } }
             return listOfNotNull(success) + failures
         }
 
