@@ -130,7 +130,7 @@ data class ZflChosenOutcome(
     val reads: List<ZflStaleRead> = emptyList(),
     /** The commands it called that finished and whose events wait, as a `noop` may still undo what they did. */
     val held: List<String> = emptyList(),
-    /** What those commands changed so far that a `noop` may still undo, in order, as `command: Member from→to`. */
+    /** What those commands changed so far that a `noop` may still undo, in order, as `command: Member from→to`, with `#n` for the nth of several instances. */
     val changes: List<String> = emptyList(),
 )
 
