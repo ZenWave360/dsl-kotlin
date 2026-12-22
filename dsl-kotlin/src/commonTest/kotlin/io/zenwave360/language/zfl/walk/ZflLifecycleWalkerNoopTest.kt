@@ -302,7 +302,8 @@ class ZflLifecycleWalkerNoopTest {
         """
         val model = ZflLinter().lint(zfl, "flow.zfl")
         assertEquals(emptyList(), model.diagnostics.filter { it.severity == Severity.ERROR }.map { it.message })
-        val zdls = mapOf("Stock" to ZdlParser().parseModel(stockZdl), "Pay" to ZdlParser().parseModel(payZdl))
+        val answering = stockZdl.replace("release(StockInput) Reservation", "release(StockInput) Freed").replace("service StockService", "output Freed { orderId String }\n        service StockService")
+        val zdls = mapOf("Stock" to ZdlParser().parseModel(answering), "Pay" to ZdlParser().parseModel(payZdl))
         val walk = ZflLifecycleWalker().walk(model.model.flows.single(), zdls)!!.variants.single { it.outcome == "audited" }
         fun fired(before: Int) = walk.walks.filter { it.timer?.beforeStep == before }.map { it.atRest.getValue("Payment") }.toSet()
         // before confirm release answers, and pay runs; after it release does nothing

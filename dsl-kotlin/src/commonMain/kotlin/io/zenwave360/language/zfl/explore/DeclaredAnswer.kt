@@ -1,6 +1,8 @@
 package io.zenwave360.language.zfl.explore
 
 import io.zenwave360.language.eventflow.view.SequenceRunOutcome
+import io.zenwave360.language.zdl.statemachine.ZdlAnswerKind
+import io.zenwave360.language.zdl.statemachine.ZdlCommandAnswers
 import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcome
 import io.zenwave360.language.zfl.semantic.ZflActionStep
 import io.zenwave360.language.zfl.semantic.ZflFlow
@@ -26,7 +28,7 @@ internal enum class DeclaredAnswer {
     NAMED,
 }
 
-internal class DeclaredAnswers(private val flow: ZflFlow) {
+internal class DeclaredAnswers(private val flow: ZflFlow, private val answersOf: (String) -> ZdlCommandAnswers?) {
 
     /** The run [index] of [option] against the [rejection] its command declares for the state it finds. */
     fun of(rejection: ZdlCommandOutcome, option: SequenceRunOutcome, index: Int): DeclaredAnswer {
@@ -40,7 +42,7 @@ internal class DeclaredAnswers(private val flow: ZflFlow) {
         val handled = calls.flatMap { call -> call.handlers.map { it.endOutcome } }
         return when {
             calls.any { it.returns == returns } -> if (names.none { it in handled }) DeclaredAnswer.MEMBER else DeclaredAnswer.NONE
-            run.events.isEmpty() && run.responses.any { it in handled || it in failuresOf(run.command) } -> DeclaredAnswer.FAILURE
+            run.events.isEmpty() && run.responses.any { it in handled && answersOf(run.command)?.kindOf(it) != ZdlAnswerKind.SUCCESS || it in failuresOf(run.command) } -> DeclaredAnswer.FAILURE
             else -> DeclaredAnswer.NONE
         }
     }

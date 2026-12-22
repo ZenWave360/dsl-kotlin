@@ -39,3 +39,8 @@ arcadia-editions-modulith-api at 37fa3aa (`feature/command-outcomes`). No edits.
 
 The six flows of `pista-aberta/architecture/business-flows/*.zfl` and the six ZDLs of `architecture/models/` at 62bbc04. No edits.
 `book-slot-flow.zfl` has one semantic error of its own (line 46); the explorer runs on what resolved.
+
+## answers
+
+A command that returns a union, `Reserved | Unavailable`, for `ZflCallAnswersTest` and `ZflCallAnswersLintTest` (spec:dsl-kotlin/zfl-language#zfl-x8):
+called by its qualified name (`qualified.zfl`), declared in the flow (`declared.zfl`), and with an `on` it cannot answer (`typo.zfl`).

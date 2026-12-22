@@ -186,7 +186,7 @@ class ZflZdlLinterConditionsTest {
             call getNothing returns Payment
             call getStock returns StockReservation
             emits StockReleased
-        """.trimIndent()))
+        """.trimIndent()).replace("  response Found", ""))
         assertTrue("Call 'getPayment' returns 'StockReservation', but its ZDL method returns 'Payment'." in messages, messages.toString())
         assertTrue("Call 'getPayments' returns 'Payment', but its ZDL method returns a list of them." in messages, messages.toString())
         assertTrue("Call 'getNothing' returns 'Payment', but its ZDL method returns nothing." in messages, messages.toString())

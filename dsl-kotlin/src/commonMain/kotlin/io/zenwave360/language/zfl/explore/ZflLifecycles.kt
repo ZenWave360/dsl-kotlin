@@ -1,9 +1,8 @@
 package io.zenwave360.language.zfl.explore
 
-import io.zenwave360.language.eventflow.view.SequenceCallAnswers
 import io.zenwave360.language.zdl.ZdlModel
+import io.zenwave360.language.zdl.statemachine.ZdlCommandAnswers
 import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcome
-import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcomes
 import io.zenwave360.language.zdl.statemachine.ZdlStateMachine
 import io.zenwave360.language.zdl.statemachine.ZdlStateMachines
 import io.zenwave360.language.zdl.statemachine.ZdlTransition
@@ -78,25 +77,17 @@ internal class ZflLifecycles(val flow: ZflFlow, viewMembers: List<ZflViewMember>
         return own != null && other != null && own != other
     }
 
-    private val answersByCommand = mutableMapOf<String, SequenceCallAnswers?>()
+    private val answersByCommand = mutableMapOf<String, ZdlCommandAnswers?>()
 
-    /** What the ZDL of a command that the flow calls and does not declare says it answers; null when the ZDL does not have it. */
-    fun answers(command: String): SequenceCallAnswers? = answersByCommand.getOrPut(command) {
-        val target = external[command] ?: return@getOrPut null
-        val service = (zdls[target.system]?.get("services") as? Map<*, *>)?.get(target.service) as? Map<*, *>
-        val method = (service?.get("methods") as? Map<*, *>)?.get(target.command) as? Map<*, *> ?: return@getOrPut null
-        val outcomes = ZdlCommandOutcomes.outcomesOf(method, "")
-        val errors = (method["errors"] as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.get("name") as? String }
-        // `withEvents A [B | C]`: A always, and B or C
-        val withEvents = (method["withEvents"] as? List<*>).orEmpty().fold(listOf(emptyList<String>())) { ways, event ->
-            val alternatives = if (event is List<*>) event.filterNotNull() else listOfNotNull(event)
-            if (alternatives.isEmpty()) ways else ways.flatMap { way -> alternatives.map { way + it.toString() } }
+    /** What the ZDL of a command that the flow declares or calls says it answers (spec:dsl-kotlin/zfl-language#zfl-x8); null when it cannot be read. */
+    fun answers(command: String): ZdlCommandAnswers? = answersByCommand.getOrPut(command) {
+        val target = external[command]
+        val declared = flow.commands.firstOrNull { it.name == command }
+        when {
+            target != null -> ZdlCommandAnswers.of(zdls, target.system, target.service, target.command)
+            declared != null -> ZdlCommandAnswers.of(zdls, declared.system, declared.service, command)
+            else -> null
         }
-        val refused = outcomes.filter { !it.success }.flatMap { it.events }.toSet()
-        SequenceCallAnswers(
-            (errors + outcomes.filter { !it.success }.mapNotNull { it.error }).distinct(),
-            outcomes.filter { it.success }.map { it.events }.ifEmpty { withEvents.filter { way -> way.isEmpty() || way.any { it !in refused } }.ifEmpty { listOf(emptyList()) } },
-        )
     }
 
     /** Whether the flow runs the rows of [transition]: it declares its command, or calls it by its qualified name. */
