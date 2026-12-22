@@ -1,0 +1,207 @@
+package io.zenwave360.language.zfl.walk
+
+import io.zenwave360.language.zdl.ZdlModel
+import io.zenwave360.language.zdl.ZdlParser
+import io.zenwave360.language.zfl.explore.ExplorerFixtures.parse
+import io.zenwave360.language.zfl.explore.ZflFlowExplorer
+import io.zenwave360.language.zfl.semantic.ZflFlow
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * The lifecycle walk and the explorer agree on what a flow can do (spec:dsl-kotlin/command-outcomes#co-r9, spec:dsl-kotlin/command-outcomes#co-r10,
+ * spec:dsl-kotlin/flow-explorer#fx-r15): the ends it reaches and, in each, the states of its members. The flows here do one thing at a time, as the walk
+ * does not interleave. The steps of a variant are given (spec:dsl-kotlin/state-machines#fv-r4): a walk where one of them finds its member in the wrong
+ * state says so in a finding, where the explorer does not go that way, so those walks are left out.
+ */
+class ZflExplorerAndWalkTest {
+
+    private fun ordersZdl(order: String) = """
+        @aggregate @lifecycle(field: status, initial: $order)
+        entity Order { orderId String required unique  status OrderStatus }
+        enum OrderStatus { PLACED, CHECKED, CLOSED, LATE }
+        input OrderInput { orderId String }
+        service OrderService for (Order) {
+            @transition(from: PLACED, to: CHECKED)
+            check(OrderInput) Order
+            @transition(from: CHECKED, to: CLOSED)
+            close(OrderInput) Order
+            @transition(from: CHECKED, to: LATE)
+            late(OrderInput) Order
+            first(OrderInput) Order
+            outer(OrderInput) Order
+        }
+    """
+
+    private fun stockZdl(initial: String, method: String) = """
+        @aggregate @lifecycle(field: status, initial: $initial)
+        entity Item { orderId String required unique  status ItemStatus }
+        enum ItemStatus { HELD, WAITING, SOLD, LOST, GONE }
+        input ItemInput { orderId String }
+        output Denied { reason String }
+        output Closed { reason String }
+        event Sold { orderId String }
+        service ItemService for (Item) {
+            @transition(to: HELD) hold(ItemInput) Item
+            @transition(to: GONE) lose(ItemInput) Item
+            $method
+            sell(ItemInput) Item | Denied | Closed withEvents Sold
+        }
+    """
+
+    /** Go: [first], which emits Main or, when it is empty, nothing; and check on [event]. */
+    private fun flow(lines: String, sell: String, first: String = "", event: String = "Go", item: String = "Item") = """
+        systems {
+            Orders { service OrderService { commands: check, close, late, first, outer } }
+            Stock { service ItemService { commands: sell, hold, lose } }
+        }
+        flow F {
+            view V by Order.orderId { Order $item.orderId }
+            start Go { orderId String }
+            rules { small "the order is small" }
+            $first
+            when $event do check { service Orders.OrderService
+                $lines
+            }
+            ${if (sell.isEmpty()) "" else "do sell { service Stock.ItemService\n$sell\n}"}
+            ${if ("emits Good" in lines) "when Good do close { service Orders.OrderService emits Finished }" else ""}
+            ${if ("emits Bad" in lines) "when Bad do late { service Orders.OrderService emits Failed }" else ""}
+            ${if ("call lose" in first) "${if ("call hold" in first) "do hold { service Stock.ItemService }" else ""}\ndo lose { service Stock.ItemService }" else ""}
+            end { ${if ("emits Main" in first && event == "Go") "main: Main" else ""}
+                ${if ("emits Done" in lines) "done: Done" else ""}
+                ${if ("emits Good" in lines) "finished: Finished" else ""}
+                ${if ("emits Bad" in lines) "failed: Failed" else ""}
+            }
+        }
+    """
+
+    private val rows = mapOf(
+        "one row" to "@transition(from: HELD, to: SOLD)",
+        "two targets" to "@transition(from: HELD, to: [SOLD, LOST])",
+        "outcomes" to "@transition(from: HELD, to: [SOLD, LOST])\n@success(to: SOLD, events: Sold)\n@failure(to: LOST, error: Denied)",
+        "chained rows" to "@transition(from: HELD, to: WAITING)\n@transition(from: WAITING, to: [SOLD, LOST])\n@success(to: SOLD, events: Sold)\n@failure(from: WAITING, to: LOST, error: Denied)",
+    )
+
+    private val rejections = listOf(
+        "", "@failure(from: GONE)", "@failure(from: GONE, error: Denied)", "@failure(from: GONE, returns: Item)", "@failure(from: GONE, error: Denied)\n@failure(from: GONE, error: Closed)", "@failure(from: HELD, error: Closed)",
+    )
+
+    /** What sell does in the flow; none when the flow calls it by its qualified name. */
+    private val sells = listOf("", "emits response Sold\nresponse Denied", "emits response Sold\nresponse Other", "on { Item: LOST } response Denied\nresponse Other", "on { Item: GONE } noop\nemits response Sold")
+
+    private val calls = listOf(
+        "CALL\nemits Done", "CALL\non Denied emits Bad\nemits Done", "CALL\non Sold emits Good\non Denied emits Bad\nemits Done", "CALL\non Denied noop\nemits Done",
+        "CALL returns Item\non { Item: SOLD } emits Good\non { Item: none } emits Bad\nemits Done", "CALL returns Item\non Denied emits Bad\non { Item: not SOLD } noop\nemits Done",
+    )
+
+    /** By end, the states of each member at rest. */
+    private fun ends(rests: List<Pair<String, Map<String, Collection<String>>>>): Map<String, Map<String, Set<String>>> =
+        rests.groupBy({ it.first }, { it.second }).mapValues { (_, all) -> all.flatMap { it.entries }.groupBy({ it.key }, { it.value }).mapValues { it.value.flatten().toSet() } }
+
+    private fun Map<String, Map<String, Set<String>>>.text() = entries.sortedBy { it.key }.joinToString("; ") { (end, members) -> "$end ${members.mapValues { it.value.sorted() }}" }
+
+    /** Whether every end and state of this is in [other]. */
+    private fun Map<String, Map<String, Set<String>>>.within(other: Map<String, Map<String, Set<String>>>) =
+        all { (end, members) -> members.all { (member, states) -> other[end]?.get(member).orEmpty().containsAll(states) } }
+
+    private fun ZflWalk.given() = findings.any { it.check == ZflWalkCheck.COMMAND_IN_WRONG_STATE }
+
+    private val flows = mutableMapOf<String, ZflFlow>()
+    private val models = mutableMapOf<String, ZdlModel>()
+
+    private var compared = 0
+
+    /** What is not the same in the two, with [case]; null when they agree. */
+    private fun difference(case: String, zfl: String, zdls: Map<String, String>): String? {
+        val flow = flows.getOrPut(zfl) { parse(zfl) }
+        val parsed = zdls.mapValues { (_, zdl) -> models.getOrPut(zdl) { ZdlParser().parseModel(zdl) } }
+        val start = ZflFlowExplorer(enabled = emptySet()).explore(flow, parsed).starts.single()
+        assertEquals(emptyList(), start.incomplete)
+        val explorer = ends(start.atRest.flatMap { rest -> rest.ends.map { it to rest.memberStates } })
+        val variants = ZflLifecycleWalker().walk(flow, parsed)!!.variants
+        val walks = variants.flatMap { variant -> variant.walks.map { variant.endEvent!! to it } }
+        val walker = ends(walks.map { it.first to it.second.atRest })
+        val clean = ends(walks.filter { !it.second.given() }.map { it.first to it.second.atRest })
+        compared++
+        // the walk has only the ends a path of the diagrams leads to: a callee that does nothing may lead to one more
+        val drawn = explorer.filterKeys { end -> variants.any { it.endEvent == end } }
+        return if (clean.within(explorer) && drawn.within(walker)) null else "$case\n  explorer: ${explorer.text()}\n  walk:     ${walker.text()}, with no finding ${clean.text()}"
+    }
+
+    /** Every way to call sell, with each thing the ZDL may declare for it, where its row applies and where it does not. */
+    private fun agree(kind: String) {
+        val differ = mutableListOf<String>()
+        rejections.forEach { rejection ->
+            listOf("HELD", "GONE").forEach { initial ->
+                sells.forEach { sell ->
+                    // a call handles only what the command declares
+                    calls.filter { call -> sell.isEmpty() || listOf("Sold", "Denied").all { "on $it" !in call || it in sell } }.forEach { call ->
+                        val lines = call.replace("CALL", if (sell.isEmpty()) "call Stock.ItemService.sell" else "call sell")
+                        difference(
+                            "$kind, ${rejection.ifEmpty { "nothing declared" }}, from $initial\n  sell: $sell\n  check: $lines", flow(lines, sell),
+                            mapOf("Orders" to ordersZdl("PLACED"), "Stock" to stockZdl(initial, "${rows.getValue(kind)}\n$rejection")),
+                        )?.let { differ += it }
+                    }
+                }
+            }
+        }
+        assertTrue(compared > 200)
+        assertEquals("", differ.joinToString("\n", limit = 10), "${differ.size} of $compared")
+    }
+
+    @Test
+    fun aCommandWithOneRowDoesTheSame() = agree("one row")
+
+    @Test
+    fun aCommandWithSeveralTargetsDoesTheSame() = agree("two targets")
+
+    @Test
+    fun aCommandWithOutcomesDoesTheSame() = agree("outcomes")
+
+    @Test
+    fun aCommandWhoseRowsChainDoesTheSame() = agree("chained rows")
+
+    private val someRows = rows.filterKeys { it == "one row" || it == "chained rows" }.values
+    private val someRejections = listOf("", "@failure(from: GONE)", "@failure(from: GONE, error: Denied)")
+
+    private fun agree(cases: List<Triple<String, String, String>>, flowOf: (String) -> String) {
+        val differ = cases.mapNotNull { (order, stock, lines) -> difference("Order $order\n$stock\n${flowOf(lines)}", flowOf(lines), mapOf("Orders" to ordersZdl(order), "Stock" to stock)) }
+        assertTrue(compared >= 12)
+        assertEquals("", differ.joinToString("\n", limit = 6), "${differ.size} of $compared")
+    }
+
+    private fun cases(lines: List<String>, orders: List<String> = listOf("PLACED"), initials: List<String> = listOf("HELD", "GONE")) =
+        orders.flatMap { order -> initials.flatMap { initial -> someRows.flatMap { row -> someRejections.flatMap { rejection -> lines.map { Triple(order, stockZdl(initial, "$row\n$rejection"), it) } } } } }
+
+    private val answers = "CALL\non Sold emits Good\non Denied emits Bad\nemits Done"
+    private val reads = "CALL returns Item\non { Item: SOLD } emits Good\non { Item: none } emits Bad\nemits Done"
+
+    private fun pending(sell: String, name: String) =
+        agree(cases(listOf(answers, reads, calls[3]).map { it.replace("CALL", "call $name") }, orders = listOf("PLACED", "CLOSED"))) { lines -> flow(lines, sell, first = "when Go do first { service Orders.OrderService emits Main }") }
+
+    @Test
+    fun aPolicyTheVariantDoesNotFollowDoesTheSame() {
+        // first and check both follow Go; an order that is CLOSED is one that check does not leave: it does nothing and neither does what it calls
+        pending(sells[1], "sell")
+    }
+
+    @Test
+    fun aPolicyThatCallsAnotherSystemDoesTheSame() = pending("", "Stock.ItemService.sell")
+
+    @Test
+    fun aCallOfACallAndARuleDoTheSame() {
+        val outer = "do outer { service Orders.OrderService\ncall sell\non Denied noop\nemits response Sold }"
+        agree(cases(listOf("call outer\non Sold emits Good\nemits Done", "on rules(small) call outer\nemits Done", "call outer\non { Item: SOLD } emits Good\non rules(small) noop\nemits Done"))) { lines -> flow(lines, sells[1], first = outer) }
+    }
+
+    @Test
+    fun theInstancesOfAMemberDoTheSame() {
+        // one item HELD and one GONE, two of a state, or one
+        listOf("call hold\ncall lose", "call lose\ncall lose", "call lose\ncall hold\ncall hold", "call lose").forEach { created ->
+            agree(cases(listOf(answers, reads.replace("Item: SOLD", "Item: any SOLD"), "CALL\non { Item: any GONE } noop\nemits Done").map { it.replace("CALL", "call sell") }, initials = listOf("HELD"))) { lines ->
+                flow(lines, sells[1], first = "when Go do first { service Orders.OrderService\n$created\nemits Main }", event = "Main", item = "Item[]")
+            }
+        }
+    }
+}

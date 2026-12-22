@@ -115,12 +115,8 @@ internal class ZflLifecycles(val flow: ZflFlow, viewMembers: List<ZflViewMember>
  * the outcomes whose `from` holds [start] and whose `to` is a candidate, or none (a rejection). When the flow says what the run
  * emits, those whose events hold it; otherwise those that declare no events, if any (a branch that emits nothing does not take
  * an outcome that emits), and of them the ones that change state, or the rejections if none does. Null when the
- * method has no outcomes or none applies: the caller then picks as before.
+ * method has no outcomes or none applies: the caller then picks as before. Each state comes with the outcome that leads to it.
  */
-internal fun outcomeTargets(start: String, candidates: List<String>, outcomes: List<ZdlCommandOutcome>, events: List<String>): Set<String>? =
-    outcomeChoices(start, candidates, outcomes, events)?.map { it.first }?.toSet()
-
-/** [outcomeTargets] with the outcome that leads to each state. */
 internal fun outcomeChoices(start: String, candidates: List<String>, outcomes: List<ZdlCommandOutcome>, events: List<String>): List<Pair<String, ZdlCommandOutcome>>? {
     if (outcomes.isEmpty()) return null
     val applicable = outcomes.filter { o -> (o.from == null || start in o.from) && (o.to == null || o.to in candidates) }

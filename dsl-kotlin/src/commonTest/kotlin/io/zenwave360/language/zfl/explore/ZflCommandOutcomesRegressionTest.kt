@@ -84,6 +84,6 @@ class ZflCommandOutcomesRegressionTest {
             advance(PaymentInput) Payment
         """)
         val row = ZdlStateMachines.transitionsOf(ZdlParser().parseModel(model), "Payment").single()
-        assertEquals(setOf("DONE"), outcomeTargets("READY", row.to, row.outcomes, emptyList()))
+        assertEquals(setOf("DONE"), outcomeChoices("READY", row.to, row.outcomes, emptyList())?.map { it.first }?.toSet())
     }
 }
