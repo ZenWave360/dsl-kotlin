@@ -51,4 +51,86 @@ class ZflCallAnswersLintTest {
         listOf("qualified.zfl", "declared.zfl").forEach { assertEquals(emptyList(), warnings(text(it), wrapped)) }
         assertEquals(listOf("${ExplorerFixtures.lineOf(text("typo.zfl"), "on Typo")}: 'place' handles 'Typo', which 'Inventory.StockService.reserve' cannot answer: its ZDL method answers ReserveResult, Reserved, Unavailable."), warnings(text("typo.zfl"), wrapped))
     }
+
+    /** The warnings of what a declared command does not list, at the line of its block. */
+    private fun omitted(zfl: String, stock: String? = stockZdl): List<String> {
+        val zdls = listOfNotNull("Orders" to text("orders.zdl"), stock?.let { "Inventory" to it }).associate { (name, zdl) -> name to ZdlParser().parseModel(zdl) }
+        return ZflZdlLinter().lint(ZflLinter().lint(zfl, "flow.zfl").model, zdls).filter { "can also answer" in it.message }.map {
+            assertEquals(Severity.WARNING, it.severity)
+            assertEquals(ExplorerFixtures.lineOf(zfl, "do reserve"), it.sourceRef?.line)
+            it.message
+        }
+    }
+
+    private fun also(names: String) = listOf("'reserve' can also answer $names, which the flow does not list.")
+
+    /** The declared flow, whose reserve has [lines]. */
+    private fun reserving(lines: String, handlers: String = "") = text("declared.zfl").replace(Regex("""response Reserved\s+response Unavailable"""), lines)
+        .replace(Regex("""on Reserved emits OrderPlaced\s+on Unavailable emits OrderRefused"""), handlers.ifEmpty { "emits OrderPlaced" })
+
+    private fun stock(outcomes: String, signature: String) = stockZdl.replace("reserve(ReserveInput) Reserved | Unavailable", "$outcomes\n    reserve(ReserveInput) $signature")
+        .replace("service StockService", "output Gone { orderId String }\nevent StockTaken { orderId String }\nevent StockMissed { orderId String }\nservice StockService")
+
+    @Test
+    fun anAnswerThatADeclaredCommandDoesNotListIsAWarning() {
+        assertEquals(emptyList(), omitted(text("declared.zfl")))
+        assertEquals(also("Unavailable"), omitted(reserving("response Reserved")))
+        assertEquals(also("Reserved"), omitted(reserving("response Unavailable")))
+        // with nothing listed, only what may fail
+        assertEquals(also("Unavailable"), omitted(reserving("")))
+        // the error of a `@failure` counts as the types of the union do
+        assertEquals(also("Unavailable, Gone"), omitted(reserving("response Reserved"), stock("@failure(error: Gone)", "Reserved | Unavailable")))
+        // one warning for a command, whoever calls it and as often as they do
+        assertEquals(also("Unavailable"), omitted(reserving("response Reserved", "call reserve\nemits OrderPlaced")))
+    }
+
+    @Test
+    fun anAnswerIsListedByItsNameItsEventOrTheOnOfAnInnerCall() {
+        val events = stock("@success(events: StockTaken)\n    @failure(error: Unavailable, events: StockMissed)", "Reserved | Unavailable withEvents [StockTaken | StockMissed]")
+        assertEquals(emptyList(), omitted(reserving("emits StockTaken\nemits StockMissed"), events))
+        assertEquals(emptyList(), omitted(reserving("response StockTaken\nresponse StockMissed"), events))
+        assertEquals(also("Unavailable"), omitted(reserving("emits StockTaken"), events))
+        assertEquals(also("Reserved"), omitted(reserving("emits StockMissed"), events))
+        val inner = "call Inventory.StockService.check\non Blocked response Unavailable\non Fine response Reserved"
+        val checked = stockZdl.replace("service StockService for (Stock) {", "output Fine { orderId String }\noutput Blocked { orderId String }\nservice StockService for (Stock) {\n    check(ReserveInput) Fine | Blocked")
+        assertEquals(emptyList(), omitted(reserving(inner), checked))
+        assertEquals(also("Unavailable"), omitted(reserving(inner.replace("response Unavailable", "noop")), checked))
+        // another block of the command lists it
+        assertEquals(emptyList(), omitted(reserving("response Reserved").replace("    end {", "    when OrderPlaced do reserve { service Inventory.StockService\n response Unavailable }\n    end {")))
+    }
+
+    @Test
+    fun aCommandWithNoCallerToTellOrNoOtherAnswerIsNoWarning() {
+        assertEquals(emptyList(), omitted(reserving("response Reserved").replace("call reserve", "async call reserve")))
+        assertEquals(emptyList(), omitted(reserving("response Reserved").replace("call reserve", "")))
+        assertEquals(emptyList(), omitted(reserving("response Reserved"), null))
+        assertEquals(emptyList(), omitted(reserving("response Reserved"), stockZdl.replace("reserve(", "keep(")))
+        // one answer is all there is
+        assertEquals(emptyList(), omitted(reserving("emits OrderPlaced"), stock("", "Reserved")))
+        val wrapped = stockZdl.replace("service StockService", "output ReserveResult { reserved Reserved unavailable Unavailable }\nservice StockService").replace("Reserved | Unavailable", "ReserveResult")
+        assertEquals(emptyList(), omitted(reserving("response Reserved"), wrapped))
+        // a qualified call lists nothing
+        assertEquals(emptyList(), ZflZdlLinter().lint(ZflLinter().lint(text("qualified.zfl"), "flow.zfl").model, mapOf("Inventory" to ZdlParser().parseModel(stockZdl))).filter { "can also answer" in it.message })
+    }
+
+    @Test
+    fun aFailureIsToldWhateverTheReturnTypeIsAndTheSuccessNotWhenItIsAWrapper() {
+        fun sale(outcomes: String, signature: String) = stock(outcomes, signature).replace("service StockService", "output Address { street String }\noutput Sale { orderId String address Address }\nservice StockService")
+        assertEquals(also("Unavailable"), omitted(reserving("response Sale"), sale("", "Sale | Unavailable")))
+        assertEquals(also("Gone"), omitted(reserving("response Sale"), sale("@failure(error: Gone)", "Sale")))
+        // the parts of the wrapper may be what the flow lists: the success is not told
+        assertEquals(emptyList(), omitted(reserving("response Unavailable"), sale("", "Sale | Unavailable")))
+        assertEquals(also("Unavailable"), omitted(reserving("response Address"), sale("", "Sale | Unavailable")))
+        assertEquals(emptyList(), omitted(reserving("response Address"), sale("", "Sale")))
+    }
+
+    @Test
+    fun aCallThatReadsAMemberDoesNotTellAgainWhatTheCommandOmits() {
+        val zdl = stock("", "Stock | Unavailable | Gone")
+        fun all(zfl: String) = ZflZdlLinter().lint(ZflLinter().lint(zfl, "flow.zfl").model, mapOf("Inventory" to ZdlParser().parseModel(zdl))).map { it.message }.filter { "can also answer" in it || "may fail" in it }
+        val reading = { lines: String -> reserving(lines).replace("call reserve", "call reserve returns Stock") }
+        assertEquals(also("Unavailable, Gone"), all(reading("response Stock")))
+        // Unavailable is listed, and the call does not handle it
+        assertEquals(listOf("'place' calls 'reserve', which may fail: Unavailable, and no 'on' of the call handles it.") + also("Gone"), all(reading("response Stock\nresponse Unavailable")))
+    }
 }
