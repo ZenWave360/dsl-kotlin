@@ -2,7 +2,8 @@ package io.zenwave360.language.zfl.lint
 
 import io.zenwave360.language.source.SourceRef
 import io.zenwave360.language.zdl.ZdlModel
-import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcomes
+import io.zenwave360.language.zdl.statemachine.ZdlAnswerKind
+import io.zenwave360.language.zdl.statemachine.ZdlCommandAnswers
 import io.zenwave360.language.zdl.statemachine.ZdlStateMachines
 import io.zenwave360.language.zfl.semantic.Severity
 import io.zenwave360.language.zfl.semantic.ZflCallStep
@@ -59,6 +60,7 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
             checkEndStates()
             checkConditions()
             checkQualifiedCalls()
+            checkAnswers()
             return result
         }
 
@@ -256,12 +258,54 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
             }
         }
 
-        /** The ZDL method that [call] runs: the one its qualified name says, or the one of the system and service of the command of the flow. */
-        private fun methodOf(call: ZflCallStep): Map<*, *>? {
-            call.target?.let { return zdl.method(it) }
-            val command = flow.commands.firstOrNull { it.name == call.action } ?: return null
-            return zdl.method(command.system, command.service, command.name)
+        /**
+         * spec:dsl-kotlin/zfl-language#zfl-r3: an `on` of a call, or a `response` of the command called, that its ZDL method cannot answer
+         * (spec:dsl-kotlin/zfl-language#zfl-x8). An `on` that is no response of a command of the flow is an error of the flow already, and
+         * what a command emits is an event of the flow, not checked here.
+         */
+        private fun checkAnswers() {
+            val called = mutableSetOf<String>()
+            flow.commands.forEach { command ->
+                command.calls().filter { !it.async }.forEach call@{ call ->
+                    val known = answersOf(call) ?: return@call
+                    val callee = if (call.target == null) flow.commands.firstOrNull { it.name == call.action } else null
+                    fun cannot(name: String) = known.kindOf(name) == ZdlAnswerKind.UNKNOWN && callee?.emits?.any { it.eventName == name } != true
+                    val names = known.names.joinToString(", ").ifEmpty { "nothing" }
+                    call.handlers.filter { cannot(it.endOutcome) && (callee == null || it.endOutcome in callee.responses) }.distinctBy { it.endOutcome to it.line }.forEach {
+                        warn("'${command.name}' handles '${it.endOutcome}', which '${call.action}' cannot answer: its ZDL method answers $names.", at(command, it.line))
+                    }
+                    if (callee == null || !called.add(callee.name)) return@call
+                    answered(callee).filter { (name, _) -> cannot(name) }.distinct().forEach { (name, line) ->
+                        warn("'${callee.name}' responds '$name', which its ZDL method cannot answer: it answers $names.", at(callee, line))
+                    }
+                }
+            }
         }
+
+        /** What the block of [command] that a call runs, its `do` or else its first one, responds without emitting it, with the line of each. */
+        private fun answered(command: ZflCommand): List<Pair<String, Int?>> {
+            fun of(call: ZflCallStep): List<Pair<String, Int?>> = call.handlers.flatMap { handler ->
+                handler.signal?.takeIf { it.response && !it.emits }?.events.orEmpty().map { it to handler.line } + handler.chainedCall?.let(::of).orEmpty()
+            }
+            val steps = (command.occurrences.firstOrNull { it.triggers.isEmpty() } ?: command.occurrences.firstOrNull())?.steps?.ifEmpty { null } ?: command.steps
+            return steps.flatMap { step ->
+                when (step) {
+                    is ZflSignalStep -> if (step.response && !step.emits) listOf(step.endOutcome to step.line) else emptyList()
+                    is ZflCallStep -> of(step)
+                    else -> emptyList()
+                }
+            }
+        }
+
+        private fun at(command: ZflCommand, line: Int?): SourceRef = if (line == null) command.sourceRef else SourceRef(command.sourceRef.file, line, 1)
+
+        /** The system, service and name of the ZDL method that [call] runs: its qualified name, or those of the command of the flow. */
+        private fun methodName(call: ZflCallStep): Triple<String?, String?, String>? =
+            call.target?.let { Triple(it.system, it.service, it.command) } ?: flow.commands.firstOrNull { it.name == call.action }?.let { Triple(it.system, it.service, it.name) }
+
+        private fun methodOf(call: ZflCallStep): Map<*, *>? = methodName(call)?.let { (system, service, name) -> zdl.method(system, service, name) }
+
+        private fun answersOf(call: ZflCallStep): ZdlCommandAnswers? = methodName(call)?.let { (system, service, name) -> ZdlCommandAnswers.of(zdl.zdls, system, service, name) }
 
         private fun checkReturns(call: ZflCallStep) {
             val returns = call.returns ?: return
@@ -278,10 +322,7 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
         /** spec:dsl-kotlin/zfl-language#zfl-x6: a failure that the ZDL method of a `call … returns` declares and no `on` of it handles. */
         private fun checkFailures(commandName: String, call: ZflCallStep) {
             if (call.async) return
-            val method = methodOf(call) ?: return
-            val errors = (method["errors"] as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.get("name") as? String }
-            val declared = errors + ZdlCommandOutcomes.outcomesOf(method, "").filter { !it.success }.mapNotNull { it.error }
-            val missing = declared.distinct() - call.handlers.map { it.endOutcome }.toSet()
+            val missing = (answersOf(call) ?: return).failures - call.handlers.map { it.endOutcome }.toSet()
             if (missing.isEmpty()) return
             result += ZflSemanticDiagnostic("'$commandName' calls '${call.action}', which may fail: ${missing.joinToString(", ")}, and no 'on' of the call handles it.", Severity.INFO, call.returnsRef)
         }
@@ -310,18 +351,9 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
         fun entityIn(system: String, name: String): Boolean = zdls[system]?.getEntities()?.map(name) != null
 
         /** The method [command] of [service] in the ZDL of [system]; of any service, or of any system, when the flow does not say which. */
-        fun method(system: String?, service: String?, command: String): Map<*, *>? {
-            val models = if (system == null) zdls.values else listOfNotNull(zdls[system])
-            return models.firstNotNullOfOrNull { model ->
-                (model["services"] as? Map<*, *>).orEmpty().filterKeys { service == null || it == service }.values
-                    .firstNotNullOfOrNull { (((it as? Map<*, *>)?.get("methods")) as? Map<*, *>)?.get(command) as? Map<*, *> }
-            }
-        }
+        fun method(system: String?, service: String?, command: String): Map<*, *>? = ZdlCommandAnswers.methodOf(zdls, system, service, command)?.first
 
-        fun method(target: ZflCallTarget): Map<*, *>? {
-            val service = (zdls[target.system]?.get("services") as? Map<*, *>)?.get(target.service) as? Map<*, *>
-            return (service?.get("methods") as? Map<*, *>)?.get(target.command) as? Map<*, *>
-        }
+        fun method(target: ZflCallTarget): Map<*, *>? = method(target.system, target.service, target.command)
 
         fun inputFields(system: String?, command: String): List<String>? {
             val models = listOfNotNull(system?.let(zdls::get)) + zdls.values
