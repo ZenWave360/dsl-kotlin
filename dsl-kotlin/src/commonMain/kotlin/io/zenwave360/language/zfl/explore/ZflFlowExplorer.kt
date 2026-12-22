@@ -860,10 +860,10 @@ class ZflFlowExplorer(
             }
 
         /**
-         * The runs of an outcome that are finished with at this step: the ones that did their work ([keptRuns]), and, when the step stopped, only those that had started and are not the run that stopped nor its callers.
+         * The runs of an outcome that are finished with at this step: the ones that did their work ([CommandSteps.keptRuns]), and, when the step stopped, only those that had started and are not the run that stopped nor its callers.
          */
         private fun finishing(plan: Plan, branch: Branch): List<Int> {
-            val kept = keptRuns(plan.option, branch)
+            val kept = engine.keptRuns(plan.option, branch)
             val pause = branch.pause ?: return kept
             val started = plan.ops.take(pause.op + 1).count { it is OutcomeOp.Enter }
             return kept.filter { it < started && it != pause.owner && !isUnder(pause.owner, it, plan.option) }
@@ -923,15 +923,6 @@ class ZflFlowExplorer(
         }
 
         private fun ZflExploredStep.signature() = Signature(listOf(kind, command, timer, trigger, emits, assumed, outcomes, diff, flowNodes, noop, reads, join))
-
-        /**
-         * The runs of a step that did their work and emit: not silent, not [skipped], and not undone by a `noop` that called them.
-         * A silent run does not stop its callers (spec:dsl-kotlin/flow-explorer#fx-r15), unless it is [Branch.unanswered].
-         */
-        private fun keptRuns(option: SequenceRunOutcome, branch: Branch): List<Int> = option.runs.indices.filter { index ->
-            index !in branch.silent && index !in branch.muted && branch.unanswered.none { isUnder(it, index, option) } && !engine.skipped(index, option, branch) &&
-                branch.noops.none { isUnder(index, it, option) && !engine.isForeign(index, it, option) }
-        }
 
         private fun step(
             kind: ZflStepKind, command: String?, timer: String?, trigger: String?, line: Int?, emits: List<String>, branch: Branch,

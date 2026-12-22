@@ -232,6 +232,17 @@ internal class CommandSteps(
     private fun stopped(index: Int, option: SequenceRunOutcome, unanswered: Set<Int>): Boolean =
         index in unanswered || unanswered.any { under -> isUnder(under, index, option) }
 
+    /**
+     * The runs of a step that did their work and emit: not silent, not [skipped], and not undone by a `noop` that called them.
+     * A silent run does not stop its callers (spec:dsl-kotlin/flow-explorer#fx-r15), unless it is [Branch.unanswered].
+     */
+    fun keptRuns(option: SequenceRunOutcome, branch: Branch): List<Int> = option.runs.indices.filter { index ->
+        index !in branch.silent && index !in branch.muted && branch.unanswered.none { isUnder(it, index, option) } && !skipped(index, option, branch) && !undone(index, option, branch.noops)
+    }
+
+    /** Whether one of the runs [noops], which ended in a `noop`, called the run [index] in its bounded context: what it did is undone, and it emits nothing. */
+    fun undone(index: Int, option: SequenceRunOutcome, noops: Collection<Int>): Boolean = noops.any { isUnder(index, it, option) && !isForeign(index, it, option) }
+
     /** Runs the operations of [plan] from [from] on, until one stops for a later step; a branch whose conditions are not the outcome's is dropped. */
     fun run(initial: Branch, plan: Plan, topLine: Int?, from: Int): List<Branch> {
         val option = plan.option

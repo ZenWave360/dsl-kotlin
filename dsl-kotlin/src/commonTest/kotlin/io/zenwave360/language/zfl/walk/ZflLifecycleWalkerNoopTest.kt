@@ -134,10 +134,10 @@ class ZflLifecycleWalkerNoopTest {
     fun aNoopKeepsACallToAnotherBoundedContextAndUndoesTheOnesToItsOwn() {
         val release = "do release {\nservice Stock.StockService\nemits Released\n}"
         val walk = walk("call release\ncall settle\non { Reservation: RELEASED } noop(\"late\")", more = release)
-        // before settle (step 2): release is undone, settle is not, so settle of the variant finds the payment DONE
+        // before settle (step 2): release is undone; settle is not, so its event runs confirm and settle of the variant finds the payment DONE
         val fired = walk.walks.single { it.timer?.beforeStep == 2 }
         val steps = fired.steps.filter { it.kind == ZflWalkStepKind.TIMER }
-        assertEquals(listOf("expire" to listOf("RESERVED"), "release" to listOf("RESERVED"), "settle" to listOf("DONE")), steps.map { it.command to it.after })
+        assertEquals(listOf("expire" to listOf("RESERVED"), "release" to listOf("RESERVED"), "settle" to listOf("DONE"), "confirm" to listOf("CONFIRMED")), steps.map { it.command to it.after })
         assertEquals(mapOf("Reservation" to listOf("CONFIRMED"), "Payment" to listOf("DONE")), fired.atRest)
     }
 
@@ -148,6 +148,102 @@ class ZflLifecycleWalkerNoopTest {
         assertEquals(listOf("RESERVED"), expired.getValue(1).single().after)
         assertEquals(listOf("RELEASED"), expired.getValue(2).single().after)
         assertEquals(listOf("RESERVED"), expired.getValue(3).single().after)
+    }
+
+    /** Owner, 2026-12-22 (spec:dsl-kotlin/flow-explorer#fx-r16, FX-D16): "`call X returns M`, when X ends in a `noop`, brings M as it is, not `none`". */
+    @Test
+    fun aCallThatEndsInANoopBringsTheMemberAsItIs() {
+        val release = "do release {\nservice Stock.StockService\nnoop\n}"
+        // before pay (step 1) the reservation is RESERVED, so the condition on none does not hold and expire goes on
+        assertEquals(listOf("RELEASED"), walk("call release returns Reservation\non { Reservation: none } noop", more = release).expired().getValue(1).single().after)
+        assertEquals(listOf("RESERVED"), walk("call release returns Reservation\non { Reservation: RESERVED } noop", more = release).expired().getValue(1).single().after)
+    }
+
+    /** Owner, 2026-12-22 (spec:dsl-kotlin/flow-explorer#fx-r16, FX-D16): the events of a call a `noop` may undo "are emitted if the change stays, and never if it is undone". */
+    @Test
+    fun whatListensToACallRunsOnlyWhenNoNoopUndidIt() {
+        /** The payment at rest when the timer fires before confirm: pay listens to the event of release. */
+        fun payment(noop: String, emits: String = "emits Expired"): Set<List<String>> {
+            val zfl = """
+                systems { Stock { service StockService { commands: reserve, confirm, release, late } } Pay { service PayService { commands: pay } } }
+                flow HeldFlow {
+                    view V by Reservation.orderId { Reservation Payment.orderId }
+                    start Go { orderId String }
+                    when Go do reserve { service Stock.StockService emits Reserved }
+                    when Reserved do confirm { service Stock.StockService emits Confirmed }
+                    timer after Reserved "5 minutes" do late {
+                        service Stock.StockService
+                        call release
+                        $noop
+                        $emits
+                    }
+                    do release { service Stock.StockService emits Released }
+                    when Released do pay { service Pay.PayService emits Paid }
+                    end { confirmed: Confirmed ${if (emits.isEmpty()) "" else "expired: Expired"} paid: Paid }
+                }
+            """
+            val result = ZflLinter().lint(zfl, "flow.zfl")
+            assertEquals(emptyList(), result.diagnostics.filter { it.severity == Severity.ERROR }.map { it.message })
+            val zdls = mapOf("Stock" to ZdlParser().parseModel(stockZdl), "Pay" to ZdlParser().parseModel(payZdl))
+            val walk = ZflLifecycleWalker().walk(result.model.flows.single(), zdls)!!.variants.single { it.outcome == "confirmed" }
+            return walk.walks.filter { it.timer?.beforeStep == 1 }.onEach { walk -> assertTrue(walk.steps.count { it.command == "pay" } <= 1) }.map { it.atRest.getValue("Payment") }.toSet()
+        }
+        assertEquals(setOf(listOf("none")), payment("on { Reservation: RELEASED } noop"))
+        assertEquals(setOf(listOf("STARTED")), payment("on { Reservation: RESERVED } noop"))
+        // each event once, though a command that emits nothing itself ends with what its call emits
+        assertEquals(setOf(listOf("STARTED")), payment("", ""))
+        // a call in a step of the variant, undone by the noop of the command between the two
+        fun nested(noop: String) = walk("", confirm = "call nest", more = "do nest {\nservice Stock.StockService\ncall hold\n$noop\nemits response Nested\n}\ndo hold {\nservice Stock.StockService\nemits Held\n}\nwhen Held do refund { service Pay.PayService }")
+            .walks.map { walk -> walk.steps.any { it.command == "refund" } }.toSet()
+        assertEquals(setOf(false), nested("on { Payment: not none } noop"))
+        assertEquals(setOf(true), nested("on { Payment: none } noop"))
+    }
+
+    /** How often what listens to Held runs in each walk, when confirm calls nest, with the lines [nest], and hold has the lines [hold]. */
+    private fun heldHeard(nest: String, hold: String = "emits Held"): Set<Int> =
+        walk("", confirm = "call nest", more = "do nest {\nservice Stock.StockService\n$nest\n}\ndo hold {\nservice Stock.StockService\n$hold\n}\nwhen Held do refund { service Pay.PayService }")
+            .walks.map { walk -> walk.steps.count { it.command == "refund" } }.toSet()
+
+    @Test
+    fun aCommandOfAVariantThatEndsInACallAndANoopAsksItsCondition() {
+        // nest emits nothing itself, so the variant shows it with the event of hold (spec:dsl-kotlin/flow-explorer#fx-r15)
+        assertEquals(setOf(0), heldHeard("call hold\non { Payment: not none } noop"))
+        assertEquals(setOf(1), heldHeard("call hold\non { Payment: none } noop"))
+        // nor has it an `@outcome` of its own
+        listOf("not none" to 0, "none" to 1).forEach { (payment, times) -> assertEquals(setOf(times), heldHeard("call hold\non { Payment: $payment } noop", hold = "@outcome(held)\nemits Held")) }
+        // the same below another command that emits nothing
+        val inner = "call inner\n}\ndo inner {\nservice Stock.StockService\ncall hold\n"
+        assertEquals(setOf(0), heldHeard("${inner}on { Payment: not none } noop"))
+        assertEquals(setOf(1), heldHeard("${inner}on { Payment: none } noop"))
+    }
+
+    @Test
+    fun whatListensToACallOfACommandThatEmitsNothingRunsOnce() {
+        assertEquals(setOf(1), heldHeard("call hold"))
+        assertEquals(setOf(1), heldHeard("call hold\nemits response Nested"))
+    }
+
+    @Test
+    fun aVariantThatFollowsAnEventANoopUndoesIsNotWalked() {
+        // confirm ends with what hold emits, which is how the variant goes on: where a noop takes that back it does not
+        fun walks(condition: String): Int {
+            val zfl = """
+                systems { Stock { service StockService { commands: reserve, hold, nest, confirm } } }
+                flow GoneFlow {
+                    view V by Reservation.orderId { Reservation }
+                    start Go { orderId String }
+                    when Go do reserve { service Stock.StockService call nest }
+                    do nest { service Stock.StockService call hold on { Reservation: $condition } noop }
+                    do hold { service Stock.StockService emits Held }
+                    when Held do confirm { service Stock.StockService emits Confirmed }
+                    end { confirmed: Confirmed }
+                }
+            """
+            val result = ZflLinter().lint(zfl, "flow.zfl")
+            assertEquals(emptyList(), result.diagnostics.filter { it.severity == Severity.ERROR }.map { it.message })
+            return ZflLifecycleWalker().walk(result.model.flows.single(), mapOf("Stock" to ZdlParser().parseModel(stockZdl)))!!.variants.single().walks.size
+        }
+        assertEquals(listOf(1, 0), listOf("RELEASED", "none").map(::walks))
     }
 
     /** Go: reserve, which goes on only past [condition]; the view has a `[]` member that nothing creates. */

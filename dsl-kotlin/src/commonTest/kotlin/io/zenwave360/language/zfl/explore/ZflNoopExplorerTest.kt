@@ -656,6 +656,100 @@ class ZflNoopExplorerTest {
         assertEquals(emptyMap(), slow("call getPayment returns Payment\non { Payment: none } noop", stale).steps.last().diff)
     }
 
+    // ---- decided by the owner, 2026-12-22 (spec:dsl-kotlin/flow-explorer#fx-r16, FX-D16)
+
+    /** "`call X returns M`, when X ends in a `noop`, brings M as it is, not `none`: a `noop` means "I do nothing", not "M does not exist"." */
+    @Test
+    fun aCallThatEndsInANoopBringsTheMemberAsItIs() {
+        val end = "failed: Failed\npaid: Paid\nexpired: Expired"
+        // the example of the decision: a Reservation RESERVED, and one that release would have moved
+        listOf("getReservation", "release").forEach { callee ->
+            val zfl = flow("call $callee returns Reservation\non { Reservation: none } emits Failed\non { Reservation: not RESERVED } emits Failed", end = end)
+                .replace("release, expire }", "release, expire, getReservation }").replace("do getPayment {", "do $callee {\nservice Stock.StockService\nnoop\n}\ndo getPayment {")
+            val start = run(zfl)
+            assertEquals(setOf("Reserved", "Paid", "Expired"), start.steps.flatMap { it.emits }.toSet(), callee)
+        }
+        // of another bounded context, read in the step or in one of its own: none only while there is no payment
+        CrossContextRead.entries.forEach { read ->
+            val start = run(flow("call getPayment returns Payment\non { Payment: none } emits Failed", getPayment = "noop", end = end), Semantics(crossContextRead = read))
+            val decided = start.steps.filter { "Failed" in it.emits || "Expired" in it.emits }
+            assertEquals(setOf("none" to "Failed", "STARTED" to "Expired"), decided.map { (it.reads["Payment"] ?: start.state(it.from)!!.members.getValue("Payment")) to it.emits.single() }.toSet(), read.label)
+        }
+    }
+
+    /**
+     * "With `unlessRace=true`, a state whose only work left is the late firing of a cancelled timer is at rest: the checks at rest run
+     * there, and again where the flow rests after that firing."
+     */
+    @Test
+    fun theChecksAtRestRunBeforeAndAfterTheLateFiringOfACancelledTimer() {
+        // once the timer released the reservation pay does nothing, so only a late firing leaves it RELEASED with Paid
+        val unlessExpired = pay.replace("emits Paid", "on { Reservation: RELEASED } noop\nemits Paid")
+        fun checked(paid: String, semantics: Semantics) =
+            run(flow("", unlessExpired, "unless Paid", end = "paid: Paid { Reservation: $paid }\nexpired: Expired { Reservation: RELEASED }"), semantics, setOf("E3"))
+        /** By state of the reservation, the verdicts in the JSON of the two points; and where the findings are, as their traces end. */
+        fun points(paid: String): Pair<List<String>, List<String>> {
+            val start = checked(paid, Semantics(unlessRace = true))
+            val late = start.steps.single { step -> step.assumed.any { it.startsWith("unlessRace") } }
+            val nodes = graph(start.graphJson("F"))["nodes"]!!.jsonArray.map { it.jsonObject }.associateBy { it["id"]!!.jsonPrimitive.content }
+            val (before, after) = listOf(late.from, late.to).map(nodes::getValue)
+            assertEquals(listOf("expire after Reserved"), before["cancelledTimers"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals(null, after["cancelledTimers"])
+            assertEquals(listOf("true", "true"), listOf(before, after).map { it["atRest"]!!.jsonPrimitive.content })
+            val result = graph(explore(flow("", unlessExpired, "unless Paid"), Semantics(unlessRace = true)).toJson())["starts"]!!.jsonArray.single().jsonObject
+            assertTrue(result["atRest"]!!.jsonArray.map { it.jsonObject["state"]!!.jsonPrimitive.content }.containsAll(listOf(late.from, late.to)))
+            val found = start.findings.map { finding -> finding.trace.last().state.let { if (it == late.from) "before" else if (it == late.to) "after" else it } }
+            return listOf(before, after).map { it["verdict"]!!.jsonPrimitive.content } to found
+        }
+        assertEquals(listOf("bad", "good") to listOf("before"), points(paid = "RELEASED"))
+        assertEquals(listOf("good", "bad") to listOf("after"), points(paid = "RESERVED"))
+        // with the default the timer is disarmed: there is only the point before
+        assertEquals(listOf(1, 0), listOf("RELEASED", "RESERVED").map { checked(it, Semantics()).findings.size })
+    }
+
+    /**
+     * "With `crossContextRead=stale`, an event that a call to the command's own context emitted before the read stays emitted when a
+     * later `noop` undoes that call's change. It is a known limit of that option; the default has no such case."
+     */
+    @Test
+    fun knownLimitAnEventEmittedBeforeAStaleReadStaysWhenANoopUndoesItsChange() {
+        val lines = "call release\ncall getPayment returns Payment\non { Payment: none } noop"
+        val stale = slow(lines, Semantics(crossContextRead = CrossContextRead.STALE))
+        assertEquals("RESERVED", stale.atRest.single().members["Reservation"])
+        // the limit: Freed is out, though the reservation was not released in the end
+        assertEquals(listOf("Freed"), stale.steps.flatMap { it.emits })
+        val atomic = slow(lines)
+        assertEquals("RESERVED", atomic.atRest.single().members["Reservation"])
+        assertEquals(emptyList(), atomic.steps.flatMap { it.emits })
+    }
+
+    /**
+     * "While a `noop` may still undo a finished call to the command's own context, that call's events wait until the command ends. They
+     * are emitted if the change stays, and never if it is undone. This is the exception to "each command emits at its own last row"."
+     */
+    @Test
+    fun theEventsOfACallANoopMayStillUndoWaitUntilTheCommandEnds() {
+        /** The events of each step of go: use, with the first row of slow; then the second row, and the end. */
+        fun emitted(noop: String) = slow("call use\ncall slow\n$noop").let { start -> start.steps.filter { it.command != null }.map { it.emits.toSet() } to start.atRest.single().members["Shelf"] }
+        assertEquals(listOf(emptySet(), setOf("Used", "Slowed", "Done")) to "USED", emitted("on { Reservation: RESERVED } noop"))
+        assertEquals(listOf(emptySet<String>(), emptySet()) to "FREE", emitted("on { Reservation: RELEASED } noop"))
+        // with no noop to come, use emits at its own last row
+        assertEquals(listOf(setOf("Used"), setOf("Slowed", "Done")) to "USED", emitted(""))
+    }
+
+    @Test
+    fun aNoopThatDoesNotApplyAfterACallChangesNothingForTheCaller() {
+        // nest, which declares Freed, answers what release emits, with the line and without it (spec:dsl-kotlin/flow-explorer#fx-r15)
+        fun steps(line: String) = slow("call nest\non Freed emits Paid", more = "do nest {\nservice Stock.StockService\non { Payment: DONE } response Freed\ncall release\n$line\n}")
+            .steps.map { Triple(it.command, it.emits, it.diff) }
+        val without = steps("")
+        assertEquals(listOf(setOf("Freed", "Paid")), without.filter { it.first == "go" }.map { it.second.toSet() })
+        assertEquals(without, steps("on { Reservation: RESERVED } noop"))
+        assertEquals(without, steps("on { Reservation: RESERVED } noop\non { Payment: DONE } noop"))
+        // and one that applies gives no answer, and takes back what release did
+        assertEquals(listOf(Triple("go", listOf("Done"), emptyMap<String, String>())), steps("on { Reservation: RELEASED } noop").filter { it.first == "go" })
+    }
+
     // ---- what is never reached
 
     @Test

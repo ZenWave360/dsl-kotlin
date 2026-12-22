@@ -113,7 +113,7 @@ class ZflExplorerAndWalkTest {
     private var compared = 0
 
     /** What is not the same in the two, with [case]; null when they agree. */
-    private fun difference(case: String, zfl: String, zdls: Map<String, String>): String? {
+    private fun difference(case: String, zfl: String, zdls: Map<String, String>, listener: String? = null): String? {
         val flow = flows.getOrPut(zfl) { parse(zfl) }
         val parsed = zdls.mapValues { (_, zdl) -> models.getOrPut(zdl) { ZdlParser().parseModel(zdl) } }
         val start = ZflFlowExplorer(enabled = emptySet()).explore(flow, parsed).starts.single()
@@ -124,6 +124,12 @@ class ZflExplorerAndWalkTest {
         val walker = ends(walks.map { it.first to it.second.atRest })
         val clean = ends(walks.filter { !it.second.given() }.map { it.first to it.second.atRest })
         compared++
+        if (listener != null) {
+            val heard = start.atRest.flatMap { rest -> rest.ends.map { it to start.traceTo(rest.id).count { trace -> trace.step.command == listener } } }.toSet()
+            // a second run of the listener finds its member already changed: that finding is no reason to leave the walk out
+            val run = walks.filter { (_, walk) -> walk.findings.none { it.check == ZflWalkCheck.COMMAND_IN_WRONG_STATE && it.command != listener } }.map { (end, walk) -> end to walk.steps.count { it.command == listener } }.toSet()
+            if (!heard.containsAll(run)) return "$case\n  explorer runs $listener: $heard\n  walk:     $run"
+        }
         // the walk has only the ends a path of the diagrams leads to: a callee that does nothing may lead to one more
         val drawn = explorer.filterKeys { end -> variants.any { it.endEvent == end } }
         return if (clean.within(explorer) && drawn.within(walker)) null else "$case\n  explorer: ${explorer.text()}\n  walk:     ${walker.text()}, with no finding ${clean.text()}"
@@ -193,6 +199,56 @@ class ZflExplorerAndWalkTest {
     fun aCallOfACallAndARuleDoTheSame() {
         val outer = "do outer { service Orders.OrderService\ncall sell\non Denied noop\nemits response Sold }"
         agree(cases(listOf("call outer\non Sold emits Good\nemits Done", "on rules(small) call outer\nemits Done", "call outer\non { Item: SOLD } emits Good\non rules(small) noop\nemits Done"))) { lines -> flow(lines, sells[1], first = outer) }
+    }
+
+    /** Go: check, with [lines]; it may call outer, of the bounded context of [outer]; late listens to the event of sell. */
+    private fun listening(lines: String, outer: Pair<String, String>) = """
+        systems {
+            Orders { service OrderService { commands: check, late, outer } }
+            Stock { service ItemService { commands: sell, outer } }
+        }
+        flow F {
+            view V by Order.orderId { Order Item.orderId }
+            start Go { orderId String }
+            rules { small "the order is small" }
+            when Go do check { service Orders.OrderService
+                $lines
+            }
+            ${if ("call outer" in lines) "do outer { service ${outer.first}\n${outer.second}\n}" else ""}
+            do sell { service Stock.ItemService emits Sold }
+            when Sold do late { service Orders.OrderService emits Failed }
+            end { ${if ("emits Done" in lines) "done: Done" else ""}
+                ${if ("emits Good" in lines) "good: Good" else ""}
+                failed: Failed
+            }
+        }
+    """
+
+    @Test
+    fun aCommandThatEndsInACallDoesTheSame() {
+        // with nothing after the call, a noop on a condition, or one on a rule: the command emits nothing itself
+        val endings = listOf("", "on { Item: SOLD } noop", "on { Item: not SOLD } noop", "on { Order: PLACED } noop", "on { Order: not PLACED } noop", "on rules(small) noop").map { "call sell\n$it" }
+        val differ = mutableListOf<String>()
+        // from HELD, which sell leaves: the steps of a variant are given, so what listens to a sell that does nothing runs in the walk
+        fun compare(lines: String, outer: Pair<String, String>) {
+            someRows.forEach { row ->
+                someRejections.forEach { rejection ->
+                    val stock = stockZdl("HELD", "$row\n$rejection").replace("sell(ItemInput) Item | Denied | Closed withEvents Sold", "sell(ItemInput) Item withEvents Sold")
+                    val zfl = listening(lines, outer)
+                    difference("$row $rejection$zfl", zfl, mapOf("Orders" to ordersZdl("PLACED"), "Stock" to stock), listener = "late")?.let { differ += it }
+                }
+            }
+        }
+        endings.forEach { ending ->
+            compare(ending, "" to "")
+            listOf("Orders.OrderService", "Stock.ItemService").forEach { service ->
+                listOf("call outer\nemits Done", "call outer").forEach { compare(it, service to ending) }
+                // outer declares Sold, and answers it with what sell emits
+                compare("call outer\non Sold emits Good\nemits Done", service to "on { Item: LOST } response Sold\n$ending")
+            }
+        }
+        assertTrue(compared >= 250)
+        assertEquals("", differ.joinToString("\n", limit = 4), "${differ.size} of $compared")
     }
 
     @Test
