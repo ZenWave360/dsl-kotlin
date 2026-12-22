@@ -275,9 +275,9 @@ class ZflLifecycleWalker(
             )
         }
 
-        /** The policies the variant does not follow when it runs as [own]: the other consumers of each event it emits. Timers are [firings]. */
+        /** The policies the variant does not follow when it runs as [own]: the other consumers of each event a step emits, once however many of its runs end with it. Timers are [firings]. */
         private fun pending(own: List<Planned>): List<Pair<String?, String>> {
-            val emitted = steps.zip(own).flatMap { (step, planned) -> planned.action.outcome.runs.let { runs -> if (runs.size == step.size && runs.none { it.noop != null }) shared.results(step) else shared.results(shared.notUndone(planned.action.outcome).map(runs::get)) } }
+            val emitted = steps.zip(own).flatMap { (step, planned) -> planned.action.outcome.runs.let { runs -> if (runs.size == step.size && runs.none { it.noop != null }) shared.results(step) else shared.results(shared.notUndone(planned.action.outcome).map(runs::get)) }.distinct() }
             val needed = (listOf(path.start.name) + emitted).flatMap(shared::consumers).toMutableList<Pair<String?, String>>()
             steps.forEach { step -> needed.remove(step.first().trigger to step.first().command) }
             return needed
@@ -365,14 +365,18 @@ class ZflLifecycleWalker(
         /**
          * The outcomes that run the commands of [step] as the variant does, with the conditions each went through; the step itself, with
          * none, when it has no conditions. Its command does not end in a `noop`; one it calls may, or may not be called on a condition, when the variant
-         * goes on whatever that one answers.
+         * goes on whatever that one answers, as long as the events of the step are still emitted.
          */
         private fun outcomesOf(step: List<SequenceRun>): List<SequenceRunOutcome> {
             val plain = SequenceRunOutcome(step, results(step))
             fun handled(outcome: SequenceRunOutcome, index: Int, own: SequenceRun) = (own.events + own.responses).any { commands.handles(outcome, index, it) }
+            fun SequenceRun.emitsAs(own: SequenceRun) = events == own.events && this.outcome == own.outcome
+            /** Whether the run [index] of [outcome] emits what [own] does. The variant shows a command that emits nothing itself with what its call emits; with a `noop` after the call it has nothing. */
+            fun emitsAs(outcome: SequenceRunOutcome, index: Int, own: SequenceRun) = outcome.runs[index].emitsAs(own) ||
+                outcome.runs[index].let { it.events.isEmpty() && it.outcome == null } && (index + 1..outcome.runs.lastIndex).any { isUnder(it, index, outcome) && outcome.runs[it].emitsAs(own) }
             fun matches(outcome: SequenceRunOutcome, sameAnswers: Boolean) = outcome.runs.size == step.size && outcome.runs.zip(step).withIndex().all { (index, both) ->
                 val (run, own) = both
-                run.noop == null && run.command == own.command && run.events == own.events && run.outcome == own.outcome &&
+                run.noop == null && run.command == own.command && emitsAs(outcome, index, own) &&
                     // a call that brings a member answers with it, not with the response the variant shows
                     (run.responses == own.responses || !sameAnswers && run.responses.isEmpty() ||
                         // a declared failure of a command of another system that no `on` handles is not in the variant: the command goes on (spec:dsl-kotlin/flow-explorer#fx-r15)
@@ -389,11 +393,12 @@ class ZflLifecycleWalker(
                 val run = outcome.runs.getOrNull(at)
                 if (run != null && run.command == step[own].command) {
                     if (run.noop != null) return free && follows(outcome, after(outcome, at), after(shape, own))
-                    if (run.events == step[own].events && run.outcome == step[own].outcome && run.responses == shape.runs[own].responses && follows(outcome, at + 1, own + 1)) return true
+                    if (run.emitsAs(shape.runs[own]) && run.responses == shape.runs[own].responses && follows(outcome, at + 1, own + 1)) return true
                 }
                 return free && follows(outcome, at, after(shape, own))
             }
             val others = found.filter { outcome -> outcome.runs.first().noop == null && (outcome.runs.size < step.size || outcome.runs.any { it.noop != null }) && follows(outcome, 0, 0) }
+                .filter { outcome -> notUndone(outcome).flatMap { outcome.runs[it].events }.containsAll(step.first().events) }
             return (same + others).map { it.copy(events = plain.events) }.distinct()
         }
 
