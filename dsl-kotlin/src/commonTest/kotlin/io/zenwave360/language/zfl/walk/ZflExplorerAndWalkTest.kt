@@ -71,7 +71,7 @@ class ZflExplorerAndWalkTest {
             ${if (sell.isEmpty()) "" else "do sell { service Stock.ItemService\n$sell\n}"}
             ${if ("emits Good" in lines) "when Good do close { service Orders.OrderService emits Finished }" else ""}
             ${if ("emits Bad" in lines) "when Bad do late { service Orders.OrderService emits Failed }" else ""}
-            ${if ("call lose" in first) "${if ("call hold" in first) "do hold { service Stock.ItemService }" else ""}\ndo lose { service Stock.ItemService }" else ""}
+            ${if ("call lose" in first) "${if ("call hold" in first) "do hold { service Stock.ItemService\nresponse Item }" else ""}\ndo lose { service Stock.ItemService\nresponse Item }" else ""}
             end { ${if ("emits Main" in first && event == "Go") "main: Main" else ""}
                 ${if ("emits Done" in lines) "done: Done" else ""}
                 ${if ("emits Good" in lines) "finished: Finished" else ""}
@@ -116,6 +116,8 @@ class ZflExplorerAndWalkTest {
     private val models = mutableMapOf<String, ZdlModel>()
 
     private var compared = 0
+    /** Of them, the ones with some walk: a call whose command answers nothing has no path in the diagrams. */
+    private var walked = 0
 
     /** What is not the same in the two, with [case]; null when they agree. */
     private fun difference(case: String, zfl: String, zdls: Map<String, String>, listener: String? = null): String? {
@@ -129,6 +131,7 @@ class ZflExplorerAndWalkTest {
         val walker = ends(walks.map { it.first to it.second.atRest })
         val clean = ends(walks.filter { !it.second.given() }.map { it.first to it.second.atRest })
         compared++
+        if (walks.isNotEmpty()) walked++
         if (listener != null) {
             val heard = start.atRest.flatMap { rest -> rest.ends.map { it to start.traceTo(rest.id).count { trace -> trace.step.command == listener } } }.toSet()
             // a second run of the listener finds its member already changed: that finding is no reason to leave the walk out
@@ -247,6 +250,47 @@ class ZflExplorerAndWalkTest {
             fun flowOf(lines: String, sell: String) = flow(lines, sell, first = first.takeIf { "call lose" !in it } ?: first.substringBefore("\ndo lose"), event = "Main", item = "Item[]")
             bothForms(rows, union, typed, typedCalls.many() + "async CALL\nemits Done", listOf("HELD"), ::flowOf)
             bothForms(missed, missing, listOf("Sold", "Missed"), missedCalls.many() + "async CALL\nemits Done", listOf("HELD"), ::flowOf)
+            bothForms(shapes("error: Denied"), union, typed, typedCalls.many() + "async CALL\nemits Done", listOf("HELD"), ::flowOf)
+        }
+    }
+
+    /** Failures whose `from` no row leaves, that share an error, and with and without a `to`; [name] is what each answers with. */
+    private fun shapes(name: String): Map<String, String> {
+        val row = "@transition(from: HELD, to: [SOLD, LOST, WAITING])\n@success(to: SOLD, events: Sold)\n"
+        return mapOf(
+            "a failure from a state outside the row" to "@transition(from: HELD, to: SOLD)\n@success(to: SOLD, events: Sold)\n@failure(from: LOST, $name)",
+            "a failure from the state the row leads to" to "@transition(from: HELD, to: SOLD)\n@success(to: SOLD, events: Sold)\n@failure(from: SOLD, $name)",
+            "two failures of a name" to "$row@failure(to: LOST, $name)\n@failure(to: WAITING, $name)",
+            "a failure with a to and one without" to "$row@failure(to: LOST, $name)\n@failure($name)",
+            "two failures from two states" to "@transition(from: [HELD, GONE], to: [SOLD, LOST, WAITING])\n@success(to: SOLD, events: Sold)\n@failure(from: HELD, to: LOST, $name)\n@failure(from: GONE, to: WAITING, $name)",
+        )
+    }
+
+    @Test
+    fun theFailuresThatShareANameOrDoNotApplyAreTheSameInBothForms() {
+        val async = "async CALL\nemits Done"
+        bothForms(shapes("error: Denied"), union, typed, typedCalls + async) { lines, sell -> flow(lines, sell) }
+        bothForms(shapes("events: Missed"), missing, listOf("Sold", "Missed"), missedCalls + async) { lines, sell -> flow(lines, sell) }
+        // a bare `@failure(to: LOST)` is no shape here: see aFailureWithNoNameIsExploredOnlyInTheQualifiedForm
+    }
+
+    @Test
+    fun theFailuresThatShareANameOrDoNotApplyDoTheSame() {
+        listOf("" to "Stock.ItemService.sell", typed.joinToString("\n") { "response $it" } to "sell").forEach { (sell, name) ->
+            agree(shapes("error: Denied").values.flatMap { row -> listOf("HELD", "GONE").flatMap { initial -> typedCalls.map { Triple("PLACED", stockZdl(initial, row), it.replace("CALL", "call $name")) } } }) { flow(it, sell) }
+        }
+    }
+
+    @Test
+    fun anInstanceOfAStateThatNoRowTakesToTheOneOfAFailureStays() {
+        val row = "@transition(to: [SOLD, LOST])\n@transition(from: HELD, to: SOLD)\n@success(to: SOLD, events: Sold)\n@failure(to: LOST, error: Denied)"
+        val zdls = mapOf("Orders" to ordersZdl("PLACED"), "Stock" to stockZdl("HELD", row)).mapValues { ZdlParser().parseModel(it.value) }
+        listOf("" to "Stock.ItemService.sell", typed.joinToString("\n") { "response $it" } to "sell").forEach { (sell, name) ->
+            val zfl = flow("call $name\non Denied emits Bad\nemits Done", sell, first = "when Go do first { service Orders.OrderService\ncall hold\nemits Main }\ndo hold { service Stock.ItemService\nresponse Item }", event = "Main", item = "Item[]")
+            val explorer = ZflFlowExplorer(enabled = emptySet()).explore(parse(zfl), zdls).starts.single().atRest.filter { it.ends == listOf("Failed") }.map { it.memberStates.getValue("Item").sorted() }.toSet()
+            assertEquals(setOf(listOf("HELD", "LOST")), explorer, name)
+            val walk = ZflLifecycleWalker().walk(parse(zfl), zdls)!!.variants.filter { it.endEvent == "Failed" }.flatMap { variant -> variant.walks.map { it.atRest.getValue("Item").sorted() } }.toSet()
+            assertEquals(setOf(listOf("HELD", "LOST")), walk, "walk of $name")
         }
     }
 
@@ -283,6 +327,7 @@ class ZflExplorerAndWalkTest {
     private fun agree(cases: List<Triple<String, String, String>>, flowOf: (String) -> String) {
         val differ = cases.mapNotNull { (order, stock, lines) -> difference("Order $order\n$stock\n${flowOf(lines)}", flowOf(lines), mapOf("Orders" to ordersZdl(order), "Stock" to stock)) }
         assertTrue(compared >= 12)
+        assertTrue(walked >= compared / 2, "$walked of $compared have a walk")
         assertEquals("", differ.joinToString("\n", limit = 6), "${differ.size} of $compared")
     }
 

@@ -16,7 +16,7 @@ import kotlin.test.assertEquals
  */
 class ZflCallAnswersTest {
 
-    private fun text(file: String) = readTestFile("explore/answers/$file")
+    private fun text(file: String) = readTestFile("explore/answers/$file").replace("\r\n", "\n")
     private val ordersZdl = text("orders.zdl")
     private val stockZdl = text("stock.zdl")
     private val method = "reserve(ReserveInput) Reserved | Unavailable"
@@ -62,13 +62,13 @@ class ZflCallAnswersTest {
     private val stuck = "[] {Order=CREATED, Stock=RESERVED}"
 
     /** Both forms have the paths [rests] in the explorer, and the ones of them that end in the walk. */
-    private fun same(rests: Set<String>, forms: Map<String, String>, stock: String = stockZdl, findings: List<String> = emptyList(), drawn: Set<String> = forms.keys) {
+    private fun same(rests: Set<String>, forms: Map<String, String>, stock: String = stockZdl, findings: List<String> = emptyList(), drawn: Set<String> = forms.keys, sameSteps: Boolean = true) {
         val found = forms.mapValues { (_, zfl) -> explore(zfl, zdls(stock)) }
         found.forEach { (form, explored) ->
             assertEquals(rests, explored.rests, form)
             assertEquals(findings, explored.findings, form)
         }
-        assertEquals(1, found.values.map { it.states to it.steps }.toSet().size, "${found.mapValues { it.value.states to it.value.steps }}")
+        if (sameSteps) assertEquals(1, found.values.map { it.states to it.steps }.toSet().size, "${found.mapValues { it.value.states to it.value.steps }}")
         forms.forEach { (form, zfl) -> assertEquals(rests.filter { !it.startsWith("[]") }.toSet(), walk(zfl, zdls(stock)), "walk of $form") }
         if (rests.none { it.startsWith("[]") }) return
         // the walk has no variant for a path with no end: with one more line, where the command goes on, each of them ends there
@@ -241,7 +241,7 @@ class ZflCallAnswersTest {
     fun aCommandWithNoServiceIsTheOneOfTheFirstSystemByName() {
         // the rows and the answers are of one method, whatever the order of the ZDLs: here Unavailable is a failure in Inventory, and unknown in the others
         val other = stockZdl.replace("Reserved | Unavailable", "Reserved").replace("Stock ", "Other ").replace("(Stock)", "(Other)")
-        val zfl = text("declared.zfl").replace("service Inventory.StockService\n", "\n").replace("service Inventory.StockService\r\n", "\n")
+        val zfl = text("declared.zfl").replace("service Inventory.StockService\n", "\n")
         fun parsed(stock: String) = ZdlParser().parseModel(stock)
         val inventory = "Inventory" to parsed(stockZdl)
         val orders = "Orders" to parsed(ordersZdl)
@@ -272,6 +272,81 @@ class ZflCallAnswersTest {
         same(setOf(placed, refused), forms(lines, listOf("Stock", "Unavailable"), returns = "returns Stock"), entity)
         val outcomes = lost("@success(to: RESERVED)\n@failure(to: LOST, error: Unavailable)", signature = "reserve(ReserveInput) Stock | Unavailable")
         same(setOf(placed, gone), forms(lines, listOf("Stock", "Unavailable"), returns = "returns Stock"), outcomes, listOf("E3"))
+    }
+
+    /** A stock that is there from the start, HELD. */
+    private fun held(outcomes: String, rows: String = "@transition(from: HELD, to: [RESERVED, LOST, OTHER])", signature: String = "$method withEvents [StockTaken | StockMissed | StockLost]") =
+        stockZdl.replace("RESERVED(1)", "RESERVED(1) LOST(2) OTHER(3) HELD(4)").replace("initial: RESERVED", "initial: HELD").replace(row, "$outcomes\n    $rows\n    $signature")
+            .replace("service StockService", "event StockTaken { orderId String }\nevent StockMissed { orderId String }\nevent StockLost { orderId String }\nservice StockService")
+
+    private fun ends(end: String, stock: String) = "[$end] {Order=${if (end == "OrderRefused") "none" else "CREATED"}, Stock=$stock}"
+
+    @Test
+    fun aFailureIsNotAnsweredInAStateItsFromLeavesOut() {
+        // spec:dsl-kotlin/command-outcomes#co-r9: the candidates are the outcomes whose `from` holds the state
+        val taken = ends("OrderPlaced", "RESERVED")
+        val row = "@transition(from: HELD, to: RESERVED)"
+        val events = held("@success(to: RESERVED, events: StockTaken)\n@failure(from: LOST, events: StockMissed)", row, "reserve(ReserveInput) Reserved withEvents [StockTaken | StockMissed]")
+        val names = listOf("StockTaken", "StockMissed")
+        same(setOf(taken), forms("on StockTaken emits OrderPlaced", names), events)
+        same(setOf(taken), forms("on StockTaken emits OrderPlaced\non StockMissed emits OrderRefused", names), events)
+        val error = held("@success(to: RESERVED)\n@failure(from: LOST, error: Unavailable)", row, method)
+        same(setOf(taken), both, error)
+        same(setOf(taken), forms("on Reserved emits OrderPlaced", listOf("Reserved", "Unavailable")), error)
+        // the state the row leads to is not one the command is in when it answers
+        same(setOf(taken), both, held("@success(to: RESERVED)\n@failure(from: RESERVED, error: Unavailable)", row, method))
+        // another `@failure` of the error that holds the state, or none at all: it is possible
+        val refusedThere = setOf(taken, ends("OrderRefused", "HELD"))
+        same(refusedThere, both, held("@success(to: RESERVED)\n@failure(from: LOST, error: Unavailable)\n@failure(from: HELD, error: Unavailable)", row, method), listOf("E3"))
+        same(refusedThere, both, held("@success(to: RESERVED)", row, method), listOf("E3"))
+        // the state is one the rows go through
+        val chain = "@transition(from: HELD, to: OTHER)\n    @transition(from: OTHER, to: [RESERVED, LOST])"
+        same(setOf(taken, ends("OrderRefused", "LOST")), both, held("@success(from: OTHER, to: RESERVED)\n@failure(from: OTHER, to: LOST, error: Unavailable)", chain, method), listOf("E3"), sameSteps = false)
+    }
+
+    @Test
+    fun aCommandWithNoOtherAnswerKeepsTheOneItCannotGive() {
+        val error = held("@success(to: RESERVED)\n@failure(from: LOST, error: Unavailable)", "@transition(from: HELD, to: RESERVED)", method)
+        val zfl = forms("on Unavailable emits OrderRefused", listOf("Unavailable")).getValue("declared").replace(Regex("""completed: .*"""), "")
+        assertEquals(setOf(ends("OrderRefused", "HELD")), explore(zfl, zdls(error)).rests)
+        assertEquals(setOf(ends("OrderRefused", "HELD")), walk(zfl, zdls(error)))
+    }
+
+    @Test
+    fun eachFailureOfAnErrorIsAnAlternative() {
+        val taken = ends("OrderPlaced", "RESERVED")
+        val success = "@success(to: RESERVED)\n"
+        val two = held("$success@failure(to: LOST, error: Unavailable)\n@failure(to: OTHER, error: Unavailable)")
+        val mixed = held("$success@failure(to: LOST, error: Unavailable)\n@failure(error: Unavailable)")
+        mapOf(two to "OTHER", mixed to "HELD").forEach { (stock, state) ->
+            same(setOf(taken, ends("OrderRefused", "LOST"), ends("OrderRefused", state)), both, stock, listOf("E3"))
+            forms("emits OrderPlaced", listOf("Reserved", "Unavailable")).forEach { (form, zfl) ->
+                val start = ZflFlowExplorer(Semantics(afterAsyncCall = AfterAsyncCall.SAME_STEP), enabled = emptySet()).explore(ExplorerFixtures.parse(zfl.replace("        call ", "        async call ")), zdls(stock)).starts.single()
+                assertEquals(setOf("RESERVED", "LOST", state), start.atRest.map { it.members.getValue("Stock") }.toSet(), "async $form")
+            }
+        }
+        // the event of one is heard: the other is left
+        val events = held("$success@failure(to: LOST, error: Unavailable, events: StockMissed)\n@failure(to: OTHER, error: Unavailable, events: StockLost)")
+        val lines = "on Reserved emits OrderPlaced\non StockMissed emits OrderRefused"
+        val rests = setOf(taken, ends("OrderRefused", "LOST"), "[] {Order=CREATED, Stock=OTHER}")
+        same(rests, forms(lines, listOf("Reserved", "StockMissed", "StockLost")), events, listOf("E1", "E3"))
+        same(rests, forms(lines, listOf("Reserved", "StockMissed", "Unavailable")), events, listOf("E1", "E3"))
+    }
+
+    @Test
+    fun aFailureWithNoNameIsExploredOnlyInTheQualifiedForm() {
+        // a known difference: no answer names a bare `@failure(to: LOST)`, so a declared command that answers `response Reserved` does not say it may fail
+        val stock = held("@success(to: RESERVED)\n@failure(to: LOST)", "@transition(from: HELD, to: [RESERVED, LOST])", "reserve(ReserveInput) Reserved")
+        val found = forms("emits OrderPlaced", listOf("Reserved")).mapValues { (_, zfl) -> explore(zfl, zdls(stock)).rests }
+        val taken = ends("OrderPlaced", "RESERVED")
+        assertEquals(mapOf("qualified" to setOf(taken, ends("OrderPlaced", "LOST")), "declared" to setOf(taken)), found)
+    }
+
+    @Test
+    fun aFieldOfAFailureOutputDoesNotChangeWhatTheSuccessNames() {
+        // nobody hears the answer: the type of the success says where the row goes, whatever fields the failure has
+        val stock = held("", "@transition(from: HELD, to: [RESERVED, LOST])", method).replace("output Unavailable { orderId String }", "output Reason { text String }\noutput Unavailable { reason Reason }")
+        same(setOf(ends("OrderPlaced", "RESERVED"), ends("OrderPlaced", "HELD")), forms("emits OrderPlaced", listOf("Reserved", "Unavailable")), stock, listOf("E3"))
     }
 
     @Test

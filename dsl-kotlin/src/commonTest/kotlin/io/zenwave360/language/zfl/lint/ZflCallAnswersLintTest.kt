@@ -10,7 +10,7 @@ import kotlin.test.assertEquals
 /** spec:dsl-kotlin/zfl-language#zfl-r3, spec:dsl-kotlin/zfl-language#zfl-x8: a name that the ZDL method of a call cannot answer. */
 class ZflCallAnswersLintTest {
 
-    private fun text(file: String) = readTestFile("explore/answers/$file")
+    private fun text(file: String) = readTestFile("explore/answers/$file").replace("\r\n", "\n")
     private val stockZdl = text("stock.zdl")
 
     private fun warnings(zfl: String, stock: String? = stockZdl): List<String> {

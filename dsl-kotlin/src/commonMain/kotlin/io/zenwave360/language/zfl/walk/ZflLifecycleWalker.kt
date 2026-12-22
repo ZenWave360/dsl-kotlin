@@ -566,8 +566,8 @@ class ZflLifecycleWalker(
 
         /**
          * The ways [action] runs on the members of [world], each a state, as the explorer runs it ([CommandSteps]): none of them where the
-         * command answers something else than what its ZDL declares for the state it finds, when the flow has a branch for that
-         * (spec:dsl-kotlin/command-outcomes#co-r10).
+         * command answers something else than what its ZDL declares for the state it finds, or a failure not possible there, when the flow has a
+         * branch for that (spec:dsl-kotlin/command-outcomes#co-r9, spec:dsl-kotlin/command-outcomes#co-r10).
          */
         private fun waysIn(world: List<List<String>>, action: Action, kind: ZflWalkStepKind, rules: Map<String, Boolean>): List<Branch> {
             val start = Branch(world, emptyList(), rules = rules)
@@ -580,7 +580,7 @@ class ZflLifecycleWalker(
                     if (handled) way.trail[run]?.outside?.isEmpty() == true else failed
                 }
             }
-            if (own.all { it.declared.isEmpty() }) return own
+            if (own.all { way -> way.declared.isEmpty() && way.possible.values.all { it } }) return own
             val top = action.outcome.runs.first()
             val others = answersOf(top.command, top.trigger).filter { it !== action }.flatMap { commands.runThrough(start, it.plan, null) }
             return commands.asDeclared(own.map { true to it } + others.map { false to it }).filter { it.first }.map { it.second }
