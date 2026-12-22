@@ -634,7 +634,7 @@ class ZflFlowExplorer(
             val state = base.build()
             val waits = join.policy!!.joinGroups.filterIndexed { group, _ -> counts != FIRED && counts[group] == 0 }.joinToString(" and ") { it.joinToString(" or ") }
             val step = step(
-                ZflStepKind.DELIVERY, null, null, event, join.policy.sourceRef.line, emptyList(), Branch(s.members, emptyList()), s.members, state.members, emptyList(), emptyList(), join.policy,
+                ZflStepKind.DELIVERY, null, null, event, join.policy.sourceRef.line, emptyList(), Branch(s.members, emptyList()), s.members, state.members, Crossed(), join.policy,
                 emptyList(), null, null,
             ).copy(command = join.command, join = if (counts == FIRED) "already fired" else "waits for $waits")
             return Successor(state, step, step.signature())
@@ -801,10 +801,15 @@ class ZflFlowExplorer(
             val found = branch.found + calleeFindings(option, branch) + unconsumed
             val resumed = if (firstOp > 0) listOf(plan.ops[firstOp - 1].run) else emptyList()
             val started = plan.ops.subList(firstOp, pause?.let { maxOf(firstOp, it.op + 1) } ?: plan.ops.size).filterIsInstance<OutcomeOp.Enter>().map { it.run }
-            val ran = (resumed + started).distinct().filter { !engine.skipped(it, option, branch) }.map { option.runs[it] }
-            val idRuns = if (pause == null && firstOp == 0 && branch.noops.isEmpty() && branch.muted.isEmpty() && branch.silent.none { option.callers.getOrNull(it) != null }) option.runs else finishing.map { option.runs[it] }
+            val ran = (resumed + started).distinct().filter { !engine.skipped(it, option, branch) }
+            val crossed = Crossed(
+                ran.map { option.runs[it].command }, ran.filter { it in started }.mapNotNull { run -> option.callers.getOrNull(run)?.let { option.runs[it].command to option.runs[run].command } },
+                // the responses of the command itself are events it emits, or go nowhere when an async call runs it
+                finishing.map { index -> option.runs[index].let { if (option.callers.getOrNull(index) != null) it else it.copy(events = if (caller == null) it.events + it.responses else it.events, responses = emptyList()) } },
+                events,
+            )
             val step = step(
-                kind, command, timerLabel, if (kind == ZflStepKind.CONTINUATION) null else trigger, line, events, branch, from.members, members, ran, idRuns, consumer?.policy?.takeIf { caller == null }, found,
+                kind, command, timerLabel, if (kind == ZflStepKind.CONTINUATION) null else trigger, line, events, branch, from.members, members, crossed, consumer?.policy?.takeIf { caller == null }, found,
                 if (0 in branch.noops) option.runs[0].noop else null, caller,
             )
             return Effect(members, branch.members, rules, cont, events, finishing.map { option.runs[it] }.filter { it.noop == null }, step, step.signature(), command?.let { ZflStepChoice(it, shared, plans[shared].text) })
@@ -930,11 +935,11 @@ class ZflFlowExplorer(
 
         private fun step(
             kind: ZflStepKind, command: String?, timer: String?, trigger: String?, line: Int?, emits: List<String>, branch: Branch,
-            from: List<List<String>>, to: List<List<String>>, runs: List<SequenceRun>, emittedRuns: List<SequenceRun>, policy: ZflPolicy?, found: List<ZflStepFinding>, noop: SequenceNoop?, caller: String?,
+            from: List<List<String>>, to: List<List<String>>, crossed: Crossed, policy: ZflPolicy?, found: List<ZflStepFinding>, noop: SequenceNoop?, caller: String?,
         ): ZflExploredStep {
             val diff = names.indices.filter { from[it] != to[it] }
                 .associate { names[it] to render(from[it], tracked[it]) + "→" + render(to[it], tracked[it]) }
-            val (nodes, edges) = flowIds(command, trigger, runs, emittedRuns, policy, caller)
+            val (nodes, edges) = flowIds(command, trigger, crossed, policy, caller)
             val (outcomes, assumptions) = branch.assumed.distinct().partition { it.startsWith(OUTCOME_NOTE) }
             return ZflExploredStep(
                 "", "", kind, command, trigger, line, emits, assumptions, diff, nodes, edges, timer, found.distinct(), outcomes.map { it.removePrefix(OUTCOME_NOTE) },
@@ -1058,11 +1063,18 @@ class ZflFlowExplorer(
         private fun noopNodeId(command: String, noop: SequenceNoop): String? =
             noopExits[command].orEmpty().let { exits -> exits.firstOrNull { noop.line != null && noop.line in it.lines && it.reason == noop.reason } ?: exits.firstOrNull { it.condition == noop.condition && it.reason == noop.reason } }?.id
 
-        /** [runs] are the commands the step ran, [emittedRuns] the ones whose events it emits. */
-        private fun flowIds(command: String?, trigger: String?, runs: List<SequenceRun>, emittedRuns: List<SequenceRun>, policy: ZflPolicy?, caller: String?): Pair<List<String>, List<String>> =
-            flowIdsCache.getOrPut(listOf(command, trigger, runs, emittedRuns, policy?.sourceRef?.line, caller)) { computeFlowIds(command, trigger, runs, emittedRuns, policy, caller) }
+        /**
+         * What a step did, which is all it lights (spec:dsl-kotlin/flow-explorer#fx-r13): the [commands] it ran, the [calls] it made, by caller and
+         * command called, the runs that [finished] in it, with what each emitted and answered, and the [events] it emits.
+         */
+        private data class Crossed(
+            val commands: List<String> = emptyList(), val calls: List<Pair<String, String>> = emptyList(), val finished: List<SequenceRun> = emptyList(), val events: List<String> = emptyList(),
+        )
 
-        private fun computeFlowIds(command: String?, trigger: String?, runs: List<SequenceRun>, emittedRuns: List<SequenceRun>, policy: ZflPolicy?, caller: String?): Pair<List<String>, List<String>> {
+        private fun flowIds(command: String?, trigger: String?, crossed: Crossed, policy: ZflPolicy?, caller: String?): Pair<List<String>, List<String>> =
+            flowIdsCache.getOrPut(listOf(command, trigger, crossed, policy?.sourceRef?.line, caller)) { computeFlowIds(command, trigger, crossed, policy, caller) }
+
+        private fun computeFlowIds(command: String?, trigger: String?, crossed: Crossed, policy: ZflPolicy?, caller: String?): Pair<List<String>, List<String>> {
             val nodes = linkedSetOf<String>()
             val edges = linkedSetOf<String>()
             fun node(id: String) = id.takeIf { it in graphNodes }?.also { nodes += it }
@@ -1077,19 +1089,26 @@ class ZflFlowExplorer(
                 edge(policyNode, commandNode)
             } else edge(triggerNode, commandNode)
             caller?.let { edge("command:$it", commandNode) }
-            val ran = runs.map { it.command }.distinct().ifEmpty { listOfNotNull(command) }
-            ran.forEach { node("command:$it") }
-            ran.forEachIndexed { i, caller -> ran.drop(i + 1).forEach { callee -> edge("command:$caller", "command:$callee") } }
-            emittedRuns.forEach { run ->
-                (run.events + run.responses).distinct().forEach { event ->
+            crossed.commands.forEach { node("command:$it") }
+            crossed.calls.forEach { (caller, callee) -> edge("command:$caller", "command:$callee") }
+            crossed.finished.forEach { run ->
+                val source = "command:${run.command}"
+                run.events.distinct().forEach { event ->
                     val outcome = node("event:$event")
-                    val readModel = node("readModel:$event")
-                    edge("command:${run.command}", outcome)
-                    edge("command:${run.command}", readModel)
-                    edge(readModel, outcome)
+                    edge(source, outcome)
+                    // an event that is a response too hangs from its read model
+                    if (source to "readModel:$event" in graphEdges) {
+                        val readModel = node("readModel:$event")
+                        edge(source, readModel)
+                        edge(readModel, outcome)
+                    }
                 }
+                // what a call answers is not an event, even one of the same name
+                run.responses.distinct().forEach { edge(source, node("readModel:$it")) }
                 run.noop?.let { noop -> edge("command:${run.command}", noopNodeId(run.command, noop)?.let(::node)) }
             }
+            // a `start` read as a timer emits its event with no command
+            crossed.events.forEach { node("event:$it") }
             return nodes.toList() to edges.toList()
         }
     }
