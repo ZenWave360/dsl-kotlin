@@ -243,16 +243,24 @@ class ZflExplorerAndWalkTest {
     /** The calls on a `[]` member: a condition asks for any instance. */
     private fun List<String>.many() = map { it.replace("Item: SOLD", "Item: any SOLD").replace("Item: LOST", "Item: any LOST").replace("Item: not SOLD", "Item: not any SOLD") }
 
-    @Test
-    fun theInstancesOfAMemberAreTheSameInBothForms() {
+    /** [bothForms] on an `Item[]` with one instance HELD and one GONE, and with two HELD. */
+    private fun instances(rows: Map<String, String>, signature: String, answers: List<String>, calls: List<String>) {
         listOf("call hold\ncall lose", "call hold\ncall hold").forEach { created ->
             val first = "when Go do first { service Orders.OrderService\n$created\nemits Main }\ndo lose { service Stock.ItemService }\ndo hold { service Stock.ItemService }"
             fun flowOf(lines: String, sell: String) = flow(lines, sell, first = first.takeIf { "call lose" !in it } ?: first.substringBefore("\ndo lose"), event = "Main", item = "Item[]")
-            bothForms(rows, union, typed, typedCalls.many() + "async CALL\nemits Done", listOf("HELD"), ::flowOf)
-            bothForms(missed, missing, listOf("Sold", "Missed"), missedCalls.many() + "async CALL\nemits Done", listOf("HELD"), ::flowOf)
-            bothForms(shapes("error: Denied"), union, typed, typedCalls.many() + "async CALL\nemits Done", listOf("HELD"), ::flowOf)
+            bothForms(rows, signature, answers, calls.many() + "async CALL\nemits Done", listOf("HELD"), ::flowOf)
         }
     }
+
+    // three tests, as one with all of them takes longer than the time a test has in node
+    @Test
+    fun theInstancesOfAMemberAreTheSameInBothForms() = instances(rows, union, typed, typedCalls)
+
+    @Test
+    fun theInstancesAFailureEventMovesAreTheSameInBothForms() = instances(missed, missing, listOf("Sold", "Missed"), missedCalls)
+
+    @Test
+    fun theInstancesOfFailuresThatShareANameAreTheSameInBothForms() = instances(shapes("error: Denied"), union, typed, typedCalls)
 
     /** Failures whose `from` no row leaves, that share an error, and with and without a `to`; [name] is what each answers with. */
     private fun shapes(name: String): Map<String, String> {
