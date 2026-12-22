@@ -527,6 +527,7 @@ class ZflSequencePaths(
     fun runOutcomes(consumer: SequenceConsumer, trigger: String?): List<SequenceRunOutcome> = runOutcomes(runnable[consumer.id], trigger)
 
     private fun run(exec: Exec, state: State, trigger: String?): List<Outcome> {
+        if (exec.external && answersOf(exec.name) != null) return externalReplies(exec, null, state, trigger)
         val visits = state.visits[exec.name] ?: 0
         if (maxCallDepth != null) {
             if (state.stack.size >= maxCallDepth) {
@@ -679,22 +680,21 @@ class ZflSequencePaths(
     }.distinctBy { it.state.runs to it.state.marks }
 
     /**
-     * What a command of another system answers: what an `on` of the [call] handles, every failure the ZDL declares, and a success that no `on`
-     * hears, a reply for each way the ZDL says it may succeed, which keeps the events that say what row it took: the same as a command
-     * of the flow that declares them (spec:dsl-kotlin/flow-explorer#fx-r15). An `on` the method cannot answer is none of them. Where the
+     * What a command of another system answers: what an `on` of the [call] handles, and every other way its ZDL says it may fail or succeed, that no
+     * `on` hears: the same as a command of the flow that declares them (spec:dsl-kotlin/flow-explorer#fx-r15). A success not heard keeps its
+     * events, which say what row it took. An `on` the method cannot answer is none of them. An `async call`, null, has no `on`. Where the
      * ZDL is not known, every `on` is a failure.
      */
-    private fun externalReplies(callee: Exec, call: ZflCallStep, sent: State): List<Outcome> {
+    private fun externalReplies(callee: Exec, call: ZflCallStep?, sent: State, trigger: String? = null): List<Outcome> {
         fun reply(responses: List<String>, failure: Boolean, unheard: List<String> = emptyList()) = Outcome(
-            sent.copy(runs = sent.runs + SequenceRun(callee.name, null, responses = responses, unheard = unheard), callers = sent.callers + sent.stack.lastOrNull()),
+            sent.copy(runs = sent.runs + SequenceRun(callee.name, trigger, responses = responses, unheard = unheard), callers = sent.callers + sent.stack.lastOrNull()),
             emptyList(), responses, callee.participant, failure = failure,
         )
-        val handled = call.handlers.map { it.endOutcome }.distinct()
+        val handled = call?.handlers.orEmpty().map { it.endOutcome }.distinct()
         val known = answersOf(callee.name) ?: return listOf(reply(emptyList(), failure = false)) + handled.map { reply(listOf(it), failure = true) }
         val answered = handled.filter { known.kindOf(it) != ZdlAnswerKind.UNKNOWN }
-        val unhandled = known.failures.filter { it !in handled }
-        return known.unanswered(answered).map { reply(emptyList(), failure = false, unheard = it) } +
-            (answered + unhandled).map { reply(listOf(it), failure = known.kindOf(it) != ZdlAnswerKind.SUCCESS) }
+        return known.unansweredSuccesses(answered).map { reply(emptyList(), failure = false, unheard = it) } +
+            answered.map { reply(listOf(it), failure = known.kindOf(it) != ZdlAnswerKind.SUCCESS) } + known.unansweredFailures(answered).map { reply(it, failure = true) }
     }
 
     /**
@@ -705,7 +705,7 @@ class ZflSequencePaths(
         val known = answersOf(callee.name) ?: return replies
         val (unknown, kept) = replies.partition { reply -> reply.events.isEmpty() && reply.responses.isNotEmpty() && reply.responses.all { known.kindOf(it) == ZdlAnswerKind.UNKNOWN } }
         if (unknown.isEmpty()) return replies
-        val unheard = known.unanswered(kept.flatMap { it.events + it.responses })
+        val unheard = known.unansweredSuccesses(kept.flatMap { it.events + it.responses })
         return kept + unknown.flatMap { reply ->
             unheard.map { way ->
                 val runs = reply.state.runs.toMutableList().also { it[sent.runs.size] = it[sent.runs.size].copy(responses = emptyList(), unheard = way, outcome = null) }

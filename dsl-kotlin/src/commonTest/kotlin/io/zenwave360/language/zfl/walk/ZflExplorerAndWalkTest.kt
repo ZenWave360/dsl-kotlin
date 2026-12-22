@@ -2,7 +2,9 @@ package io.zenwave360.language.zfl.walk
 
 import io.zenwave360.language.zdl.ZdlModel
 import io.zenwave360.language.zdl.ZdlParser
+import io.zenwave360.language.zfl.explore.AfterAsyncCall
 import io.zenwave360.language.zfl.explore.ExplorerFixtures.parse
+import io.zenwave360.language.zfl.explore.Semantics
 import io.zenwave360.language.zfl.explore.ZflFlowExplorer
 import io.zenwave360.language.zfl.semantic.ZflFlow
 import kotlin.test.Test
@@ -43,6 +45,7 @@ class ZflExplorerAndWalkTest {
         output Closed { reason String }
         output Sale { item Item denied Denied }
         event Sold { orderId String }
+        event Missed { orderId String }
         service ItemService for (Item) {
             @transition(to: HELD) hold(ItemInput) Item
             @transition(to: GONE) lose(ItemInput) Item
@@ -97,9 +100,9 @@ class ZflExplorerAndWalkTest {
         "CALL returns Item\non { Item: SOLD } emits Good\non { Item: none } emits Bad\nemits Done", "CALL returns Item\non Denied emits Bad\non { Item: not SOLD } noop\nemits Done",
     )
 
-    /** By end, the states of each member at rest. */
+    /** By end, the states of each member at rest; a `[]` member with no instance, empty in the explorer, is `none` as in the walk. */
     private fun ends(rests: List<Pair<String, Map<String, Collection<String>>>>): Map<String, Map<String, Set<String>>> =
-        rests.groupBy({ it.first }, { it.second }).mapValues { (_, all) -> all.flatMap { it.entries }.groupBy({ it.key }, { it.value }).mapValues { it.value.flatten().toSet() } }
+        rests.groupBy({ it.first }, { it.second }).mapValues { (_, all) -> all.flatMap { it.entries }.groupBy({ it.key }, { it.value.ifEmpty { listOf("none") } }).mapValues { it.value.flatten().toSet() } }
 
     private fun Map<String, Map<String, Set<String>>>.text() = entries.sortedBy { it.key }.joinToString("; ") { (end, members) -> "$end ${members.mapValues { it.value.sorted() }}" }
 
@@ -173,26 +176,105 @@ class ZflExplorerAndWalkTest {
     @Test
     fun aCommandThatReturnsAWrapperDoesTheSame() = agree("outcomes", "Sale | Closed withEvents Sold")
 
-    @Test
-    fun aCommandTheFlowDeclaresDoesWhatItDoesCalledByItsQualifiedName() {
-        // spec:dsl-kotlin/zfl-language#zfl-x8: the declared one answers all that its ZDL method can. A rejection that `returns` a type is left out: it is
-        // answered by the name of the type where the flow names it, and only the declared one does when no `on` handles it (spec:dsl-kotlin/command-outcomes#co-r10)
-        val answers = "response Item\nresponse Denied\nresponse Closed"
-        val differ = mutableListOf<String>()
-        rows.forEach { (kind, row) ->
-            rejections.filter { "returns" !in it }.forEach { rejection ->
-                listOf("HELD", "GONE").forEach { initial ->
-                    calls.filter { "on Sold" !in it && "on Other" !in it }.forEach { call ->
-                        val zdls = mapOf("Orders" to ordersZdl("PLACED"), "Stock" to stockZdl(initial, "$row\n$rejection").replace(" withEvents Sold", "")).mapValues { (_, zdl) -> ZdlParser().parseModel(zdl) }
-                        fun ends(name: String, sell: String) = ends(ZflFlowExplorer(enabled = emptySet()).explore(parse(flow(call.replace("CALL", "call $name"), sell)), zdls).starts.single().atRest.flatMap { rest -> rest.ends.ifEmpty { listOf("none") }.map { it to rest.memberStates } })
-                        val declared = ends("sell", answers).text()
-                        val qualified = ends("Stock.ItemService.sell", "").text()
-                        if (declared != qualified) differ += "$kind, $rejection, from $initial\n  $call\n  declared:  $declared\n  qualified: $qualified"
+    /** A flow in the two forms of its call: sell declared, with every answer of its ZDL method, and called by its qualified name; the ends of each at rest. */
+    private fun forms(case: String, stock: String, answers: List<String>, flowOf: (name: String, sell: String) -> String): String? {
+        val zdls = mapOf("Orders" to ordersZdl("PLACED"), "Stock" to stock).mapValues { (_, zdl) -> models.getOrPut(zdl) { ZdlParser().parseModel(zdl) } }
+        fun ends(zfl: String) = ends(ZflFlowExplorer(Semantics(afterAsyncCall = AfterAsyncCall.SAME_STEP), enabled = emptySet()).explore(flows.getOrPut(zfl) { parse(zfl) }, zdls).starts.single()
+            .also { assertEquals(emptyList(), it.incomplete) }.atRest.flatMap { rest -> rest.ends.ifEmpty { listOf("none") }.map { it to rest.memberStates } }).text()
+        compared++
+        val declared = ends(flowOf("sell", answers.joinToString("\n") { "response $it" }))
+        val qualified = ends(flowOf("Stock.ItemService.sell", ""))
+        return if (declared == qualified) null else "$case\n  declared:  $declared\n  qualified: $qualified"
+    }
+
+    // spec:dsl-kotlin/zfl-language#zfl-x8: the declared command answers all that its ZDL method can. A rejection that `returns` a type is left out: it is answered
+    // by the name of the type where the flow names it, and only the declared one does when no `on` handles it (spec:dsl-kotlin/command-outcomes#co-r10)
+    private val named = rejections.filter { "returns" !in it }
+
+    /** Every way to call sell, declared and qualified; [flowOf] makes the flow of its lines. */
+    private fun bothForms(rows: Map<String, String>, signature: String, answers: List<String>, calls: List<String>, initials: List<String> = listOf("HELD", "GONE"), flowOf: (lines: String, sell: String) -> String) {
+        val differ = rows.flatMap { (kind, row) ->
+            named.flatMap { rejection ->
+                val all = answers + listOf("Denied", "Closed").filter { it in rejection && it !in answers }
+                initials.flatMap { initial ->
+                    calls.mapNotNull { call ->
+                        val stock = stockZdl(initial, "$row\n$rejection").replace("Item | Denied | Closed withEvents Sold", signature)
+                        forms("$kind, $rejection, from $initial\n  $call", stock, all) { name, sell -> flowOf(call.replace("CALL", "call $name"), sell) }
                     }
                 }
             }
         }
-        assertEquals("", differ.joinToString("\n", limit = 10), "${differ.size}")
+        assertTrue(compared >= 20)
+        assertEquals("", differ.joinToString("\n", limit = 10), "${differ.size} of $compared")
+    }
+
+    private val union = "Item | Denied | Closed"
+    private val typed = listOf("Item", "Denied", "Closed")
+    private val typedCalls = calls.filter { "on Sold" !in it && "on Other" !in it }
+
+    private val missing = "Item withEvents [Sold | Missed]"
+    private val missed = mapOf(
+        "failure events" to "@transition(from: HELD, to: [SOLD, LOST])\n@success(to: SOLD, events: Sold)\n@failure(to: LOST, events: Missed)",
+        "failure events with no success" to "@transition(from: HELD, to: [SOLD, LOST])\n@failure(to: LOST, events: Missed)",
+        "failure events of a chain" to "@transition(from: HELD, to: WAITING)\n@transition(from: WAITING, to: [SOLD, LOST])\n@success(to: SOLD, events: Sold)\n@failure(from: WAITING, to: LOST, events: Missed)",
+        "a failure event that changes nothing" to "@transition(from: HELD, to: SOLD)\n@success(to: SOLD, events: Sold)\n@failure(events: Missed)",
+    )
+    private val missedCalls = listOf(
+        "CALL\nemits Done", "CALL\non Sold emits Good\nemits Done", "CALL\non Missed emits Bad\nemits Done", "CALL\non Sold emits Good\non Missed emits Bad\nemits Done",
+        "CALL returns Item\non { Item: SOLD } emits Good\non { Item: LOST } emits Bad\nemits Done", "CALL returns Item\non Missed emits Bad\non { Item: SOLD } emits Good\nemits Done",
+    )
+
+    @Test
+    fun aCommandTheFlowDeclaresDoesWhatItDoesCalledByItsQualifiedName() = bothForms(rows, union, typed, typedCalls) { lines, sell -> flow(lines, sell) }
+
+    @Test
+    fun aFailureEventIsTheSameInBothForms() = bothForms(missed, missing, listOf("Sold", "Missed"), missedCalls) { lines, sell -> flow(lines, sell) }
+
+    @Test
+    fun anAsyncCallIsTheSameInBothForms() {
+        val async = listOf("async CALL\nemits Done")
+        bothForms(rows + mapOf("only a failure" to "@transition(from: HELD, to: [SOLD, LOST])\n@failure(to: LOST, error: Denied)"), union, typed, async) { lines, sell -> flow(lines, sell) }
+        bothForms(missed, missing, listOf("Sold", "Missed"), async) { lines, sell -> flow(lines, sell) }
+    }
+
+    /** The calls on a `[]` member: a condition asks for any instance. */
+    private fun List<String>.many() = map { it.replace("Item: SOLD", "Item: any SOLD").replace("Item: LOST", "Item: any LOST").replace("Item: not SOLD", "Item: not any SOLD") }
+
+    @Test
+    fun theInstancesOfAMemberAreTheSameInBothForms() {
+        listOf("call hold\ncall lose", "call hold\ncall hold").forEach { created ->
+            val first = "when Go do first { service Orders.OrderService\n$created\nemits Main }\ndo lose { service Stock.ItemService }\ndo hold { service Stock.ItemService }"
+            fun flowOf(lines: String, sell: String) = flow(lines, sell, first = first.takeIf { "call lose" !in it } ?: first.substringBefore("\ndo lose"), event = "Main", item = "Item[]")
+            bothForms(rows, union, typed, typedCalls.many() + "async CALL\nemits Done", listOf("HELD"), ::flowOf)
+            bothForms(missed, missing, listOf("Sold", "Missed"), missedCalls.many() + "async CALL\nemits Done", listOf("HELD"), ::flowOf)
+        }
+    }
+
+    private val creating = mapOf(
+        "creates" to "@transition(to: [SOLD, LOST])\n@success(to: SOLD, events: Sold)\n@failure(to: LOST, error: Denied)",
+        "creates or not" to "@transition(to: [SOLD, LOST])\n@success(to: SOLD, events: Sold)\n@failure(error: Denied)",
+        "creates and leaves" to "@transition(to: SOLD)\n@transition(from: HELD, to: LOST)\n@success(to: SOLD, events: Sold)\n@failure(from: HELD, to: LOST, error: Denied)",
+        "creates in a chain" to "@transition(to: WAITING)\n@transition(from: WAITING, to: [SOLD, LOST])\n@success(to: SOLD, events: Sold)\n@failure(from: WAITING, to: LOST, error: Denied)",
+    )
+
+    @Test
+    fun aCommandThatCreatesAnInstanceIsTheSameInBothForms() {
+        listOf("Item", "Item[]").forEach { item ->
+            val lines = (if (item == "Item") typedCalls else typedCalls.many()) + "async CALL\nemits Done"
+            bothForms(creating, union, typed, lines, listOf("HELD")) { call, sell -> flow(call, sell, item = item) }
+            bothForms(creating.mapValues { it.value.replace("error: Denied", "events: Missed") }, missing, listOf("Sold", "Missed"), if (item == "Item") missedCalls else missedCalls.many(), listOf("HELD")) { call, sell -> flow(call, sell, item = item) }
+        }
+    }
+
+    @Test
+    fun aFailureEventAndACommandThatCreatesDoTheSame() {
+        fun cases(rows: Collection<String>, signature: String, lines: List<String>) = rows.flatMap { row -> lines.map { Triple("PLACED", stockZdl("HELD", row).replace("Item | Denied | Closed withEvents Sold", signature), it) } }
+        listOf("" to "Stock.ItemService.sell", "response Sold\nresponse Missed" to "sell").forEach { (sell, name) ->
+            agree(cases(missed.values, missing, missedCalls.map { it.replace("CALL", "call $name") })) { flow(it, sell) }
+        }
+        listOf("" to "Stock.ItemService.sell", typed.joinToString("\n") { "response $it" } to "sell").forEach { (sell, name) ->
+            listOf("Item" to typedCalls, "Item[]" to typedCalls.many()).forEach { (item, lines) -> agree(cases(creating.values, union, lines.map { it.replace("CALL", "call $name") })) { flow(it, sell, item = item) } }
+        }
     }
 
     private val someRows = rows.filterKeys { it == "one row" || it == "chained rows" }.values

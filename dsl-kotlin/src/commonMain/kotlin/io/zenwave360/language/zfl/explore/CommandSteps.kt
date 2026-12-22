@@ -6,7 +6,6 @@ import io.zenwave360.language.eventflow.view.SequenceRead
 import io.zenwave360.language.eventflow.view.SequenceRun
 import io.zenwave360.language.eventflow.view.SequenceRunOutcome
 import io.zenwave360.language.zdl.statemachine.ZdlAnswerKind
-import io.zenwave360.language.zdl.statemachine.ZdlCommandAnswers
 import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcome
 import io.zenwave360.language.zdl.statemachine.ZdlTransition
 import io.zenwave360.language.zfl.explore.ZflFlowExplorer.Companion.NONE
@@ -386,8 +385,13 @@ internal class CommandSteps(
         // a command that answers a failure does what its `@failure` says (spec:dsl-kotlin/zfl-language#zfl-x8)
         // where one of its rows applies; elsewhere it does what its ZDL declares, as any other
         if (answer.failures != null && transitions.any { row -> if (row.creating) member.member.many || current.single() == NONE else current.any { it in row.from } }) {
-            val failed = current.map { state -> if (transitions.none { applicable(it, state, allowOverwrite = false) }) null else failureTargets(state, answer.failures, transitions, emptyList(), run.command) }
-            return combine(current, null, failed).map { with(it.instances, it.assumptions, pending = it.pending, rows = it.rows, moves = it.moves, taken = it.taken, applied = it.applied) }.ifEmpty { listOf(with(current, emptyList())) }
+            fun after(state: String) = failureTargets(state, answer.failures, transitions, emptyList(), run.command)
+            val failed = current.map { state -> if (transitions.none { applicable(it, state, allowOverwrite = false) }) null else after(state) }
+            // a `[]` member: a failure with a `to` that a creating row has adds the instance in that state, any other adds none
+            val (none, created) = (if (member.member.many && transitions.any { it.creating }) after(NONE) else emptyList()).partition { it.state == NONE }
+            val ways = (if (created.isEmpty()) emptyList() else combine(current, created, failed)) + if (created.isEmpty() || none.isNotEmpty()) combine(current, null, failed) else emptyList()
+            val unchanged = if ((created.isEmpty() || none.isNotEmpty()) && failed.all { it == null }) listOf(with(current, emptyList())) else emptyList()
+            return ways.map { with(it.instances, it.assumptions, pending = it.pending, rows = it.rows, moves = it.moves, taken = it.taken, applied = it.applied) } + unchanged
         }
         val answering = answer.run
         val rows = answer.rows
@@ -462,7 +466,7 @@ internal class CommandSteps(
         if (known == null || run.events.isNotEmpty()) return Answer(run, transitions)
         val (successes, others) = run.responses.partition { known.kindOf(it) == ZdlAnswerKind.SUCCESS }
         if (successes.isEmpty() && others.any { known.kindOf(it) == ZdlAnswerKind.FAILURE }) {
-            return Answer(run, transitions, transitions.first().outcomes.filter { !it.success && (it.error in others || it.events.any { event -> event in others }) })
+            return Answer(run, transitions, transitions.first().outcomes.filter { it.isNamed(known.failuresNamed(others)) })
         }
         // an event of its ZDL is what the row that is taken emits; a result takes the outcomes of a success, whatever they emit
         val events = successes.filter { it in known.events }
@@ -474,12 +478,17 @@ internal class CommandSteps(
         val unheard = run.unheard.map(::normalizedName).let { names ->
             run.unheard.takeIf { it.isNotEmpty() && transitions.any { row -> row.to.any { state -> nameMatches(state, names) } || row.outcomes.any { o -> o.success && o.events.containsAll(run.unheard) } } }
         }.orEmpty()
-        val own = failuresOfTheirOwn(run.command, known)
+        // the failures with an outcome of their own: the ones it answers for a command of the flow, all of them for one of another system
+        val external = run.command in lifecycles.external
+        val own = if (external) (known.failures + known.failureEvents).toSet() else known.failuresNamed(flow.commands.firstOrNull { it.name == run.command }?.responses.orEmpty())
         return Answer(
-            if (events.isEmpty() && unheard.isEmpty()) run else run.copy(events = events + unheard),
-            if (own.isEmpty()) transitions else transitions.map { row -> row.copy(outcomes = row.outcomes.filterNot { !it.success && it.error in own }) },
+            run.copy(events = events + unheard, responses = if (external && run.responses.isEmpty() && known.parts.isEmpty()) known.results else run.responses),
+            if (own.isEmpty()) transitions else transitions.map { row -> row.copy(outcomes = row.outcomes.filterNot { it.isNamed(own) }) },
         )
     }
+
+    /** Whether this is a failure with its error, or one of its events, in [names]. */
+    private fun ZdlCommandOutcome.isNamed(names: Set<String>) = !success && (error in names || events.any { it in names })
 
     /**
      * Where a command that answers one of the [failures] leaves [state]: the state of the one that a row here has as its `to`, or the
@@ -507,10 +516,6 @@ internal class CommandSteps(
             listOf(failures.firstOrNull { it.to != null && it.isOf(state) }?.let { Target(it.to!!, null, outcome = outcomeLabel(command, it)) } ?: Target(state, null))
         }
     }
-
-    /** The failures of [command] that have an outcome of their own: the ones it answers for a command of the flow, all of them for one of another system. */
-    private fun failuresOfTheirOwn(command: String, known: ZdlCommandAnswers): List<String> =
-        if (command in lifecycles.external) known.failures else flow.commands.firstOrNull { it.name == command }?.responses.orEmpty().filter { it in known.failures }
 
     private class Moved(
         val instances: List<String>, val assumptions: List<String>, val pending: List<String>?, val rows: List<String>, val moves: List<Move>, val taken: List<Taken>, val applied: Set<Int>,

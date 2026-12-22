@@ -43,7 +43,7 @@ class ZflNoopExplorerTest {
         service PayService for (Payment) {
             @transition(to: STARTED)
             pay(PayInput) Payment
-            getPayment(PayInput) Payment? | PaymentLookupFailed | Found | Lost
+            getPayment(PayInput) Payment? | PaymentLookupFailed | Found | Lost withEvents PaymentRead
         }
     """
 
@@ -327,8 +327,8 @@ class ZflNoopExplorerTest {
         val unhandled = run(flow(readsPayment, getPayment = failing))
         val open = unhandled.steps.filter { it.kind == ZflStepKind.TIMER && unhandled.state(it.from)!!.members["Payment"] == "STARTED" }
         assertEquals(setOf(emptyList(), listOf("Expired")), open.map { it.emits }.toSet())
-        // any other response is not a branch
-        assertEquals(6, run(flow(readsPayment, getPayment = "response PaymentFound")).states.size)
+        // any other response is not a branch: the return type, or an event of a success
+        assertEquals(listOf(6, 6), listOf("Payment", "PaymentRead").map { run(flow(readsPayment, getPayment = "response $it")).states.size })
     }
 
     @Test
