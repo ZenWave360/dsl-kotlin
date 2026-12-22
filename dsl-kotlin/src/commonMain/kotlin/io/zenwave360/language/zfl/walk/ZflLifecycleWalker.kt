@@ -47,7 +47,8 @@ import io.zenwave360.language.zfl.semantic.ZflTimer
  *
  * In a state its ZDL declares a rejection for, a command does what that declares (spec:dsl-kotlin/command-outcomes#co-r10): a walk
  * where it does something else, when the flow has a branch for it, cannot happen. Where nothing is declared it does nothing, and the
- * policies that the events of a timer or of another policy would run do not run after one that did nothing.
+ * policies that the events of a timer or of another policy would run do not run after one that did nothing. The events of the calls
+ * a command makes run their policies too, unless a `noop` undoes the call (spec:dsl-kotlin/flow-explorer#fx-r16).
  *
  * The walks of a flow repeat the same commands in the same states, so what one does there is worked out once for all of them ([FlowWalks]).
  */
@@ -63,8 +64,11 @@ class ZflLifecycleWalker(
     /** An outcome of a command; [id] is its own in the flow, and equal outcomes may have several. */
     private class Action(val id: Int, val outcome: SequenceRunOutcome, val plan: CommandSteps.Plan)
 
-    /** An [action] of a walk, and in a completion the one whose event ran it, if one of the completion did. */
-    private class Planned(val action: Action, val kind: ZflWalkStepKind, val cause: Planned? = null)
+    /** An [action] of a walk, and in a completion what emitted the event that ran it, if one of the completion did. */
+    private class Planned(val action: Action, val kind: ZflWalkStepKind, val cause: Cause? = null)
+
+    /** The [runs] of the action [planned], by index, that emit an event: a command that emits nothing itself ends with what its call emits. */
+    private class Cause(val planned: Planned, val runs: List<Int>)
 
     /** The ways a queue of policies runs to the end, with the [work] of finding them and the bounds that stopped the search. */
     private class Completions(val ways: List<List<Planned>>, val work: Int, val boundReached: Boolean, val workBoundReached: Boolean)
@@ -81,20 +85,20 @@ class ZflLifecycleWalker(
         val effects = HashMap<Int, Effect>()
     }
 
-    /** What an action does at a [Moment]: [next] is null when it cannot happen there. The [findings] name no variant and no timer. */
-    private class Effect(val steps: List<ZflWalkStep>, val findings: List<ZflWalkFinding>, val next: Moment?, val didNothing: Boolean)
+    /** What an action does at a [Moment]: [next] is null when it cannot happen there, and [quiet] are the runs that emitted nothing. The [findings] name no variant and no timer. */
+    private class Effect(val steps: List<ZflWalkStep>, val findings: List<ZflWalkFinding>, val next: Moment?, val quiet: List<Int>)
 
     /** What an action does to the members it touches, whatever the state of the others: the forms they are [left] in, null when it cannot happen. */
-    private class Doing(val steps: List<ZflWalkStep>, val findings: List<ZflWalkFinding>, val left: List<Int>?, val rules: Map<String, Boolean>, val didNothing: Boolean)
+    private class Doing(val steps: List<ZflWalkStep>, val findings: List<ZflWalkFinding>, val left: List<Int>?, val rules: Map<String, Boolean>, val quiet: List<Int>)
 
     /** What a [Doing] depends on: the action, by [Action.id], and the [forms] of the members it touches. */
     private data class DoingKey(val action: Int, val kind: ZflWalkStepKind, val forms: List<Int>, val rules: Map<String, Boolean>)
 
     /**
-     * A walk so far: the [effect] that led here from [previous], the actions that did nothing, or did not run, in [quiet], and how many
+     * A walk so far: the [effect] that led here from [previous], the runs that did nothing, or did not run, in [quiet], and how many
      * runs its actions have, [planned], with those of the ones that did not run.
      */
-    private class Point(val moment: Moment, val previous: Point?, val effect: Effect?, val quiet: List<Planned>, val planned: Int)
+    private class Point(val moment: Moment, val previous: Point?, val effect: Effect?, val quiet: List<Pair<Planned, Int>>, val planned: Int)
 
     /** The walks of [flow], or null when it has no view. */
     fun walk(flow: ZflFlow, zdls: Map<String, ZdlModel>): ZflFlowWalk? {
@@ -273,7 +277,7 @@ class ZflLifecycleWalker(
 
         /** The policies the variant does not follow when it runs as [own]: the other consumers of each event it emits. Timers are [firings]. */
         private fun pending(own: List<Planned>): List<Pair<String?, String>> {
-            val emitted = steps.zip(own).flatMap { (step, planned) -> planned.action.outcome.runs.let { runs -> if (runs.size == step.size && runs.none { it.noop != null }) shared.results(step) else shared.results(runs) } }
+            val emitted = steps.zip(own).flatMap { (step, planned) -> planned.action.outcome.runs.let { runs -> if (runs.size == step.size && runs.none { it.noop != null }) shared.results(step) else shared.results(shared.notUndone(planned.action.outcome).map(runs::get)) } }
             val needed = (listOf(path.start.name) + emitted).flatMap(shared::consumers).toMutableList<Pair<String?, String>>()
             steps.forEach { step -> needed.remove(step.first().trigger to step.first().command) }
             return needed
@@ -409,6 +413,16 @@ class ZflLifecycleWalker(
             }
         }
 
+        /** The runs of [outcome], by index, that no `noop` undoes: the ones that may emit (spec:dsl-kotlin/flow-explorer#fx-r16). */
+        fun notUndone(outcome: SequenceRunOutcome): List<Int> {
+            val noops = outcome.runs.indices.filter { outcome.runs[it].noop != null }
+            return outcome.runs.indices.filter { !commands.undone(it, outcome, noops) }
+        }
+
+        /** The events of [outcome], each once, with the runs that emit it: the ones the command ends with, then those of its calls. */
+        private fun emitted(outcome: SequenceRunOutcome): Map<String, List<Int>> =
+            (outcome.events.map { it to 0 } + notUndone(outcome).filter { it > 0 }.flatMap { run -> outcome.runs[run].events.map { it to run } }).groupBy({ it.first }, { it.second })
+
         /** What the run of a step and the runs of its synchronous calls emit and answer. */
         fun results(step: List<SequenceRun>): List<String> = step.flatMap { it.events + it.responses }
 
@@ -437,7 +451,7 @@ class ZflLifecycleWalker(
             var work = before
             var boundReached = false
             var workBoundReached = false
-            fun next(queue: List<Pair<Pair<String?, String>, Planned?>>, runs: List<Planned>, visits: Map<String, Int>) {
+            fun next(queue: List<Pair<Pair<String?, String>, Cause?>>, runs: List<Planned>, visits: Map<String, Int>) {
                 if (out.size >= maxWalksPerVariant * COMPLETIONS_PER_WALK) {
                     boundReached = true
                     return
@@ -458,7 +472,7 @@ class ZflLifecycleWalker(
                 if (alternatives.isEmpty()) return next(queue.drop(1), runs, visits)
                 alternatives.forEach { alternative ->
                     val planned = Planned(alternative, kind, cause)
-                    next(queue.drop(1) + alternative.outcome.events.flatMap(::consumers).map { it to planned }, runs + planned, visits + (command to visited + 1))
+                    next(queue.drop(1) + emitted(alternative.outcome).flatMap { (event, by) -> consumers(event).map { it to Cause(planned, by) } }, runs + planned, visits + (command to visited + 1))
                 }
             }
             next(queue.map { it to null }, emptyList(), emptyMap())
@@ -492,10 +506,10 @@ class ZflLifecycleWalker(
         /** The walk at [point] after [planned], or null when one of its conditions cannot be what it says there. */
         fun after(point: Point, planned: Planned): Point? {
             val runs = point.planned + planned.action.outcome.runs.size
-            // the ones that did nothing emitted nothing, so what their events would run does not; the variant's own steps are given
-            if (planned.cause != null && planned.cause in point.quiet) return Point(point.moment, point, null, point.quiet + planned, runs)
+            // the runs that did nothing emitted nothing, so what their events would run does not; the variant's own steps are given
+            if (planned.cause?.let { cause -> cause.runs.all { cause.planned to it in point.quiet } } == true) return Point(point.moment, point, null, point.quiet + planned.action.outcome.runs.indices.map { planned to it }, runs)
             val effect = point.moment.effects.getOrPut(planned.action.id * ZflWalkStepKind.entries.size + planned.kind.ordinal) { effectOf(planned.action, planned.kind, point.moment) }
-            val quiet = if (effect.didNothing && planned.kind != ZflWalkStepKind.VARIANT) point.quiet + planned else point.quiet
+            val quiet = if (planned.kind != ZflWalkStepKind.VARIANT) point.quiet + effect.quiet.map { planned to it } else point.quiet
             return effect.next?.let { Point(it, point, effect, quiet, runs) }
         }
 
@@ -505,7 +519,7 @@ class ZflLifecycleWalker(
             val touched = touched(action)
             val doing = doings.getOrPut(DoingKey(action.id, kind, touched.map { moment.forms[it] }, moment.rules)) { doingOf(action, kind, moment, touched) }
             val next = doing.left?.let { left -> momentOf(moment.forms.toMutableList().also { forms -> touched.forEachIndexed { index, member -> forms[member] = left[index] } }, doing.rules) }
-            return Effect(doing.steps, doing.findings, next, doing.didNothing)
+            return Effect(doing.steps, doing.findings, next, doing.quiet)
         }
 
         /** What [action] does in each of the states the members it [touched] may be in at [moment], together. */
@@ -514,7 +528,7 @@ class ZflLifecycleWalker(
             val worlds = Worlds(moment, asked(action))
             val possible = worlds.all.flatMap { waysIn(it, action, kind, moment.rules) }
             val ways = kept(outcome, possible)
-            if (ways.isEmpty()) return Doing(emptyList(), emptyList(), null, moment.rules, false)
+            if (ways.isEmpty()) return Doing(emptyList(), emptyList(), null, moment.rules, emptyList())
             val steps = outcome.runs.mapIndexed { index, run ->
                 val member = ways.firstNotNullOfOrNull { it.trail[index]?.member } ?: lifecycles.transitions(run.command)?.let { (tracked, _) -> commands.indexOf[tracked.member.aggregate] }
                     ?: return@mapIndexed ZflWalkStep(run.command, run.trigger, kind = kind)
@@ -525,7 +539,7 @@ class ZflLifecycleWalker(
                 ZflWalkStep(run.command, run.trigger, commands.names[member], states(possible) { it.before }, states(ways) { it.after }, taken.map { ZflTakenTransition(run.command, it.from, it.to, assumptionOf(it.guess)) }, kind)
             }
             val findings = action.plan.ops.filterIsInstance<OutcomeOp.Move>().mapNotNull { wrongState(outcome.runs[it.run], ways.mapNotNull { way -> way.trail[it.run] }) }
-            return Doing(steps, findings, touched.map { member -> formOf(worlds.together(member, ways.map { it.members[member] })) }, ways.first().rules, ways.all { 0 in it.silent })
+            return Doing(steps, findings, touched.map { member -> formOf(worlds.together(member, ways.map { it.members[member] })) }, ways.first().rules, outcome.runs.indices - ways.flatMapTo(mutableSetOf()) { commands.keptRuns(outcome, it) })
         }
 
         private fun assumptionOf(guess: CommandSteps.Guess?): ZflAssumption? = when (guess) {
