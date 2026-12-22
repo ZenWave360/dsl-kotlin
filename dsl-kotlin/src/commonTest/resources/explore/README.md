@@ -29,6 +29,12 @@ commands, written from their javadoc: each `to` with its event, and the "no-op, 
 confirmation leaves the Order CREATED and emits OrderConfirmationRejected) and `cancelOrder`. The same edits are on
 arcadia-editions-modulith-api `feature/command-outcomes`.
 
+## arcadia/noop
+
+The flow migrated to `noop` and `call … returns` (spec:dsl-kotlin/flow-explorer#fx-ac7), for `ArcadiaNoopAcceptanceTest`:
+`place-order-flow.experimental.zfl` of arcadia-editions-architecture at aa20178, and the five ZDLs of
+arcadia-editions-modulith-api at 37fa3aa (`feature/command-outcomes`). No edits.
+
 ## pista-aberta
 
 The six flows of `pista-aberta/architecture/business-flows/*.zfl` and the six ZDLs of `architecture/models/` at 62bbc04. No edits.

@@ -15,6 +15,7 @@ import org.antlr.v4.kotlinruntime.tree.ErrorNode
 import org.antlr.v4.kotlinruntime.tree.TerminalNode
 import io.zenwave360.language.zdl.internal.ZdlListenerUtils.camelCase
 import io.zenwave360.language.zdl.internal.ZdlListenerUtils.createCRUDMethods
+import io.zenwave360.language.zdl.internal.ZdlListenerUtils.declarationToken
 import io.zenwave360.language.zdl.internal.ZdlListenerUtils.first
 import io.zenwave360.language.zdl.internal.ZdlListenerUtils.getArray
 import io.zenwave360.language.zdl.internal.ZdlListenerUtils.getComplexValue
@@ -226,6 +227,16 @@ class ZdlListenerImpl : ZdlBaseListener() {
         )
     }
 
+    /** The range of an element, which has its doc comment and annotations, and the line where it is declared. */
+    private fun locate(path: String, ctx: ParserRuleContext) {
+        model.setLocation(path, getLocations(ctx))
+        declare(path, ctx)
+    }
+
+    private fun declare(path: String, ctx: ParserRuleContext) {
+        declarationToken(ctx)?.let { model.setDeclaration(path, it.line) }
+    }
+
     override fun enterEntity(ctx: ZdlParser.EntityContext) {
         val entity = ctx.entity_definition()
         val name = entity.entity_name().text
@@ -237,7 +248,7 @@ class ZdlListenerImpl : ZdlBaseListener() {
 
         val entityLocation = "$currentCollection.$name"
         currentParentLocation = entityLocation
-        model.setLocation(entityLocation, getLocations(ctx))
+        locate(entityLocation, ctx)
         model.setLocation("$entityLocation.name", getLocations(entity.entity_name()))
         model.setLocation("$entityLocation.tableName", getLocations(entity.entity_table_name()))
         model.setLocation("$entityLocation.body", getLocations(ctx.entity_body()))
@@ -450,7 +461,7 @@ class ZdlListenerImpl : ZdlBaseListener() {
 
         val entityLocation = "enums.$name"
         currentParentLocation = entityLocation
-        model.setLocation(entityLocation, getLocations(ctx))
+        locate(entityLocation, ctx)
         model.setLocation("$entityLocation.name", getLocations(ctx.enum_name()))
         model.setLocation("$entityLocation.body", getLocations(ctx.enum_body()))
     }
@@ -473,6 +484,8 @@ class ZdlListenerImpl : ZdlBaseListener() {
             .with("comment", jd)
             .with("value", value)
         )
+        // no range of its own in `locations`, only its line
+        declare("enums.${currentStack.last()["name"]}.values.$name", ctx)
     }
 
     override fun enterRelationship(ctx: ZdlParser.RelationshipContext) {
@@ -621,7 +634,7 @@ class ZdlListenerImpl : ZdlBaseListener() {
         val name = currentStack.last()["name"]
         val location = "aggregates.$name"
         currentParentLocation = location
-        model.setLocation(location, getLocations(ctx))
+        locate(location, ctx)
         model.setLocation("$location.name", getLocations(ctx.aggregate_name()))
         model.setLocation("$location.aggregateRoot", getLocations(ctx.aggregate_root()))
     }
@@ -652,7 +665,7 @@ class ZdlListenerImpl : ZdlBaseListener() {
         currentStack.last().appendTo("commands", commandName, method)
         currentStack.addLast(method)
 
-        model.setLocation(location, getLocations(ctx))
+        locate(location, ctx)
         model.setLocation("$location.name", getLocations(ctx.aggregate_command_name()))
         model.setLocation("$location.parameter", getLocations(ctx.aggregate_command_parameter()))
     }
@@ -731,7 +744,7 @@ class ZdlListenerImpl : ZdlBaseListener() {
         val name = currentStack.last()["name"]
         val location = "services.$name"
         currentParentLocation = location
-        model.setLocation(location, getLocations(ctx))
+        locate(location, ctx)
         model.setLocation("$location.name", getLocations(ctx.service_name()))
         model.setLocation("$location.aggregates", getLocations(ctx.service_aggregates()))
     }
@@ -783,7 +796,7 @@ class ZdlListenerImpl : ZdlBaseListener() {
         currentStack.last().appendTo("methods", methodName, method)
         currentStack.addLast(method)
 
-        model.setLocation(location, getLocations(ctx))
+        locate(location, ctx)
         model.setLocation("$location.name", getLocations(ctx.service_method_name()))
         model.setLocation("$location.parameter", getLocations(ctx.service_method_parameter()))
         model.setLocation("$location.returnType", getLocations(returnTypeCtx))

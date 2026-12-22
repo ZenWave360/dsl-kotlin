@@ -68,7 +68,7 @@ class ZflToMermaidDiagramsTransformer(
             endOutcome = outcome,
             title = node.title,
             startLabel = paths.first().start.name,
-            branchLabels = if (paths.size == 1) paths.first().choiceLabels else stepLabels(chosen.map { it.variant.steps }).distinct(),
+            branchLabels = if (paths.size == 1) paths.first().drawnChoiceLabels else stepLabels(chosen.map { it.variant.steps }).distinct(),
             mermaid = withTitleComment(mermaid, flow.name, node.title)
         ) to node
     }
@@ -125,13 +125,15 @@ class ZflToMermaidDiagramsTransformer(
             if (node.type == FlowGraphNodeType.START && startByName.containsKey(node.label)) {
                 return@forEach
             }
-            val nodeId = flowchartNodeId(flowchartPrefix(node.type), node.label)
+            val nodeId = mermaidNodeId(node)
             val shape = when (node.type) {
                 FlowGraphNodeType.START -> "([\"${escape(node.label)}\"])"
                 FlowGraphNodeType.ACTION -> "[\"${escape(node.label)}\"]"
                 FlowGraphNodeType.OUTCOME -> "(\"${escape(node.label)}\")"
                 FlowGraphNodeType.READ_MODEL -> "[\"${escape(node.label)}\"]"
                 FlowGraphNodeType.POLICY -> "{{\"${policyLabelsById[nodeId] ?: escape(node.label)}\"}}"
+                // a `noop` exit (ZFL-X5)
+                FlowGraphNodeType.NOOP -> "([\"${escape(node.label)}\"])"
             }
             nodeLines += "    $nodeId$shape"
             val klass = when (node.type) {
@@ -140,6 +142,7 @@ class ZflToMermaidDiagramsTransformer(
                 FlowGraphNodeType.OUTCOME -> "event"
                 FlowGraphNodeType.READ_MODEL -> "readModel"
                 FlowGraphNodeType.POLICY -> "policy"
+                FlowGraphNodeType.NOOP -> "noop"
             }
             classAssignments += "    class $nodeId $klass"
         }
@@ -176,8 +179,14 @@ class ZflToMermaidDiagramsTransformer(
             if (sourceNode.type == FlowGraphNodeType.START && startByName.containsKey(sourceNode.label)) {
                 return@forEach
             }
-            val sourceId = flowchartNodeId(flowchartPrefix(sourceNode.type), sourceNode.label)
-            val targetId = flowchartNodeId(flowchartPrefix(targetNode.type), targetNode.label)
+            val sourceId = mermaidNodeId(sourceNode)
+            val targetId = mermaidNodeId(targetNode)
+            if (targetNode.type == FlowGraphNodeType.NOOP) {
+                // always dashed, with the condition quoted: it has braces and colons
+                val condition = edge.condition?.let { "|\"${escape(it)}\"|" } ?: ""
+                edgeLines += "    $sourceId -.->$condition $targetId"
+                return@forEach
+            }
             // A local copy: dsl-kotlin's properties cannot be smart cast from this module.
             val outcome = edge.outcome
             if (
@@ -234,6 +243,9 @@ class ZflToMermaidDiagramsTransformer(
         lines += "    classDef outcomeNode fill:#ede9fe,stroke:#6d28d9,color:#0f172a"
         lines += "    classDef policy fill:#a855f7,stroke:#7e22ce,color:#ffffff"
         lines += "    classDef endOutcome fill:#ef4444,stroke:#b91c1c,color:#ffffff"
+        if (classAssignments.any { it.endsWith(" noop") }) {
+            lines += "    classDef noop fill:#e2e8f0,stroke:#64748b,color:#0f172a,stroke-dasharray: 4 3"
+        }
         lines += classAssignments.distinct()
         return lines.joinToString("\n")
     }
@@ -254,7 +266,7 @@ class ZflToMermaidDiagramsTransformer(
                         endOutcome = endOutcome,
                         title = title,
                         startLabel = path.start.name,
-                        branchLabels = path.choiceLabels,
+                        branchLabels = path.drawnChoiceLabels,
                         mermaid = withTitleComment(renderSequenceDiagram(endOutcome, path), flow.name, title),
                         happy = path === happy
                     )
@@ -273,7 +285,7 @@ class ZflToMermaidDiagramsTransformer(
                         endOutcome = endOutcome,
                         title = title,
                         startLabel = startLabel,
-                        branchLabels = if (family.size > 1) branchLabels.distinct() else family.first().choiceLabels,
+                        branchLabels = if (family.size > 1) branchLabels.distinct() else family.first().drawnChoiceLabels,
                         mermaid = withTitleComment(mermaid, flow.name, title),
                         happy = family.any { it === happy }
                     )
@@ -291,7 +303,7 @@ class ZflToMermaidDiagramsTransformer(
     private fun renderSequenceDiagram(endOutcome: String, path: SequencePath): String {
         val lines = mutableListOf<String>()
         appendSequenceHeader(lines, collectParticipants(listOf(path)))
-        appendMessages(lines, path.messages)
+        appendMessages(lines, path.drawnMessages)
         lines += "    Note over ${path.terminal.alias}: end $endOutcome"
         return lines.joinToString("\n")
     }
@@ -301,16 +313,18 @@ class ZflToMermaidDiagramsTransformer(
         paths: List<SequencePath>,
         labels: List<String>
     ): String {
-        val prefixLength = commonPrefixLength(paths.map { it.messages })
-        val suffixLength = commonSuffixLength(paths.map { it.messages }, prefixLength)
+        val drawn = paths.map { it.drawnMessages }
+        // a shared part never starts or ends inside a loop block, which an alternative would have to cut in two
+        val prefixLength = balancedPrefix(drawn.first(), commonPrefixLength(drawn))
+        val suffixLength = balancedSuffix(drawn.first(), commonSuffixLength(drawn, prefixLength))
         val lines = mutableListOf<String>()
 
         appendSequenceHeader(lines, collectParticipants(paths))
-        appendMessages(lines, paths.first().messages.take(prefixLength))
+        appendMessages(lines, drawn.first().take(prefixLength))
 
-        val forkAlias = paths.first().messages.getOrNull(prefixLength - 1)?.to?.alias ?: paths.first().terminal.alias
+        val forkAlias = drawn.first().getOrNull(prefixLength - 1)?.to?.alias ?: paths.first().terminal.alias
         paths.forEachIndexed { index, path ->
-            val middle = path.messages.subList(prefixLength, path.messages.size - suffixLength)
+            val middle = drawn[index].let { it.subList(prefixLength, it.size - suffixLength) }
             lines += if (index == 0) "    alt ${escapeSequence(labels[index])}" else "    else ${escapeSequence(labels[index])}"
             if (middle.isEmpty()) {
                 lines += "        Note over $forkAlias: no additional steps"
@@ -320,14 +334,14 @@ class ZflToMermaidDiagramsTransformer(
         }
         lines += "    end"
 
-        appendMessages(lines, paths.first().messages.takeLast(suffixLength))
+        appendMessages(lines, drawn.first().takeLast(suffixLength))
         lines += "    Note over ${paths.first().terminal.alias}: end $endOutcome"
         return lines.joinToString("\n")
     }
 
     /** Alt label of each path: its choices without the ones every path of the family shares. */
     private fun familyLabels(paths: List<SequencePath>): List<String> {
-        val all = paths.map { it.choiceLabels }
+        val all = paths.map { it.drawnChoiceLabels }
         val shortest = all.minOf { it.size }
         var prefix = 0
         while (prefix < shortest && all.all { it[prefix] == all.first()[prefix] }) prefix++
@@ -370,17 +384,62 @@ class ZflToMermaidDiagramsTransformer(
         messages: List<SequenceMessage>,
         indent: String = "    "
     ) {
+        var depth = ""
         messages.forEach { message ->
+            when (message.loop) {
+                SequenceLoopEdge.OPEN -> {
+                    lines += "$indent${depth}loop ${escapeSequence(message.label)}"
+                    depth += "    "
+                    return@forEach
+                }
+                SequenceLoopEdge.CLOSE -> {
+                    depth = depth.dropLast(4)
+                    lines += "$indent${depth}end"
+                    return@forEach
+                }
+                null -> Unit
+            }
+            val pad = indent + depth
             if (message.note) {
-                lines += "${indent}Note over ${message.from.alias}: ${escapeSequence(message.label)}"
+                lines += "${pad}Note over ${message.from.alias}: ${escapeSequence(message.label)}"
                 return@forEach
             }
             if (message.rules.isNotEmpty()) {
-                lines += "$indent%% rules: " + message.rules.joinToString(", ") { it.replace(Regex("[;\\s]+"), " ").trim() }
+                lines += "$pad%% rules: " + message.rules.joinToString(", ") { it.replace(Regex("[;\\s]+"), " ").trim() }
             }
             val arrow = if (message.dashed) "-->>" else "->>"
-            lines += "$indent${message.from.alias}$arrow${message.to.alias}: ${escapeSequence(message.label)}"
+            lines += "$pad${message.from.alias}$arrow${message.to.alias}: ${escapeSequence(message.label)}"
         }
+    }
+
+    /** The longest part of the first [length] messages that leaves no loop block open. */
+    private fun balancedPrefix(messages: List<SequenceMessage>, length: Int): Int {
+        var depth = 0
+        var balanced = 0
+        messages.take(length).forEachIndexed { index, message ->
+            when (message.loop) {
+                SequenceLoopEdge.OPEN -> depth++
+                SequenceLoopEdge.CLOSE -> depth--
+                null -> Unit
+            }
+            if (depth == 0) balanced = index + 1
+        }
+        return balanced
+    }
+
+    /** The longest part of the last [length] messages that closes every loop block it holds. */
+    private fun balancedSuffix(messages: List<SequenceMessage>, length: Int): Int {
+        var depth = 0
+        var balanced = 0
+        messages.takeLast(length).asReversed().forEachIndexed { index, message ->
+            when (message.loop) {
+                SequenceLoopEdge.CLOSE -> depth++
+                SequenceLoopEdge.OPEN -> depth--
+                null -> Unit
+            }
+            if (depth == 0) balanced = index + 1
+        }
+        return balanced
     }
 
     private fun commonPrefixLength(messageLists: List<List<SequenceMessage>>): Int {
@@ -418,7 +477,14 @@ class ZflToMermaidDiagramsTransformer(
             FlowGraphNodeType.OUTCOME -> "event"
             FlowGraphNodeType.READ_MODEL -> "readModel"
             FlowGraphNodeType.POLICY -> "policy"
+            FlowGraphNodeType.NOOP -> "noop"
         }
+
+    /** A noop node is told apart by its id: two commands can have the same label. */
+    private fun mermaidNodeId(node: FlowGraphNode): String =
+        if (node.type == FlowGraphNodeType.NOOP) flowchartNodeId("noop", node.id.removePrefix("noop:").replace(':', '_'))
+        // a qualified call (ZFL-X8) is labelled with its command only, which another one may have too
+        else flowchartNodeId(flowchartPrefix(node.type), if (node.type == FlowGraphNodeType.ACTION) node.id.removePrefix("command:") else node.label)
 
     private fun flowchartOutcomeNodeId(commandName: String, outcome: String): String =
         flowchartNodeId("outcome", "${commandName}_$outcome")

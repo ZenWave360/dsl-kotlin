@@ -19,6 +19,7 @@ import io.zenwave360.language.zfl.internal.ZflListenerUtils.getArray
 import io.zenwave360.language.zfl.internal.ZflListenerUtils.camelCase
 import io.zenwave360.language.zfl.internal.ZflListenerUtils.javadoc
 import io.zenwave360.language.zfl.internal.ZflListenerUtils.getLocations
+import io.zenwave360.language.zfl.internal.ZflListenerUtils.declarationToken
 import io.zenwave360.language.zfl.internal.ZflListenerUtils.first
 
 class ZflListenerImpl : ZflBaseListener() {
@@ -64,7 +65,7 @@ class ZflListenerImpl : ZflBaseListener() {
         model.appendTo("flows", name, currentStack.last())
 
         val flowLocation = "flows.$name"
-        model.setLocation(flowLocation, getLocations(ctx))
+        locate(flowLocation, ctx)
         model.setLocation("$flowLocation.name", getLocations(ctx.flow_name()))
     }
 
@@ -87,7 +88,7 @@ class ZflListenerImpl : ZflBaseListener() {
         @Suppress("UNCHECKED_CAST")
         val rules = flow.getOrPut("rules") { mutableListOf<Any?>() } as MutableList<Any?>
         rules.add(rule)
-        model.setLocation("flows.$flowName.rules[${rules.size - 1}]", getLocations(ctx))
+        locate("flows.$flowName.rules[${rules.size - 1}]", ctx)
     }
 
     override fun enterOption(ctx: ZflParser.OptionContext) {
@@ -178,6 +179,8 @@ class ZflListenerImpl : ZflBaseListener() {
 
         model.setLocation("starts.$name", getLocations(ctx))
         model.setLocation("starts.${name}.name", getLocations(ctx.flow_start_name()))
+        // the start of this flow, as another flow may have one with the same name
+        locate("flows.${flow["name"]}.starts.$name", ctx)
     }
 
     override fun exitFlow_start(ctx: ZflParser.Flow_startContext) {
@@ -221,7 +224,7 @@ class ZflListenerImpl : ZflBaseListener() {
         val views = flow.getOrPut("views") { mutableListOf<Any?>() } as MutableList<Any?>
         views.add(view)
         val viewPath = "flows.$flowName.views[${views.size - 1}]"
-        model.setLocation(viewPath, getLocations(ctx))
+        locate(viewPath, ctx)
         model.setLocation("$viewPath.key", getLocations(key))
         expectWord(ctx.flow_view_keyword(), "view", "$viewPath.view")
         expectWord(ctx.flow_view_by(), "by", "$viewPath.by")
@@ -256,6 +259,12 @@ class ZflListenerImpl : ZflBaseListener() {
             model.addProblem(path, ctx.text, "Incomplete $what")
         }
         if (currentStack.size == depth) currentStack.addLast(buildMap())
+    }
+
+    /** The range of an element, which has its doc comment and annotations, and where its keyword is. */
+    private fun locate(path: String, ctx: ParserRuleContext) {
+        model.setLocation(path, getLocations(ctx))
+        declarationToken(ctx)?.let { model.setDeclaration(path, it.line, it.charPositionInLine) }
     }
 
     /** `view`, `timer`, `by`, `after`, `at` and `unless` are contextual words: the grammar reads an ID, this checks which. */
@@ -293,7 +302,7 @@ class ZflListenerImpl : ZflBaseListener() {
             triggers = listOfNotNull(after),
             options = getOptions(ctx.annotations()),
             definition = false,
-            locations = getLocations(ctx),
+            block = ctx,
             annotations = ctx.annotations(),
             baseKey = "$actionName@timer[${after?.let { "after $it" } ?: "at $at"}]",
         )
@@ -311,7 +320,7 @@ class ZflListenerImpl : ZflBaseListener() {
         @Suppress("UNCHECKED_CAST")
         val timers = flow.getOrPut("timers") { mutableListOf<Any?>() } as MutableList<Any?>
         timers.add(timer)
-        model.setLocation("flows.$flowName.timers[${timers.size - 1}]", getLocations(ctx))
+        locate("flows.$flowName.timers[${timers.size - 1}]", ctx)
         currentStack.addLast(timer)
     }
 
@@ -366,7 +375,7 @@ class ZflListenerImpl : ZflBaseListener() {
             triggers = triggers,
             options = getOptions(ctx.annotations()),
             definition = false,
-            locations = getLocations(ctx),
+            block = ctx,
             annotations = ctx.annotations(),
         )
 
@@ -385,7 +394,7 @@ class ZflListenerImpl : ZflBaseListener() {
         val whens = (flow["whens"] as MutableList<Any?>)
         whens.add(whenBlock)
 
-        model.setLocation("flows.$flowName.whens[${whens.size - 1}]", getLocations(ctx))
+        locate("flows.$flowName.whens[${whens.size - 1}]", ctx)
         model.setLocation("flows.$flowName.whens[${whens.size - 1}].triggers", getLocations(ctx.flow_when_trigger()))
 
         val triggerPath = "flows.$flowName.whens[${whens.size - 1}].triggers"
@@ -417,7 +426,7 @@ class ZflListenerImpl : ZflBaseListener() {
             triggers = emptyList(),
             options = getOptions(ctx.annotations()),
             definition = true,
-            locations = getLocations(ctx),
+            block = ctx,
             annotations = ctx.annotations(),
         ))
     }
@@ -469,15 +478,101 @@ class ZflListenerImpl : ZflBaseListener() {
     }
 
     override fun enterFlow_do_call(ctx: ZflParser.Flow_do_callContext) {
+        val returns = ctx.flow_call_returns()
+        val callPath = "${flowLocationPath()}.calls[${nextCounter("callCount")}]"
+        returns?.let {
+            expectWord(it.flow_call_returns_keyword(), "returns", "$callPath.returns")
+            model.setLocation("$callPath.returns", getLocations(it))
+        }
         appendStep(currentStack.last(), buildMap()
             .with("type", "call")
             .with("line", ctx.start?.line)
             .with("async", ctx.ASYNC() != null)
-            .with("action", getText(ctx.flow_command_name())))
+            .with("action", callName(ctx.flow_command_name(), ctx.flow_qualified_command()))
+            .with("target", callTarget(ctx.flow_qualified_command()))
+            .with("returns", returns?.flow_view_aggregate()?.let { getText(it) })
+            .with("returnsLocation", returns?.let { "$callPath.returns" }))
+    }
+
+    /** The command a call names: one of the flow, or `System.Service.command` (ZFL-X8). */
+    private fun callName(name: ZflParser.Flow_command_nameContext?, qualified: ZflParser.Flow_qualified_commandContext?): String? =
+        if (qualified == null) getText(name)
+        else listOf(qualified.flow_qualified_system(), qualified.flow_qualified_service(), qualified.flow_qualified_name()).joinToString(".") { it.text }
+
+    private fun callTarget(qualified: ZflParser.Flow_qualified_commandContext?): MutableMap<String, Any?>? = qualified?.let {
+        buildMap()
+            .with("system", it.flow_qualified_system().text)
+            .with("service", it.flow_qualified_service().text)
+            .with("command", it.flow_qualified_name().text)
+    }
+
+    /** A bare `noop`, or `noop("reason")`: the command changes nothing and emits nothing (ZFL-X5). */
+    override fun enterFlow_do_noop(ctx: ZflParser.Flow_do_noopContext) {
+        appendStep(currentStack.last(), buildMap()
+            .with("type", "noop")
+            .with("line", ctx.start?.line)
+            .with("reason", noopReason(ctx.flow_noop()))
+            .with("condition", null))
+    }
+
+    private fun noopReason(ctx: ZflParser.Flow_noopContext): String? {
+        expectWord(ctx.flow_noop_keyword(), "noop", "${flowLocationPath()}.noop")
+        return ctx.flow_noop_reason()?.text?.let { it.substring(1, it.length - 1) }
+    }
+
+    private fun flowLocationPath(): String = "flows.${currentStack.first()["name"]}"
+
+    private fun nextCounter(key: String): Int {
+        val flow = currentStack.first()
+        val n = (flow[key] as? Int) ?: 0
+        flow[key] = n + 1
+        return n
+    }
+
+    /** `{ Member: STATE, Other: not [A, B] }` or `rules(name)`; locations let the analyser point at each member. */
+    private fun readCondition(ctx: ZflParser.Flow_do_onContext): MutableMap<String, Any?>? {
+        val path = "${flowLocationPath()}.conditions[${nextCounter("conditionCount")}]"
+        model.setLocation(path, getLocations(ctx))
+        ctx.flow_on_rules()?.let { rules ->
+            val nameCtx = rules.flow_on_rules_name()
+            model.setLocation("$path.rule", getLocations(nameCtx))
+            val name = nameCtx.text.let { if (nameCtx.ID() == null && nameCtx.POLICY_ID() == null) it.substring(1, it.length - 1) else it }
+            return buildMap().with("kind", "rules").with("rule", name).with("location", path)
+        }
+        val condition = ctx.flow_condition() ?: return null
+        val members = condition.flow_condition_member().mapIndexed { index, member ->
+            model.setLocation("$path.members[$index]", getLocations(member))
+            // [not] [any] before the state: `not`, `any`, `not any`
+            val words = member.flow_condition_word()
+            var not = false
+            var any = false
+            words.forEachIndexed { i, word ->
+                val wordPath = "$path.members[$index].word[$i]"
+                when {
+                    word.text == "not" && i == 0 -> not = true
+                    word.text == "any" && !any && (i == 0 || (i == 1 && not)) -> any = true
+                    i == 0 -> expectWord(word, "not", wordPath)
+                    else -> {
+                        model.setLocation(wordPath, getLocations(word))
+                        model.addProblem(wordPath, word.text, "Unexpected word '%s' before the state")
+                    }
+                }
+            }
+            buildMap()
+                .with("aggregate", getText(member.flow_view_aggregate()))
+                .with("values", member.flow_end_state_value().keyword().map { it.text })
+                .with("not", not)
+                .with("any", any)
+        }
+        return buildMap().with("kind", "state").with("members", members).with("location", path)
     }
 
     override fun enterFlow_do_on(ctx: ZflParser.Flow_do_onContext) {
-        val endOutcomes = ctx.flow_event_list().flow_event_name().mapNotNull { getText(it) }
+        if (ctx.flow_event_list() == null) {
+            enterConditionalOn(ctx)
+            return
+        }
+        val endOutcomes = ctx.flow_event_list()!!.flow_event_name().mapNotNull { getText(it) }
         val endOutcome = endOutcomes.firstOrNull()
         val step = buildMap()
             .with("type", "on")
@@ -489,7 +584,14 @@ class ZflListenerImpl : ZflBaseListener() {
         when {
             ctx.CALL() != null -> {
                 step["kind"] = "call"
-                step["action"] = getText(ctx.flow_command_name())
+                step["action"] = callName(ctx.flow_command_name(), ctx.flow_qualified_command())
+                step["target"] = callTarget(ctx.flow_qualified_command())
+            }
+            ctx.flow_noop() != null -> {
+                step["kind"] = "noop"
+                step["noop"] = true
+                step["reason"] = noopReason(ctx.flow_noop()!!)
+                step["terminal"] = true
             }
             ctx.flow_signal_body() != null -> {
                 val options = getOptions(ctx.annotations())
@@ -509,6 +611,47 @@ class ZflListenerImpl : ZflBaseListener() {
         appendStep(currentStack.last(), step)
     }
 
+    /** `on { … }` and `on rules(x)`: a guard in the lines of the command, not a handler of the call before it (ZFL-X5, ZFL-X7). */
+    private fun enterConditionalOn(ctx: ZflParser.Flow_do_onContext) {
+        val condition = readCondition(ctx)
+        val line = ctx.start?.line
+        val action = currentStack.last()
+        when {
+            ctx.CALL() != null -> appendStep(action, buildMap()
+                .with("type", "call")
+                .with("line", line)
+                .with("async", false)
+                .with("action", callName(ctx.flow_command_name(), ctx.flow_qualified_command()))
+                .with("target", callTarget(ctx.flow_qualified_command()))
+                .with("returns", null)
+                .with("condition", condition))
+            ctx.flow_noop() != null -> appendStep(action, buildMap()
+                .with("type", "noop")
+                .with("line", line)
+                .with("reason", noopReason(ctx.flow_noop()!!))
+                .with("condition", condition))
+            ctx.flow_signal_body() != null -> {
+                val options = getOptions(ctx.annotations())
+                val signalBody = ctx.flow_signal_body()!!
+                val eventNames = signalBody.flow_event_list().flow_event_name().mapNotNull { getText(it) }
+                eventNames.forEachIndexed { index, event ->
+                    appendStep(action, buildMap()
+                        .with("type", "signal")
+                        .with("line", line)
+                        .with("endOutcome", event)
+                        .with("emits", signalBody.EMITS() != null)
+                        .with("response", signalBody.RESPONSE() != null)
+                        .with("eventCount", eventNames.size)
+                        .with("eventIndex", index)
+                        .with("options", options)
+                        .with("outcome", if (signalBody.EMITS() != null) options["outcome"] else null)
+                        .with("condition", condition))
+                    recordSignal(action, signalBody, event, options)
+                }
+            }
+        }
+    }
+
     override fun enterFlow_do_signal(ctx: ZflParser.Flow_do_signalContext) {
         val action = currentStack.last()
         val options = getOptions(ctx.annotations())
@@ -526,22 +669,31 @@ class ZflListenerImpl : ZflBaseListener() {
                 .with("eventIndex", index)
                 .with("options", options)
                 .with("outcome", if (signalBody.EMITS() != null) outcome else null))
-            @Suppress("UNCHECKED_CAST")
-            if (signalBody.EMITS() != null) {
-                (action["emits"] as MutableList<Any?>).add(endOutcome)
-                (action["emissions"] as MutableList<Any?>).add(buildMap()
-                    .with("eventName", endOutcome)
-                    .with("outcome", outcome)
-                    .with("failure", options.containsKey("failure")))
-            }
-            @Suppress("UNCHECKED_CAST")
-            if (signalBody.RESPONSE() != null) {
-                (action["responses"] as MutableList<Any?>).add(endOutcome)
-                (action["responseDetails"] as MutableList<Any?>).add(buildMap()
-                    .with("name", endOutcome)
-                    .with("outcome", outcome)
-                    .with("options", options))
-            }
+            recordSignal(action, signalBody, endOutcome, options)
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun recordSignal(
+        action: MutableMap<String, Any?>,
+        signalBody: ZflParser.Flow_signal_bodyContext,
+        endOutcome: String,
+        options: Map<String, Any?>,
+    ) {
+        val outcome = options["outcome"] as? String
+        if (signalBody.EMITS() != null) {
+            (action["emits"] as MutableList<Any?>).add(endOutcome)
+            (action["emissions"] as MutableList<Any?>).add(buildMap()
+                .with("eventName", endOutcome)
+                .with("outcome", outcome)
+                .with("failure", options.containsKey("failure")))
+        }
+        if (signalBody.RESPONSE() != null) {
+            (action["responses"] as MutableList<Any?>).add(endOutcome)
+            (action["responseDetails"] as MutableList<Any?>).add(buildMap()
+                .with("name", endOutcome)
+                .with("outcome", outcome)
+                .with("options", options))
         }
     }
 
@@ -564,7 +716,7 @@ class ZflListenerImpl : ZflBaseListener() {
         currentStack.addLast(end)
         val flow = currentStack[currentStack.size - 2]
         flow["end"] = end
-        model.setLocation("flows.${flow["name"]}.end", getLocations(ctx))
+        locate("flows.${flow["name"]}.end", ctx)
     }
 
     override fun exitFlow_end(ctx: ZflParser.Flow_endContext) {
@@ -648,7 +800,7 @@ class ZflListenerImpl : ZflBaseListener() {
         triggers: List<String>,
         options: MutableMap<String, Any?>,
         definition: Boolean,
-        locations: IntArray?,
+        block: ParserRuleContext,
         annotations: ZflParser.AnnotationsContext? = null,
         baseKey: String? = null,
     ): MutableMap<String, Any?> {
@@ -684,7 +836,7 @@ class ZflListenerImpl : ZflBaseListener() {
             .with("responses", mutableListOf<Any?>())
             .with("responseDetails", mutableListOf<Any?>())
         occurrences.add(occurrence)
-        model.setLocation(locationPath, locations)
+        locate(locationPath, block)
         addRuleNames(occurrence, locationPath, annotations)
         return occurrence
     }

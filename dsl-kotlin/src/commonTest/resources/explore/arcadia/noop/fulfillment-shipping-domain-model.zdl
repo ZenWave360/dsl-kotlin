@@ -1,0 +1,177 @@
+config {
+    id "urn:com.arcadiaeditions:fulfillment:shipping"
+    version "0.0.0"
+    title "Arcadia Editions - Fulfillment Shipping"
+    moduleBasePackage "com.arcadiaeditions.fulfillment.shipping"
+    persistence jpa
+    layout SimpleDomainProjectLayout
+
+    plugins {
+//        /** Generates an OpenAPI 3.0 specification from this ZDL model. */
+//        ZDLToOpenAPIPlugin {
+//            idType integer
+//            idTypeFormat int64
+//            targetFile "./fulfillment-shipping-openapi.yml"
+//        }
+    }
+}
+
+apis {
+    zdl client OrdersCheckoutZdl "./orders-checkout-domain-model.zdl"
+    zdl client PaymentsProcessingZdl "./payments-processing-domain-model.zdl"
+}
+
+@aggregate
+@lifecycle(field: status, initial: SCHEDULED)
+entity Fulfillment {
+    fulfillmentId String required unique
+    orderId String required unique
+    customerId String required
+    status FulfillmentStatus required
+    @json shippingAddress ShippingAddress required {
+        name String required
+        line1 String required
+        line2 String
+        city String required
+        region String
+        postalCode String required
+        country String required
+    }
+    @json items FulfillmentItem[] required minlength(1) {
+        sku String required
+        quantity Integer required
+    }
+    carrierCode String
+    trackingNumber String
+    scheduledAt Instant
+    readyAt Instant
+    failedAt Instant
+    failureReason String
+    /** Set from PaymentCaptured; markReadyToShip requires it. */
+    paymentCapturedAt Instant
+    cancelledAt Instant
+    cancellationReason String
+}
+
+rules (Fulfillment) {
+    @invariant oneFulfillmentPerOrder "At most one Fulfillment per order"
+    @invariant readyRequiresCapture "A Fulfillment is READY_TO_SHIP only if paymentCapturedAt is set: nothing ships before money moves"
+    @invariant terminalStates "FAILED and CANCELLED are terminal"
+    @invariant failureData "failedAt and failureReason are set if and only if the Fulfillment is FAILED"
+    @invariant cancellationData "cancelledAt and cancellationReason are set if and only if the Fulfillment is CANCELLED"
+    @invariant readyHasTracking "A READY_TO_SHIP Fulfillment has carrierCode, trackingNumber and readyAt"
+    @invariant contentsFixed "items and shippingAddress never change after scheduling"
+    paymentCapturedRecordedOnce "paymentCapturedAt is set once, only while SCHEDULED, and never cleared"
+}
+
+enum FulfillmentStatus {
+    SCHEDULED(1)
+    READY_TO_SHIP(2)
+    FAILED(3)
+    CANCELLED(4)
+}
+
+input ScheduleFulfillmentInput {
+    orderId String required
+    customerId String required
+    shippingAddress ShippingAddressInput required
+    items FulfillmentItemInput[] required
+}
+
+input RecordPaymentCapturedInput {
+    orderId String required
+    /** PaymentCaptured.capturedAt */
+    capturedAt Instant required
+}
+
+input CancelFulfillmentInput {
+    orderId String required
+    /** OrderCancelled.reason */
+    reason String required
+}
+
+input ShippingAddressInput {
+    name String required
+    line1 String required
+    line2 String
+    city String required
+    region String
+    postalCode String required
+    country String required
+}
+
+input FulfillmentItemInput {
+    sku String required
+    quantity Integer required
+}
+
+//@rest("/fulfillments")
+service FulfillmentShippingService for (Fulfillment) {
+
+    /** No-op, no event, when a Fulfillment exists for orderId (redelivery). */
+    @listener(zdl: OrdersCheckoutZdl, event: OrderConfirmed)
+    @transition(to: [SCHEDULED, FAILED])
+    scheduleFulfillment(ScheduleFulfillmentInput) Fulfillment withEvents [FulfillmentScheduled | FulfillmentFailed]
+
+    /**
+     * Money moved: the warehouse may now prepare the parcel. Sets paymentCapturedAt; no state change,
+     * no event. No-op when there is no Fulfillment, it is not SCHEDULED, or paymentCapturedAt is set.
+     */
+    @listener(zdl: PaymentsProcessingZdl, event: PaymentCaptured)
+    recordPaymentCaptured(RecordPaymentCapturedInput) Fulfillment?
+
+    /** Warehouse action. Refused (no transition, no event) until paymentCapturedAt is set. */
+    @transition(from: SCHEDULED, to: READY_TO_SHIP)
+    markReadyToShip(id) Fulfillment withEvents FulfillmentReadyToShip
+
+    /** No-op, no event, when there is no Fulfillment for orderId or it is FAILED or CANCELLED. */
+    @listener(zdl: OrdersCheckoutZdl, event: OrderCancelled)
+    @success(to: CANCELLED, events: FulfillmentCancelled)
+    @failure(from: [FAILED, CANCELLED])
+    @transition(from: [SCHEDULED, READY_TO_SHIP], to: CANCELLED)
+    cancelFulfillment(CancelFulfillmentInput) Fulfillment? withEvents FulfillmentCancelled
+}
+
+rules {
+    scheduleOnlyConfirmedOrders "A Fulfillment is scheduled only for a CONFIRMED order (OrderConfirmed)"
+    contentsFromOrder "items and shippingAddress are those of the confirmed Order"
+    cancelFollowsOrder "A cancelled order stops its Fulfillment: SCHEDULED or READY_TO_SHIP becomes CANCELLED and the warehouse is told (FulfillmentCancelled)"
+    failureVoidsPayment "A Fulfillment that cannot be scheduled (FulfillmentFailed) makes payments void the authorization"
+}
+
+// @asyncapi({ channel: "fulfillment-scheduled-event-v1", topic: "fulfillment-shipping.fulfillment-scheduled.event.avro.v1" })
+event FulfillmentScheduled {
+    fulfillmentId String
+    orderId String
+    customerId String
+    scheduledAt Instant
+}
+
+// @asyncapi({ channel: "fulfillment-failed-event-v1", topic: "fulfillment-shipping.fulfillment-failed.event.avro.v1" })
+event FulfillmentFailed {
+    fulfillmentId String
+    orderId String
+    customerId String
+    reason String
+    failedAt Instant
+}
+
+// @asyncapi({ channel: "fulfillment-ready-to-ship-event-v1", topic: "fulfillment-shipping.fulfillment-ready-to-ship.event.avro.v1" })
+event FulfillmentReadyToShip {
+    fulfillmentId String
+    orderId String
+    customerId String
+    carrierCode String
+    trackingNumber String
+    readyAt Instant
+}
+
+/** Published for the warehouse; no step of place-order-flow consumes it. */
+// @asyncapi({ channel: "fulfillment-cancelled-event-v1", topic: "fulfillment-shipping.fulfillment-cancelled.event.avro.v1" })
+event FulfillmentCancelled {
+    fulfillmentId String
+    orderId String
+    customerId String
+    reason String
+    cancelledAt Instant
+}

@@ -91,7 +91,21 @@ class ZflFlowExplorerChainTest {
     }
 
     @Test
-    fun aContinuationThatFindsNoRowEmitsNothingNotItsCallersEither() {
+    fun aContinuationInTheStoryNamesTheStateItReaches() {
+        fun step(diff: Map<String, String>) = ZflTraceStep(
+            "s", ZflExploredStep("a", "b", ZflStepKind.CONTINUATION, "authorizePayment", null, null, emptyList(), emptyList(), diff, emptyList(), emptyList()),
+        )
+        assertEquals("authorizePayment → AUTHORIZED", ZflFindingStories.how(listOf(step(mapOf("Payment" to "REQUESTED→AUTHORIZED")))))
+        assertEquals("authorizePayment (no change)", ZflFindingStories.how(listOf(step(emptyMap()))))
+        val zfl = flow("Payment.orderId", callers, "done: Confirmed { Order: CONFIRMED, Payment: CAPTURED }")
+        val start = explore(zfl, zdl = zdl, enabled = setOf("E5")).starts.single()
+        val how = ZflFindingStories.how(start.traceTo(start.atRest.single().id))
+        assertTrue(how.endsWith(" → CAPTURED"), how)
+        assertTrue("(rest)" !in how, how)
+    }
+
+    @Test
+    fun aContinuationThatFindsNoRowEmitsNothingAndItsCallerGoesOn() {
         val timer = """
             timer after Go "1 minutes" do voidPayment {
                 service Shop.PaymentService
@@ -103,9 +117,35 @@ class ZflFlowExplorerChainTest {
         val lost = start.findings.single { it.message.startsWith("the next row of authorize found Payment in VOIDED") }
         val last = lost.trace.last().step
         assertEquals(ZflStepKind.CONTINUATION, last.kind)
-        // authorize is silent: its own events, the call to capture and the events of confirmOrder never happen
-        assertEquals(emptyList(), last.emits)
-        assertTrue(start.atRest.any { it.members["Payment"] == "VOIDED" && "Confirmed" !in it.ends && "CaptureDone" !in it.ends })
+        // authorize is silent, and so is capture on a voided payment: confirmOrder goes on and emits its own event (spec:dsl-kotlin/flow-explorer#fx-r15)
+        assertEquals(listOf("Confirmed"), last.emits)
+        assertTrue(start.atRest.any { it.members["Payment"] == "VOIDED" && "Confirmed" in it.ends })
+        assertTrue(start.steps.none { it.from == lost.trace.last().step.from && "CaptureDone" in it.emits })
+    }
+
+    @Test
+    fun aCallerThatMovedForAnAnswerThatNeverComesKeepsItsChangeAndEmitsNothing() {
+        val waits = """
+            when Go do confirmOrder {
+                service Shop.OrderService
+                call authorize
+                on AuthDone emits Confirmed
+            }
+            do authorize {
+                service Shop.PaymentService
+                response AuthDone
+            }
+            timer after Go "1 minutes" do voidPayment {
+                service Shop.PaymentService
+                emits Voided
+            }
+        """
+        val start = explore(flow("Payment.orderId", waits, "done: Confirmed\n voided: Voided"), zdl = zdl, enabled = setOf("E5")).starts.single()
+        val lost = start.steps.filter { it.kind == ZflStepKind.CONTINUATION && start.state(it.from)!!.members["Payment"] == "VOIDED" }
+        assertEquals(setOf(emptyList()), lost.map { it.emits }.toSet())
+        assertTrue(lost.all { start.state(it.to)!!.members["Order"] == "CONFIRMED" })
+        val left = start.steps.map { it.from }.toSet()
+        assertEquals(emptyList(), start.states.filter { !it.atRest && it.id !in left }.map { it.id })
     }
 
     @Test

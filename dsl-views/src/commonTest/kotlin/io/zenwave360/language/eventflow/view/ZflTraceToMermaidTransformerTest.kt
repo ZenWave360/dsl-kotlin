@@ -348,6 +348,49 @@ class ZflTraceToMermaidTransformerTest {
         assertEquals(timerDiagram.replace("OrderFlow: s13", "OrderFlow: ${state.id}"), ZflTraceToMermaidTransformer(flow).state(start, state.id))
     }
 
+    /** spec:dsl-kotlin/flow-explorer#fx-r15 */
+    @Test
+    fun aNoopStepNotesItsReason() {
+        val zfl = flow(
+            """
+            when OrderPlaced do confirmOrder {
+                service Shop.OrderService
+                on { Order: CREATED } noop("not yet")
+                emits OrderConfirmed
+            }
+            """,
+            "confirmed: OrderConfirmed",
+        )
+        val diagram = diagram(zfl, "E1")
+        assertTrue("Note over OrderService: noop: not yet" in diagram, diagram)
+    }
+
+    @Test
+    fun aStepOfAnAndJoinSaysWhatItWaitsForAndAnAsyncCallIsNamed() {
+        val zfl = flow(
+            """
+            when OrderPlaced do authorizePayment {
+                service Shop.PaymentService
+                @outcome(authorized)
+                emits PaymentAuthorized
+                @outcome(declined)
+                emits PaymentDeclined
+            }
+            when PaymentAuthorized and PaymentDeclined do confirmOrder {
+                service Shop.OrderService
+                emits OrderConfirmed
+            }
+            """,
+            "confirmed: OrderConfirmed",
+        )
+        val waiting = diagram(zfl, "E1")
+        assertTrue("Note over OrderService: confirmOrder join: waits for PaymentDeclined" in waiting, waiting)
+        assertTrue("OrderService->>OrderService: confirmOrder" !in waiting, waiting)
+
+        val called = diagram(flow("when OrderPlaced do confirmOrder {\nservice Shop.OrderService\nasync call capturePayment\n}\ndo capturePayment {\nservice Shop.PaymentService\nemits PaymentCaptured\n}", "confirmed: OrderConfirmed"), "E1")
+        assertTrue("PaymentService->>PaymentService: capturePayment (async call)" in called, called)
+    }
+
     @Test
     fun anAssumedStepListsWhatItTookForGranted() {
         val diagram = diagram(flow(race, raceEnd), "E3")

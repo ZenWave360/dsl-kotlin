@@ -59,8 +59,16 @@ class ZflTraceToMermaidTransformer(private val flow: ZflFlow) {
                         body += "    ${sender.alias}->>${target.alias}: ${text(command)}"
                     } else {
                         body += "    ${(sender ?: target).alias}-->>${target.alias}: ${text(step.trigger ?: "")}"
-                        body += "    ${target.alias}->>${target.alias}: ${text(command)}"
+                        // an event a join only takes does not run its command
+                        if (step.join == null) body += "    ${target.alias}->>${target.alias}: ${text(command)}"
                     }
+                    step.join?.let { body += "    Note over ${target.alias}: ${text("$command join: $it")}" }
+                }
+                ZflStepKind.ASYNC_CALL -> {
+                    val command = step.command ?: ""
+                    val target = seen(participantOfCommand(command, null, null))
+                    actor = target
+                    body += "    ${target.alias}->>${target.alias}: ${text("$command (async call)")}"
                 }
                 ZflStepKind.TIMER -> {
                     val timerStart = flow.starts.firstOrNull { it.name == step.timer && step.command == null }
@@ -76,7 +84,7 @@ class ZflTraceToMermaidTransformer(private val flow: ZflFlow) {
                     val command = step.command ?: ""
                     val target = seen(participantOfCommand(command, null, step.line))
                     actor = target
-                    body += "    ${target.alias}->>${target.alias}: ${text("$command (next row)")}"
+                    body += "    ${target.alias}->>${target.alias}: ${text("$command (${if (step.reads.isEmpty()) "next row" else "after its read"})")}"
                 }
             }
             val owner = actor
@@ -84,6 +92,7 @@ class ZflTraceToMermaidTransformer(private val flow: ZflFlow) {
                 if (step.emits.isNotEmpty()) body += "    ${owner.alias}-->>${owner.alias}: emits ${text(step.emits.joinToString(", "))}"
                 step.emits.forEach { emitters[it] = owner }
                 if (step.diff.isNotEmpty()) body += "    Note over ${owner.alias}: ${text(step.diff.entries.joinToString(", ") { "${it.key}: ${it.value}" })}"
+                step.noop?.let { noop -> body += "    Note over ${owner.alias}: ${text("noop" + noop.reason?.let { ": $it" }.orEmpty())}" }
                 if (step.assumed.isNotEmpty()) body += "    Note over ${owner.alias}: assumed ${text(step.assumed.joinToString("; "))}"
             }
             if (last && mark != null) {

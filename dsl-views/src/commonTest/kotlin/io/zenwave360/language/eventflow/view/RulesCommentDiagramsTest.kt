@@ -105,6 +105,18 @@ class RulesCommentDiagramsTest {
         assertTrue(lines[comment + 1].endsWith(": async call checkStock"), lines.toString())
     }
 
+    /** spec:dsl-kotlin/zfl-language#zfl-x8 */
+    @Test
+    fun aQualifiedCallIsLabelledWithItsCommandAndGoesToItsService() {
+        val call = callFlow("call Payments.PaymentsService.getPayment returns Payment", "")
+        assertTrue("OrderService->>PaymentsService: getPayment returns Payment" in sequence(call), sequence(call).toString())
+        val async = callFlow("async call Payments.PaymentsService.notify", "")
+        assertTrue("OrderService->>PaymentsService: async call notify" in sequence(async), sequence(async).toString())
+        val flowchart = ZflToMermaidDiagramsTransformer().transform(ZflSemanticAnalyzer().analyze(ZflParser().parseModel(call))).flowchart.lines().map { it.trim() }
+        val node = flowchart.single { it.endsWith("[\"getPayment\"]") }.substringBefore('[')
+        assertTrue(flowchart.any { "-->" in it && it.endsWith(node) }, flowchart.toString())
+    }
+
     @Test
     fun specialCharactersAndLineBreaksInARuleNameStayInOneCommentLine() {
         val lines = sequence(callFlow("call checkStock", "@rules(\"a;b#c\", audit)"))

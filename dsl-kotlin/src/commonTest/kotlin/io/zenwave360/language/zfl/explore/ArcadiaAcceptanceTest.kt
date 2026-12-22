@@ -88,16 +88,20 @@ class ArcadiaAcceptanceTest {
 
     /**
      * GAP, FX-AC2: the repair of report 1.9f (R1 to R4, as ZFL and ZDL text in the fixtures) does not give 0 bad states at rest, with the
-     * explorer reading FX-S5 as written. Three bad states are left, each with its cause (details in the triage report):
+     * explorer reading FX-S5 as written. Four bad states are left, each with its cause (details in the triage report):
      * 1. the expiry start run alone (`ReservationExpired` as a start of its own, all members none): E1, FX-G12;
      * 2. `StockUnavailable` leaves the Order CREATED and the reservation RESERVED: E3 at `stockGone`; the event names no state of Order,
-     *    so the row `to: CREATED` is kept, and no syntax says what a command does for an outcome (FX-G2);
+     *    so the row `to: CREATED` is kept. The ZDL of the repair has no `@success` and `@failure`, which would say it (CO-R9);
      * 3. Payment AUTHORIZED when `confirmOrder` finds the order cancelled and releaseStock/expireReservation released the stock first: the
-     *    callee outside its `from` is silent and the flow stops (FX-B6), while the repair needs it to answer `ReservationNotHeld`, which
-     *    has no syntax (FX-G2).
+     *    callee outside its `from` does nothing (FX-G2, FX-D14) and the flow stops (FX-B6), while the repair needs it to answer
+     *    `ReservationNotHeld`: a `@failure` without `to` declares events, not a response (CO-R10);
+     * 4. Payment CAPTURED and Fulfillment SCHEDULED on a cancelled order, `completed` and `orderCancelled` both reached: when that same
+     *    call finds a released reservation, confirmOrder goes on to `emits OrderConfirmed` (FX-R15, FX-D15).
+     * The ZDLs of the repair declare no outcomes, so in 3 and 4 the callee does nothing. A `@failure(from: RELEASED, …)` on
+     * confirmStockReservation and one on confirmOrder from CANCELLED are where they would say it (CO-R10).
      */
     @Test
-    @Ignore // gap: the expiry start alone (FX-G12), D7 (FX-G2), the answer outside `from` (FX-G2, FX-B6)
+    @Ignore // gap: the expiry start alone (FX-G12), D7 (CO-R9), the answer outside `from` (FX-B6, CO-R10, FX-D15)
     fun theRepairGivesNoBadStateAtRest() {
         val repaired = explore(load(reportRev, "place-order-flow.repaired.zfl", fixedRepair()))
         assertEquals(emptyList(), badAtRest(repaired).map { it.first to it.second.members })
@@ -109,8 +113,8 @@ class ArcadiaAcceptanceTest {
     fun theRepairRemovesD1AndD11AndLeavesWhatTheLanguagesCannotSay() {
         val repaired = explore(load(reportRev, "place-order-flow.repaired.zfl", fixedRepair()))
         val found = findings(repaired)
-        assertTrue(found.none { it.check == "E2" })
-        assertTrue(found.none { it.check == "E3" && it.message.startsWith("completed reached") })
+        // D1 and D11 are gone, but for the confirmOrder that goes on when its call is rejected (FX-D15)
+        assertTrue(brokenRepairs(found).all(::confirmedWithoutStock), "${brokenRepairs(found)}")
         // R1: PaymentCaptureFailed cancels the fulfillment
         assertTrue(repaired.starts.first().states.any { it.members["Fulfillment"] == "CANCELLED" })
         // what stays: D2 (the confirmOrder that finds the order cancelled is silent), D7, and the bad states at rest they make
@@ -124,6 +128,17 @@ class ArcadiaAcceptanceTest {
         assertTrue(bad.any { it.members["Payment"] == "AUTHORIZED" && it.members["Order"] == "CANCELLED" })
     }
 
+    /** The findings the repairs took away: two ends (D1) and `completed` with a wrong state (D11). */
+    private fun brokenRepairs(found: List<ZflExplorationFinding>) = found.filter { it.check == "E2" || (it.check == "E3" && it.message.startsWith("completed reached")) }
+
+    /**
+     * spec:dsl-kotlin/flow-explorer#fx-r15 (FX-D15): confirmStockReservation is rejected on a released reservation and answers nothing, so
+     * confirmOrder goes on to `emits OrderConfirmed`; the flow has no `call … returns StockReservation` with a condition to stop it.
+     */
+    private fun confirmedWithoutStock(finding: ZflExplorationFinding) = finding.trace.any { (_, step) ->
+        step.command == "confirmOrder" && "OrderConfirmed" in step.emits && step.assumed.any { "confirmStockReservation on" in it }
+    }
+
     // ---- FX-AC3
 
     @Test
@@ -134,9 +149,9 @@ class ArcadiaAcceptanceTest {
             val exploration = explore(loaded)
             assertTrue(exploration.starts.none { it.result == ZflExplorationResult.INCOMPLETE }, file)
             val found = findings(exploration)
-            // the repairs are in: D1 (two ends) and D11 (completed with the reservation released) do not appear
-            assertTrue(found.none { it.check == "E2" }, file)
-            assertTrue(found.none { it.check == "E3" && it.message.startsWith("completed reached") }, file)
+            // the repairs are in: D1 (two ends) and D11 (completed with the reservation released) only appear where confirmOrder goes on
+            // after a rejected call
+            assertTrue(brokenRepairs(found).all(::confirmedWithoutStock), "$file ${brokenRepairs(found)}")
             // known noise: StockReservationConfirmed has no consumer on purpose (E7)
             assertTrue(found.has("E7", "emit:StockReservationConfirmed"), file)
         }
@@ -169,9 +184,10 @@ class ArcadiaAcceptanceTest {
         // FV-R4 with FX-G9: authorizePayment runs both rows in its one command, so Payment is AUTHORIZED, not AUTHORIZATION_REQUESTED
         assertTrue(walk.variants.any { variant -> variant.members.any { it.member == "Payment" && "AUTHORIZED" in it.visited } })
         assertTrue(details.none { it.startsWith("capturePayment runs on Payment in AUTHORIZATION_REQUESTED") }, details.toString())
-        // the timer firing before the steps of the flow: a cancelled order that was confirmed, and a payment captured for a cancelled order
+        // the timer firing before the steps of the flow: a cancelled order that was confirmed, and a payment left
+        // authorized for a cancelled order, as confirmOrder does nothing on it: these ZDLs declare no outcomes
         assertTrue("At rest Order is CANCELLED, but 'completed' expects CONFIRMED" in details)
-        assertTrue(details.any { it.startsWith("At rest Payment is CAPTURED, but 'orderCancelled' expects") })
+        assertTrue(details.any { it.startsWith("At rest Payment is AUTHORIZED, but 'orderCancelled' expects") }, "$details")
         assertTrue("confirmOrder runs on Order in CANCELLED; it leaves only CREATED" in details)
     }
 
@@ -179,18 +195,20 @@ class ArcadiaAcceptanceTest {
 
     private val unlessTimer = "timer after OrderCreated \"10 minutes\" unless PaymentAuthorized, PaymentDeclined, PaymentRetryExhausted do expireReservation {"
 
-    private fun mutated(flow: (String) -> String = { it }, zdl: Pair<String, (String) -> String>? = null): List<ZflExplorationFinding> {
+    private fun mutated(flow: (String) -> String = { it }, zdl: Pair<String, (String) -> String>? = null, semantics: Semantics = Semantics()): List<ZflExplorationFinding> {
         val file = "place-order-flow.experimental.zfl"
         val base = AcceptanceFixtures.text("arcadia/today", file).replace("timer after OrderCreated \"10 minutes\" do expireReservation {", unlessTimer)
         val overrides = zdl?.let { (name, change) -> mapOf(name to change(AcceptanceFixtures.text("arcadia/today", name))) }.orEmpty()
-        return findings(explore(load("arcadia/today", file, arcadiaZdls, overrides = overrides, flowSource = flow(base))))
+        return findings(explore(load("arcadia/today", file, arcadiaZdls, overrides = overrides, flowSource = flow(base)), semantics))
     }
 
     @Test
     fun removingAnUnlessEventGivesANewFinding() {
-        val base = keys(mutated())
-        val fewer = keys(mutated({ it.replace("unless PaymentAuthorized, PaymentDeclined, PaymentRetryExhausted", "unless PaymentDeclined, PaymentRetryExhausted") }))
-        assertTrue((fewer - base).isNotEmpty(), "no new finding")
+        val remove = { flow: String -> flow.replace("unless PaymentAuthorized, PaymentDeclined, PaymentRetryExhausted", "unless PaymentDeclined, PaymentRetryExhausted") }
+        assertTrue((keys(mutated(remove)) - keys(mutated())).isNotEmpty(), "no new finding")
+        // with the race of FX-R16 an `unless` is an optimisation: what removing one shows was found already
+        val race = Semantics(unlessRace = true)
+        assertEquals(emptySet(), keys(mutated(remove, semantics = race)) - keys(mutated(semantics = race)))
     }
 
     @Test

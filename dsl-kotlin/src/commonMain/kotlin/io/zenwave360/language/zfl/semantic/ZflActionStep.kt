@@ -25,7 +25,18 @@ data class ZflCallStep(
     val sourceRef: SourceRef? = null,
     /** The line of the `call` itself ([sourceRef] is the one of its command). */
     val line: Int? = null,
+    /** `call X returns M` (ZFL-X6): the view member whose state the call makes available. */
+    val returns: String? = null,
+    val returnsRef: SourceRef? = null,
+    /** `on { … } call X` (ZFL-X5): the call only happens when the condition holds. */
+    val condition: ZflCondition? = null,
+    /** `call System.Service.command` (ZFL-X8): a command of a system's ZDL, [action] being the qualified name; null for one of the flow. */
+    val target: ZflCallTarget? = null,
 ) : ZflActionStep
+
+/** The command of a qualified call (ZFL-X8): the [system] as in `systems`, and the [service] and method of its ZDL. */
+@Serializable
+data class ZflCallTarget(val system: String, val service: String, val command: String)
 
 @Serializable
 @SerialName("signal")
@@ -40,7 +51,49 @@ data class ZflSignalStep(
     val eventCount: Int = 1,
     /** The line of the `emits` or `response` itself ([sourceRef] is the one of its command). */
     val line: Int? = null,
+    /** `on { … } emits X` (ZFL-X5): the signal only happens when the condition holds. */
+    val condition: ZflCondition? = null,
 ) : ZflActionStep
+
+/** `noop` or `noop("reason")` (ZFL-X5): an exit that changes nothing and emits nothing, when [condition] holds if it has one. */
+@Serializable
+@SerialName("noop")
+data class ZflNoopStep(
+    val reason: String? = null,
+    val condition: ZflCondition? = null,
+    val sourceRef: SourceRef? = null,
+    val line: Int? = null,
+) : ZflActionStep
+
+/**
+ * The condition of an `on { … }` or `on rules(x)` line (ZFL-X5, ZFL-X7): every member of [states] holds (and);
+ * [rule] is a rule of the flow in natural language, which tools cannot evaluate.
+ */
+@Serializable
+data class ZflCondition(
+    val states: List<ZflStateCondition> = emptyList(),
+    val rule: String? = null,
+    val sourceRef: SourceRef? = null,
+    val ruleRef: SourceRef? = null,
+) {
+    /** As written: `Payment: not none, Stock: [A, B]` or `rules(minimumAmount)`. */
+    val text: String
+        get() = rule?.let { "rules($it)" } ?: states.joinToString(", ") { it.text }
+}
+
+/** `Member: STATE`, `Member: [A, B]`, `Member: none`, with `not` before the state or list. */
+@Serializable
+data class ZflStateCondition(
+    val member: String,
+    val states: List<String>,
+    val not: Boolean = false,
+    val sourceRef: SourceRef? = null,
+    /** `any` (ZFL-X5): at least one instance of a `[]` member holds the state; with [not], none does. */
+    val any: Boolean = false,
+) {
+    val text: String
+        get() = "$member: " + (if (not) "not " else "") + (if (any) "any " else "") + if (states.size == 1) states.single() else states.joinToString(", ", "[", "]")
+}
 
 @Serializable
 data class ZflEndOutcomeHandler(
@@ -63,4 +116,7 @@ data class ZflHandlerSignal(
     val options: Map<String, String?> = emptyMap(),
     val outcome: String? = null,
     val sourceRef: SourceRef? = null,
+    /** `on X noop("reason")` (ZFL-X5): the handler exits doing nothing. */
+    val noop: Boolean = false,
+    val noopReason: String? = null,
 )

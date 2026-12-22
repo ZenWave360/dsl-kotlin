@@ -28,7 +28,8 @@ object ZflExplorationChecks {
  * E5, E7 and E8 on the steps where they happen, which the explorer recorded. E6 is not here: it looks at what no start reached
  * ([ZflCoverage]). Every finding is anchored on the line the table of FX-R6 says, with the shortest trace to its state.
  */
-internal class ZflBuiltInChecks(private val flow: ZflFlow, private val enabled: Set<String>) : ZflExplorationCheck {
+internal class ZflBuiltInChecks(private val flow: ZflFlow, private val enabled: Set<String>, private val halfJoinAtRest: HalfJoinAtRest = HalfJoinAtRest.STUCK_IF_NO_END) :
+    ZflExplorationCheck {
 
     private class EndLine(val outcome: String, val variant: ZflEndVariant)
 
@@ -37,28 +38,47 @@ internal class ZflBuiltInChecks(private val flow: ZflFlow, private val enabled: 
     }
 
     override fun check(start: ZflStartExploration): List<ZflCheckFinding> = buildList {
-        if (ZflExplorationChecks.E1 in enabled) addAll(stuck(start))
+        if (ZflExplorationChecks.E1 in enabled) addAll(stuck(start) + halfJoins(start))
         if (ZflExplorationChecks.E2 in enabled) addAll(severalEnds(start))
         if (ZflExplorationChecks.E3 in enabled) addAll(wrongEndStates(start))
         if (ZflExplorationChecks.E4 in enabled) addAll(cycles(start))
         start.steps.forEach { step ->
-            step.found.filter { it.check in enabled }.forEach { add(ZflCheckFinding(it.check, it.message, it.line, step.to, it.subject, atRest = false, step = step)) }
+            step.found.filter { it.check in enabled }.forEach { add(ZflCheckFinding(it.check, it.message, it.line, step.to, it.subject, atRest = false, story = it.story, step = step)) }
         }
         if (ZflExplorationChecks.E4 in enabled) start.blocked.forEach {
             add(
                 ZflCheckFinding(
                     ZflExplorationChecks.E4, "a loop of the policies no outcome of ${it.command} leaves: ${it.ring.joinToString(" → ")}", it.line, it.state,
                     "ring:${it.ring.joinToString("|")}", atRest = false,
+                    story = ZflStoryParts("${it.ring.joinToString(" → ")} loop, and no outcome of ${it.command} leaves the loop", "an outcome of ${it.command} that leaves the loop"),
                 ),
             )
         }
     }
 
     /** E1: at rest, no `end` reached; anchored on the last step of the trace. */
-    private fun stuck(start: ZflStartExploration) = start.atRest.filter { it.ends.isEmpty() }.map { state ->
+    private fun stuck(start: ZflStartExploration) = start.atRest.filter { it.ends.isEmpty() && (halfJoinAtRest != HalfJoinAtRest.VALID || it.halfJoins.isEmpty()) }.map { state ->
         val last = start.traceTo(state.id).last().step
-        ZflCheckFinding(ZflExplorationChecks.E1, "stuck: at rest no end was reached (${members(state)})", last.line, state.id)
+        ZflCheckFinding(
+            ZflExplorationChecks.E1, "stuck: at rest no end was reached (${members(state)})", last.line, state.id,
+            story = ZflStoryParts("the flow stops with no end reached, while ${members(state)}", "one of the ends: ${endNames()}"),
+        )
     }
+
+    /** With `halfJoinAtRest=alwaysWarn`, every half-done join at rest, whatever ends were reached (spec:dsl-kotlin/flow-explorer#fx-a5); anchored on its `when`. */
+    private fun halfJoins(start: ZflStartExploration): List<ZflCheckFinding> =
+        if (halfJoinAtRest != HalfJoinAtRest.ALWAYS_WARN) emptyList() else start.atRest.flatMap { state ->
+            state.halfJoins.map { join ->
+                ZflCheckFinding(
+                    ZflExplorationChecks.E1, "half-done join at rest: ${join.command} has ${join.seen.joinToString(" and ")} and waits for ${join.waits.joinToString(" and ")}",
+                    join.line, state.id, "join:${join.command}|${join.line}",
+                    story = ZflStoryParts(
+                        "the flow stops with ${join.command} half done: it has ${join.seen.joinToString(" and ")} and never gets ${join.waits.joinToString(" and ")}",
+                        "${join.waits.joinToString(" and ")} to arrive, or the join not to be needed",
+                    ),
+                )
+            }
+        }
 
     /** E2: more than one `end` outcome reached; anchored on the `end` line of the second one, in the order of the trace. */
     private fun severalEnds(start: ZflStartExploration): List<ZflCheckFinding> = start.atRest.mapNotNull { state ->
@@ -68,6 +88,7 @@ internal class ZflBuiltInChecks(private val flow: ZflFlow, private val enabled: 
         val second = order[1]
         ZflCheckFinding(
             ZflExplorationChecks.E2, "more than one end reached: ${order.joinToString(" and ") { it.outcome }}", second.variant.sourceRef.line, state.id,
+            story = ZflStoryParts("the flow reaches ${order.joinToString(" and ") { it.outcome }}, two ends", "one end only: the ends are exclusive"),
         )
     }
 
@@ -82,6 +103,10 @@ internal class ZflBuiltInChecks(private val flow: ZflFlow, private val enabled: 
                 ZflCheckFinding(
                     ZflExplorationChecks.E3, "${end.outcome} reached with $member $shown; expected [${expected.joinToString(", ")}]",
                     end.variant.sourceRef.line, state.id, member,
+                    story = ZflStoryParts(
+                        "${end.outcome} is reached while $member is $shown",
+                        "$member in ${expected.joinToString(", ", "[", "]")}, as the end of line ${end.variant.sourceRef.line} says",
+                    ),
                 )
             }
         }
@@ -116,6 +141,7 @@ internal class ZflBuiltInChecks(private val flow: ZflFlow, private val enabled: 
             ZflCheckFinding(
                 ZflExplorationChecks.E4, "a cycle from which no state at rest is reachable: ${commands.joinToString(" → ")}",
                 anchor?.line, start.states[component.min()].id,
+                story = ZflStoryParts("${commands.joinToString(" → ")} go round and round, and no state at rest can be reached from them", "a way out of the loop, to a state at rest"),
             )
         }
     }
@@ -162,6 +188,8 @@ internal class ZflBuiltInChecks(private val flow: ZflFlow, private val enabled: 
         }
         return found.sortedBy { it.first() }
     }
+
+    private fun endNames() = flow.end.outcomes.joinToString(", ") { it.name }
 
     private fun members(state: ZflExploredState) = state.members.entries.joinToString(", ") { "${it.key} ${it.value}" }
 }

@@ -3,10 +3,13 @@ package io.zenwave360.language.eventflow.view
 import io.zenwave360.language.zfl.semantic.ZflActionStep
 import io.zenwave360.language.zfl.semantic.ZflCallStep
 import io.zenwave360.language.zfl.semantic.ZflCommand
+import io.zenwave360.language.zfl.semantic.ZflCondition
 import io.zenwave360.language.zfl.semantic.ZflFlow
+import io.zenwave360.language.zfl.semantic.ZflNoopStep
 import io.zenwave360.language.zfl.semantic.ZflPolicy
 import io.zenwave360.language.zfl.semantic.ZflSignalStep
 import io.zenwave360.language.zfl.semantic.ZflStart
+import io.zenwave360.language.zfl.semantic.externalCalls
 
 enum class ParticipantKind { ACTOR, PARTICIPANT }
 
@@ -30,8 +33,21 @@ data class SequenceMessage(
      */
     val refs: List<String> = emptyList(),
     /** Names of the rules (`@rules(...)`) the command of this message applies; set on the message that runs the command. */
-    val rules: List<String> = emptyList()
+    val rules: List<String> = emptyList(),
+    /** Set on the two markers that open and close a `loop` block (spec:flows/eventflow#ef-r27); [label] is then the command that repeats. */
+    val loop: SequenceLoopEdge? = null
 )
+
+enum class SequenceLoopEdge { OPEN, CLOSE }
+
+/**
+ * A cycle of a path (spec:flows/eventflow#ef-r27): [command] was entered again after one [turn]. The path has [turns] of them in a
+ * row and goes on with the exit of the cycle; the diagram draws one turn, which may have a cycle of its own.
+ */
+data class SequenceLoop(val command: String, val turns: Int, val turn: List<SequencePart>)
+
+/** A stretch of a path: its [messages] and [choices], or the [loop] that stands there for the turns of a cycle. */
+data class SequencePart(val messages: List<SequenceMessage> = emptyList(), val choices: List<SequenceChoice> = emptyList(), val loop: SequenceLoop? = null)
 
 /** The alternative taken at an execution that had more than one. [rank] is its declaration order. */
 data class SequenceChoice(val label: String, val rank: Int, val preferred: Boolean)
@@ -46,8 +62,44 @@ data class SequenceRun(
     val trigger: String?,
     val events: List<String> = emptyList(),
     val responses: List<String> = emptyList(),
-    val outcome: String? = null
+    val outcome: String? = null,
+    /** The `noop` the run ended with, if it did (spec:dsl-kotlin/zfl-language#zfl-x5); only with [ZflSequencePaths] `conditions`. */
+    val noop: SequenceNoop? = null,
+    /** The `async call`s the run sent (spec:dsl-kotlin/flow-explorer#fx-s3); only with [ZflSequencePaths] `conditions`. */
+    val asyncCalls: List<SequenceAsyncCall> = emptyList(),
+    /** For a command of another system, the events its ZDL says it succeeded with when no `on` of the call handles one (spec:dsl-kotlin/zfl-language#zfl-x8). */
+    val unheard: List<String> = emptyList(),
 )
+
+/** An `async call [action]`, at its line. */
+data class SequenceAsyncCall(val action: String, val line: Int?)
+
+/** A `noop` exit: its reason, the condition it is written with, as text, and its line. */
+data class SequenceNoop(val reason: String?, val condition: String?, val line: Int?)
+
+/** What a run went through between its calls: [run] is its index, [after] how many runs had started by then. */
+sealed interface SequenceMark {
+    val run: Int
+    val after: Int
+}
+
+/** A line `on { … }`, `on rules(x)` or `noop`: this outcome is the one where [condition] [holds] (null: no condition), and [noop] its exit. */
+data class SequenceDecision(
+    override val run: Int, override val after: Int, val condition: ZflCondition?, val holds: Boolean, val noop: SequenceNoop?, val line: Int?,
+) : SequenceMark
+
+/** A `call … returns` that answered (spec:dsl-kotlin/zfl-language#zfl-x6): the state of [member] was read, unless the call [failed]. */
+data class SequenceRead(override val run: Int, override val after: Int, val member: String, val failed: Boolean) : SequenceMark
+
+/**
+ * What a call the run [run] made brought back: [silent] when the command called, [callee], did nothing there, outside its `from` or
+ * rejected. It then answers nothing, no `on` of the call applies, [member] of a `returns` is `none` and the caller goes on
+ * (spec:dsl-kotlin/flow-explorer#fx-r15). Which of the two it is, is known when the command runs.
+ */
+data class SequenceAnswer(override val run: Int, override val after: Int, val callee: Int, val silent: Boolean, val member: String?) : SequenceMark
+
+/** What a command of another system can answer: its declared [failures], and the events of each way it succeeds in [successes]. */
+data class SequenceCallAnswers(val failures: List<String>, val successes: List<List<String>>)
 
 /** One way a command can run: its run and those of its calls in [runs], and the events and responses it ends with. */
 data class SequenceRunOutcome(
@@ -55,6 +107,8 @@ data class SequenceRunOutcome(
     val events: List<String>,
     /** Per run, the index in [runs] of the run that called it, null for the run of the command itself. */
     val callers: List<Int?> = emptyList(),
+    /** The conditions and reads of the runs, in the order of the lines; only with [ZflSequencePaths] `conditions`. */
+    val marks: List<SequenceMark> = emptyList(),
 )
 
 /**
@@ -74,9 +128,46 @@ data class SequencePath(
     /** The commands run, in order, a call after the command that makes it. */
     val runs: List<SequenceRun> = emptyList(),
     /** The terminal event the path ends with. */
-    val endEvent: String? = null
+    val endEvent: String? = null,
+    /**
+     * The path as a diagram draws it, in order, when it runs through cycles: each one a [SequenceLoop], once
+     * (spec:flows/eventflow#ef-r27). Empty when no command is entered again; the lists above keep every turn.
+     */
+    val parts: List<SequencePart> = emptyList()
 ) {
     val choiceLabels: List<String> get() = choices.map { it.label }
+
+    /** The cycles of the path, in order, without the ones inside a turn of another. */
+    val loops: List<SequenceLoop> get() = parts.mapNotNull { it.loop }
+
+    /** The messages as a diagram draws them: one turn of each cycle between `loop` markers, then its exit. */
+    val drawnMessages: List<SequenceMessage> get() = if (parts.isEmpty()) messages else messagesOf(parts)
+
+    /** The choices with the turns of each cycle written once, as `loop <command>`. */
+    val drawnChoiceLabels: List<String> get() = if (parts.isEmpty()) choiceLabels else labelsOf(parts)
+
+    /** What the diagrams of two paths have in common when they are one variant. */
+    internal val drawn: Pair<List<SequenceMessage>, List<String>> get() = drawnMessages to drawnChoiceLabels
+
+    /** The path as it is drawn without one of its cycles, for each: what a path that never enters that cycle draws. */
+    internal fun withoutACycle(): List<Pair<List<SequenceMessage>, List<String>>> = without(parts).map { messagesOf(it) to labelsOf(it) }
+}
+
+private fun messagesOf(parts: List<SequencePart>): List<SequenceMessage> = parts.flatMap { part ->
+    val loop = part.loop ?: return@flatMap part.messages
+    val turn = messagesOf(loop.turn)
+    fun marker(at: SequenceParticipant, edge: SequenceLoopEdge) = SequenceMessage(at, at, loop.command, false, loop = edge)
+    listOf(marker(turn.first().from, SequenceLoopEdge.OPEN)) + turn + marker(turn.last().to, SequenceLoopEdge.CLOSE)
+}
+
+/** The choices inside a cycle are part of its `loop`. */
+private fun labelsOf(parts: List<SequencePart>): List<String> = parts.flatMap { part -> part.loop?.let { listOf("loop ${it.command}") } ?: part.choices.map { it.label } }
+
+/** The [parts] without one of their cycles, at any depth, for each. */
+private fun without(parts: List<SequencePart>): List<List<SequencePart>> = parts.indices.filter { parts[it].loop != null }.flatMap { index ->
+    val loop = parts[index].loop!!
+    val others = parts.take(index) to parts.drop(index + 1)
+    listOf(others.first + others.second) + without(loop.turn).map { others.first + SequencePart(loop = loop.copy(turn = it)) + others.second }
 }
 
 fun sequenceParticipantAlias(value: String): String =
@@ -90,6 +181,8 @@ fun sequenceParticipantAlias(value: String): String =
  * an event triggers every occurrence that lists it. See PLAN.md D20.
  * With [silentOutcomes], a command that ends with no event or response is still an outcome of its own, as
  * [runOutcomes] needs; paths never have them.
+ * With [conditions], each `on { … }`, `on rules(x)` and `noop` line splits the outcomes in two, the condition holding or not,
+ * which the caller evaluates (spec:dsl-kotlin/flow-explorer#fx-r15); without it a path is the one where no `noop` applies.
  */
 class ZflSequencePaths(
     private val flow: ZflFlow,
@@ -101,6 +194,13 @@ class ZflSequencePaths(
     private val maxOutcomes: Int? = null,
     /** Events written on one `emits A, B` line without `@outcome` are emitted together, not as alternatives (spec:dsl-kotlin/flow-explorer#fx-s4). */
     private val emitLinesTogether: Boolean = false,
+    private val conditions: Boolean = false,
+    /** With [conditions], whether the lines after an `async call` run too, or it ends the command (spec:dsl-kotlin/flow-explorer#fx-b2). */
+    private val linesAfterAsyncCall: Boolean = false,
+    /** With [conditions], the commands that may do nothing where they are called: each call of one has an outcome for that too ([SequenceAnswer]). */
+    private val mayStaySilent: (String) -> Boolean = { false },
+    /** What the ZDL of a command the flow does not declare says it answers, by the name of the call; null when it is not known. */
+    private val answersOf: (String) -> SequenceCallAnswers? = { null },
 ) {
     /** A call was not followed because it was deeper than [maxCallDepth]. */
     var depthTruncated: Boolean = false
@@ -116,7 +216,9 @@ class ZflSequencePaths(
         /** The policy (`when`) this occurrence comes from; null for a command without its own occurrences. */
         val policy: ZflPolicy? = null,
         /** Rule names of this occurrence (`@rules(...)`). */
-        val rules: List<String> = emptyList()
+        val rules: List<String> = emptyList(),
+        /** A command the flow calls and does not declare: it does what its ZDL says (spec:dsl-kotlin/zfl-language#zfl-x8). */
+        val external: Boolean = false,
     )
 
     private data class State(
@@ -125,11 +227,21 @@ class ZflSequencePaths(
         val visits: Map<String, Int> = emptyMap(),
         val runs: List<SequenceRun> = emptyList(),
         val callers: List<Int?> = emptyList(),
-        val stack: List<Int> = emptyList()
+        val stack: List<Int> = emptyList(),
+        val marks: List<SequenceMark> = emptyList(),
+        /** The `async call`s sent, by the run that sent them. */
+        val asyncCalls: Map<Int, List<SequenceAsyncCall>> = emptyMap(),
+        /** The commands entered by a delivery, with where in the messages, runs and choices each began: what finds a cycle (spec:flows/eventflow#ef-r27). */
+        val entries: List<Entry> = emptyList()
     ) {
         fun add(message: SequenceMessage) = copy(messages = messages + message)
         fun choose(choice: SequenceChoice) = copy(choices = choices + choice)
+        fun decide(condition: ZflCondition?, holds: Boolean, noop: SequenceNoop?, line: Int?) =
+            copy(marks = marks + SequenceDecision(stack.last(), runs.size, condition, holds, noop, line))
+        fun send(call: SequenceAsyncCall) = copy(asyncCalls = asyncCalls + (stack.last() to asyncCalls[stack.last()].orEmpty() + call))
     }
+
+    private data class Entry(val command: String, val message: Int, val run: Int, val choice: Int)
 
     private data class Outcome(
         val state: State,
@@ -137,7 +249,9 @@ class ZflSequencePaths(
         val responses: List<String>,
         val emitter: SequenceParticipant,
         /** The `@outcome` of the alternative taken, if it has one. */
-        val label: String? = null
+        val label: String? = null,
+        val failure: Boolean = false,
+        val noop: SequenceNoop? = null
     )
 
     private data class AltSpec(
@@ -154,6 +268,12 @@ class ZflSequencePaths(
     }
 
     private val execs: List<Exec> = flow.commands.flatMap { command -> execsOf(command) }
+
+    /** The commands the flow calls and does not declare, by the name of the call. */
+    private val externals: Map<String, Exec> = flow.externalCalls().associate { call ->
+        val participant = call.target?.let { SequenceParticipant(sequenceParticipantAlias(it.service), it.service, ParticipantKind.PARTICIPANT, it.system) } ?: participantOf(null as ZflCommand?)
+        call.action to Exec(call.action, emptyList(), emptyList(), participant, external = true)
+    }
 
     private val execsByTrigger: Map<String, List<Exec>> =
         execs.flatMap { exec -> exec.triggers.distinct().map { it to exec } }.groupBy({ it.first }, { it.second })
@@ -188,7 +308,7 @@ class ZflSequencePaths(
 
     private fun calleeFor(name: String): Exec? {
         val candidates = execs.filter { it.name == name }
-        return candidates.firstOrNull { it.triggers.isEmpty() } ?: candidates.firstOrNull()
+        return candidates.firstOrNull { it.triggers.isEmpty() } ?: candidates.firstOrNull() ?: externals[name]
     }
 
     private fun participantForStart(start: ZflStart): SequenceParticipant {
@@ -214,7 +334,8 @@ class ZflSequencePaths(
      * The messages that make [exec] run because of [event] sent by [sender]. A policy with `@actor`
      * has the actor call the service instead; with `@timer` a note gives the timer; `@title` names the call.
      */
-    private fun enter(state: State, sender: SequenceParticipant, exec: Exec, event: String, startOfFlow: Boolean): Pair<State, SequenceParticipant?> {
+    private fun enter(before: State, sender: SequenceParticipant, exec: Exec, event: String, startOfFlow: Boolean, choiceFrom: Int): Pair<State, SequenceParticipant?> {
+        val state = before.copy(entries = before.entries + Entry(exec.name, before.messages.size, before.runs.size, choiceFrom))
         val found = policyFor(exec, event)
         val policy = annotated(found)
         val name = policy?.title ?: exec.name
@@ -245,7 +366,7 @@ class ZflSequencePaths(
             consumers.forEachIndexed { consumerIndex, exec ->
                 var state = State()
                 if (consumers.size > 1) state = state.choose(SequenceChoice(exec.name, consumerIndex, consumerIndex == 0))
-                val (entered, actor) = enter(state, startParticipant, exec, start.name, true)
+                val (entered, actor) = enter(state, startParticipant, exec, start.name, true, 0)
                 run(exec, entered, start.name).forEach { outcome ->
                     deliver(listOf(outcome.events, outcome.responses), outcome.emitter, answered(outcome, actor), index, start, found, answeredEvents(outcome, actor))
                 }
@@ -258,6 +379,45 @@ class ZflSequencePaths(
                     .thenBy { it.choices.size }
                     .thenComparator { a, b -> compareRanks(a.choices, b.choices) }
             )
+    }
+
+    /** A command entered by a delivery, with what follows it up to the next one; or a cycle already found, which has no [entry]. */
+    private class Stretch(val part: SequencePart, val entry: Pair<String, SequenceMessage>?)
+
+    /**
+     * The path that ends with [messages], with each cycle once (spec:flows/eventflow#ef-r27); empty when it has none. A turn goes from
+     * where a command is entered to where it is entered again the same way: its first entry may have come from outside the cycle,
+     * and a command run again from outside it makes no turn. The cycles inside a turn are found first.
+     */
+    private fun partsOf(state: State, messages: List<SequenceMessage>): List<SequencePart> {
+        val entries = state.entries
+        if (entries.distinctBy { it.command }.size == entries.size) return emptyList()
+        var stretches = entries.mapIndexed { index, entry ->
+            val next = entries.getOrNull(index + 1)
+            Stretch(
+                SequencePart(messages.subList(entry.message, next?.message ?: messages.size), state.choices.subList(entry.choice, next?.choice ?: state.choices.size)),
+                entry.command to messages[entry.message],
+            )
+        }
+        while (true) {
+            fun again(index: Int): Int? = stretches[index].entry?.let { entry -> (index + 1 until stretches.size).firstOrNull { stretches[it].entry == entry } }
+            val ends = stretches.indices.map(::again)
+            val first = ends.indices.firstOrNull { index -> ends[index]?.let { end -> (index + 1 until end).none { inner -> ends[inner]?.let { it <= end } == true } } == true } ?: break
+            val end = ends[first]!!
+            val loop = SequenceLoop(stretches[first].entry!!.first, 1, stretches.subList(first, end).map { it.part })
+            val before = stretches.getOrNull(first - 1)?.part?.loop?.let { sameCycle(it, loop) }
+            stretches = stretches.take(if (before == null) first else first - 1) + Stretch(SequencePart(loop = before ?: loop), null) + stretches.drop(end)
+        }
+        if (stretches.none { it.part.loop != null }) return emptyList()
+        return listOf(SequencePart(messages.take(entries.first().message), state.choices.take(entries.first().choice))) + stretches.map { it.part }
+    }
+
+    /** One cycle for two turns in a row that differ at most in the cycles inside them: the turn that has more; null when they are two cycles. */
+    private fun sameCycle(one: SequenceLoop, other: SequenceLoop): SequenceLoop? {
+        fun covers(turn: List<SequencePart>, less: List<SequencePart>): Boolean =
+            messagesOf(turn) == messagesOf(less) && labelsOf(turn) == labelsOf(less) || without(turn).any { covers(it, less) }
+        val turn = if (covers(one.turn, other.turn)) one.turn else if (covers(other.turn, one.turn)) other.turn else return null
+        return SequenceLoop(one.command, one.turns + other.turns, turn)
     }
 
     /** The happy path (D22), or null when the flow has no path. */
@@ -295,7 +455,7 @@ class ZflSequencePaths(
         if (terminals.isNotEmpty()) {
             val messages = state.messages + terminals.filter { it !in answered }
                 .map { SequenceMessage(emitter, emitter, it, true, refs = eventRefs(listOf(it))) }
-            out += SequencePath(startIndex, start, terminalOutcome.getValue(terminals.first()), messages, emitter, state.choices, state.runs, terminals.first())
+            out += SequencePath(startIndex, start, terminalOutcome.getValue(terminals.first()), messages, emitter, state.choices, state.runs, terminals.first(), partsOf(state, messages))
             return
         }
         val event = head.first()
@@ -307,8 +467,9 @@ class ZflSequencePaths(
         }
         consumers.forEachIndexed { index, exec ->
             var next = state
+            val choiceFrom = state.choices.size
             if (consumers.size > 1) next = next.choose(SequenceChoice(exec.name, index, index == 0))
-            val (entered, actor) = enter(next, emitter, exec, event, false)
+            val (entered, actor) = enter(next, emitter, exec, event, false, choiceFrom)
             run(exec, entered, event).forEach { outcome ->
                 deliver(listOf(outcome.events) + remaining, outcome.emitter, answered(outcome, actor), startIndex, start, out, answeredEvents(outcome, actor))
             }
@@ -342,9 +503,12 @@ class ZflSequencePaths(
     }
 
     private fun runOutcomes(exec: Exec, trigger: String?): List<SequenceRunOutcome> =
-        run(exec, State(), trigger).map { SequenceRunOutcome(it.state.runs, it.events + it.responses, it.state.callers) }
+        run(exec, State(), trigger).map { SequenceRunOutcome(it.state.runs, it.events + it.responses, it.state.callers, it.state.marks) }
 
-    private val consumerList: List<SequenceConsumer> = execs.mapIndexed { index, exec -> SequenceConsumer(index, exec.name, exec.triggers, exec.policy) }
+    /** What a consumer runs, by its id: the occurrences of the commands, then the commands of other systems. */
+    private val runnable: List<Exec> = execs + externals.values
+
+    private val consumerList: List<SequenceConsumer> = runnable.mapIndexed { index, exec -> SequenceConsumer(index, exec.name, exec.triggers, exec.policy) }
 
     /** The occurrences that run when [event] is emitted, one per `when` or `timer` block that lists it, in the flow order. */
     fun consumersOf(event: String): List<SequenceConsumer> = consumerList.filter { event in it.triggers }
@@ -352,13 +516,16 @@ class ZflSequencePaths(
     /** Every occurrence of [command], in the flow order. */
     fun consumersOfCommand(command: String): List<SequenceConsumer> = consumerList.filter { it.command == command }
 
+    /** The occurrence a call of [command] runs: its `do` block, else its first one (spec:dsl-kotlin/flow-explorer#fx-g5). */
+    fun calledConsumer(command: String): SequenceConsumer? = calleeFor(command)?.let { consumerList[runnable.indexOf(it)] }
+
     /** The occurrence a `timer` block runs, by the block it comes from. */
     fun timerConsumer(timer: io.zenwave360.language.zfl.semantic.ZflTimer): SequenceConsumer? =
         consumerList.firstOrNull { it.policy?.fromTimerBlock == true && it.policy.sourceRef == timer.sourceRef }
             ?: consumerList.firstOrNull { it.command == timer.command && (timer.after == null || timer.after in it.triggers) }
 
     /** Every way [consumer] can run when [trigger] runs it, each with the runs of its calls. */
-    fun runOutcomes(consumer: SequenceConsumer, trigger: String?): List<SequenceRunOutcome> = runOutcomes(execs[consumer.id], trigger)
+    fun runOutcomes(consumer: SequenceConsumer, trigger: String?): List<SequenceRunOutcome> = runOutcomes(runnable[consumer.id], trigger)
 
     private fun run(exec: Exec, state: State, trigger: String?): List<Outcome> {
         val visits = state.visits[exec.name] ?: 0
@@ -378,7 +545,7 @@ class ZflSequencePaths(
         // a run's result is known once its alternative is, and is recorded on the run
         val finished = outcomes.map { outcome ->
             val runs = outcome.state.runs.toMutableList()
-            runs[index] = runs[index].copy(events = outcome.events, responses = outcome.responses, outcome = outcome.label)
+            runs[index] = runs[index].copy(events = outcome.events, responses = outcome.responses, outcome = outcome.label, noop = outcome.noop, asyncCalls = outcome.state.asyncCalls[index].orEmpty())
             outcome.copy(state = outcome.state.copy(runs = runs, stack = state.stack))
         }
         if (maxOutcomes != null && finished.size > maxOutcomes) {
@@ -389,26 +556,108 @@ class ZflSequencePaths(
     }
 
     private fun walk(steps: List<ZflActionStep>, owner: SequenceParticipant, state: State): List<Outcome> {
+        val guarded = if (conditions) steps.indexOfFirst { it is ZflNoopStep || it is ZflCallStep || conditionOf(it) != null } else -1
+        if (guarded >= 0 && (steps[guarded] as? ZflCallStep)?.async == true) return cut(asyncLine(steps, guarded, owner, state))
+        if (guarded >= 0 && (steps[guarded] !is ZflCallStep || conditionOf(steps[guarded]) != null)) return cut(guardedLine(steps, guarded, owner, state))
         val callIndex = steps.indexOfFirst { it is ZflCallStep && !it.async }
         val before = if (callIndex < 0) steps else steps.subList(0, callIndex)
         var base = state
         before.filterIsInstance<ZflCallStep>().forEach { call ->
-            base = base.add(SequenceMessage(owner, participantOf(call.action), "async call ${call.action}", false, rules = calleeFor(call.action)?.rules.orEmpty()))
+            base = base.add(SequenceMessage(owner, participantOf(call.action), "async call ${call.target?.command ?: call.action}", false, rules = calleeFor(call.action)?.rules.orEmpty()))
+        }
+        // a `noop` is noted where it stands: the path that goes on is the one where its condition does not hold (ZFL-X5)
+        before.filterIsInstance<ZflNoopStep>().forEach { noop ->
+            base = base.add(SequenceMessage(owner, owner, noopLabel(noop), false, note = true))
         }
         val specs = altSpecs(before)
         val preferred = specs.indexOfFirst { !it.failure }.coerceAtLeast(0)
         val results = mutableListOf<Outcome>()
         specs.forEachIndexed { index, spec ->
             val chosen = if (specs.size > 1) base.choose(SequenceChoice(spec.label, index, index == preferred)) else base
-            results += Outcome(chosen, spec.events, spec.responses, owner, spec.outcome)
+            results += Outcome(chosen, spec.events, spec.responses, owner, spec.outcome, spec.failure)
         }
         if (callIndex >= 0) {
             results += call(steps[callIndex] as ZflCallStep, steps.subList(callIndex + 1, steps.size), owner, base)
         }
-        return if (maxOutcomes != null && results.size > maxOutcomes) {
+        return cut(results)
+    }
+
+    private fun cut(results: List<Outcome>): List<Outcome> =
+        if (maxOutcomes != null && results.size > maxOutcomes) {
             outcomesTruncated = true
             results.take(maxOutcomes)
         } else results
+
+    private fun conditionOf(step: ZflActionStep): ZflCondition? = when (step) {
+        is ZflNoopStep -> step.condition
+        is ZflCallStep -> step.condition
+        is ZflSignalStep -> step.condition
+        else -> null
+    }
+
+    /**
+     * The line [index] of [steps], a `noop` or one with a condition (spec:dsl-kotlin/zfl-language#zfl-x5): what it does where its
+     * condition holds, and the lines after it where it does not. The signals before it are alternatives, as before a call.
+     */
+    private fun guardedLine(steps: List<ZflActionStep>, index: Int, owner: SequenceParticipant, state: State): List<Outcome> {
+        val step = steps[index]
+        val condition = conditionOf(step)
+        val before = steps.subList(0, index).let { if (it.any { step -> step is ZflSignalStep }) walk(it, owner, state) else emptyList() }
+        // the events of one `emits A, B` line share its condition
+        val next = index + if (step is ZflSignalStep) step.eventCount - step.eventIndex else 1
+        val rest = steps.drop(next)
+        val line = when (step) {
+            is ZflNoopStep -> step.line
+            is ZflCallStep -> step.line
+            is ZflSignalStep -> step.line
+            else -> null
+        }
+        val taken = when (step) {
+            is ZflNoopStep -> listOf(noopExit(state, owner, condition, step.reason, line))
+            is ZflCallStep -> call(step, rest, owner, state.decide(condition, true, null, line))
+            else -> walk(steps.subList(index, minOf(next, steps.size)).map { (it as ZflSignalStep).copy(condition = null) }, owner, state.decide(condition, true, null, line))
+        }
+        if (condition == null) return before + taken
+        val passed = state.decide(condition, false, null, line)
+        return before + taken + walk(rest, owner, passed).ifEmpty { listOf(Outcome(passed, emptyList(), emptyList(), owner)) }
+    }
+
+    /** The `async call` at [index] of [steps]: it is sent with what the command emits, and ends it unless [linesAfterAsyncCall]. */
+    private fun asyncLine(steps: List<ZflActionStep>, index: Int, owner: SequenceParticipant, state: State): List<Outcome> {
+        val call = steps[index] as ZflCallStep
+        val sent = state.send(SequenceAsyncCall(call.action, call.line))
+        val lines = steps.take(index) + if (linesAfterAsyncCall) steps.drop(index + 1) else emptyList()
+        return walk(lines, owner, sent).ifEmpty { listOf(Outcome(sent, emptyList(), emptyList(), owner)) }
+    }
+
+    private fun noopExit(state: State, owner: SequenceParticipant, condition: ZflCondition?, reason: String?, line: Int?): Outcome {
+        val noop = SequenceNoop(reason, condition?.text, line)
+        return Outcome(state.decide(condition, true, noop, line), emptyList(), emptyList(), owner, noop = noop)
+    }
+
+    /**
+     * The replies of a `call … returns` (spec:dsl-kotlin/flow-explorer#fx-r15): a declared failure (`@failure`, or a response an
+     * `on` handles) is a branch without the state read; any other response is not one, the call answers with the member.
+     */
+    private fun readReplies(call: ZflCallStep, member: String, callee: Exec, sent: State, replies: List<Outcome>): List<Outcome> {
+        if (replies.isEmpty()) return replies
+        val (failed, answered) = replies.partition { reply ->
+            reply.failure || !callee.external && (reply.events + reply.responses).any { name -> call.handlers.any { it.endOutcome == name } }
+        }
+        val index = sent.runs.size
+        val read = answered.map { reply ->
+            // an event of a command of another system that an `on` handles is not a failure: the member is read and the `on` fires
+            if (callee.external && reply.responses.isNotEmpty()) return@map reply
+            val runs = reply.state.runs.toMutableList().also { it[index] = it[index].copy(responses = emptyList()) }
+            reply.copy(state = reply.state.copy(runs = runs), responses = emptyList())
+        }.distinctBy { it.state.runs to it.state.marks }.ifEmpty {
+            val run = SequenceRun(callee.name, null)
+            val answer = SequenceAnswer(sent.stack.last(), index + 1, index, silent = false, member = null).takeIf { mayStaySilent(callee.name) }
+            listOf(Outcome(sent.copy(runs = sent.runs + run, callers = sent.callers + sent.stack.lastOrNull(), marks = sent.marks + listOfNotNull(answer)), emptyList(), emptyList(), callee.participant))
+        }
+        fun mark(reply: Outcome, lost: Boolean) =
+            reply.copy(state = reply.state.copy(marks = reply.state.marks + SequenceRead(sent.stack.last(), reply.state.runs.size, member, lost)))
+        return read.map { mark(it, false) } + failed.map { mark(it, true) }
     }
 
     /** True when [count] outcomes were produced already and [maxOutcomes] says to produce no more: the expansion stops while it is generated. */
@@ -418,6 +667,32 @@ class ZflSequencePaths(
         return true
     }
 
+    /** The replies where the command called does nothing: it runs as in [replies] up to where that is known, and nothing comes back. */
+    private fun silentReplies(call: ZflCallStep, sent: State, replies: List<Outcome>): List<Outcome> = replies.filter { it.noop == null }.map { reply ->
+        val mark = SequenceAnswer(sent.stack.last(), reply.state.runs.size, sent.runs.size, silent = true, member = call.returns)
+        val runs = reply.state.runs.toMutableList().also { it[sent.runs.size] = it[sent.runs.size].copy(unheard = emptyList()) }
+        Outcome(reply.state.copy(runs = runs, marks = reply.state.marks + mark), emptyList(), emptyList(), reply.emitter)
+    }.distinctBy { it.state.runs to it.state.marks }
+
+    /**
+     * What a command of another system answers: nothing the flow knows of, an event of its ZDL that an `on` of the [call] handles, or a
+     * failure. The failures are the ones the `on`s handle and, for a call that reads a member, every one its ZDL declares, as the member is
+     * not read then (spec:dsl-kotlin/flow-explorer#fx-r15). Where the ZDL is not known, every `on` is a failure. The events that no `on`
+     * handles answer nothing and are kept on the run, a reply for each way it may succeed with them: they say which row it took.
+     */
+    private fun externalReplies(callee: Exec, call: ZflCallStep, sent: State): List<Outcome> {
+        fun reply(responses: List<String>, failure: Boolean, unheard: List<String> = emptyList()) = Outcome(
+            sent.copy(runs = sent.runs + SequenceRun(callee.name, null, responses = responses, unheard = unheard), callers = sent.callers + sent.stack.lastOrNull()),
+            emptyList(), responses, callee.participant, failure = failure,
+        )
+        val known = answersOf(callee.name)
+        val handled = call.handlers.map { it.endOutcome }.distinct()
+        val events = known?.successes.orEmpty().flatten().filter { it in handled && it !in known?.failures.orEmpty() }
+        val unheard = (known?.successes ?: listOf(emptyList())).filter { success -> success.none { it in events } }.distinct()
+        val unhandled = if (call.returns != null) known?.failures.orEmpty().filter { it !in handled } else emptyList()
+        return unheard.map { reply(emptyList(), failure = false, unheard = it) } + (handled + unhandled).map { reply(listOf(it), failure = it !in events) }
+    }
+
     private fun call(
         call: ZflCallStep,
         rest: List<ZflActionStep>,
@@ -425,9 +700,26 @@ class ZflSequencePaths(
         state: State
     ): List<Outcome> {
         val callee = calleeFor(call.action)
-        val sent = state.add(SequenceMessage(owner, participantOf(call.action), call.action, false, refs = listOf("command:${call.action}"), rules = callee?.rules.orEmpty()))
+        // `call X returns M` (ZFL-X6): the arrow says what the call brings
+        val name = call.target?.command ?: call.action
+        val label = call.returns?.let { "$name returns $it" } ?: name
+        val sent = state.add(SequenceMessage(owner, participantOf(call.action), label, false, refs = listOf("command:${call.action}"), rules = callee?.rules.orEmpty()))
         if (callee == null) return walk(rest, owner, sent)
-        val replies = run(callee, sent, null)
+        val ran = if (callee.external) externalReplies(callee, call, sent) else run(callee, sent, null)
+        val silentToo = conditions && mayStaySilent(callee.name)
+        val heard = if (!silentToo) ran else ran.map { reply ->
+            if (reply.noop != null) reply
+            else reply.copy(state = reply.state.copy(marks = reply.state.marks + SequenceAnswer(sent.stack.last(), reply.state.runs.size, sent.runs.size, silent = false, member = null)))
+        }
+        val replies = (if (conditions && call.returns != null) readReplies(call, call.returns, callee, sent, heard) else heard) +
+            if (silentToo) silentReplies(call, sent, ran) else emptyList()
+        // a call that brings a member answers with data, not with an event; a `noop` of the callee answers nothing:
+        // in both the caller goes on (ZFL-X5, ZFL-X6)
+        if (replies.isEmpty() && (call.returns != null || callee.steps.any { it is ZflNoopStep })) {
+            val noted = callee.steps.filterIsInstance<ZflNoopStep>()
+                .fold(sent) { acc, noop -> acc.add(SequenceMessage(callee.participant, callee.participant, noopLabel(noop), false, note = true)) }
+            return walk(rest, owner, noted)
+        }
         val several = replies.size > 1
         val restEmits = rest.any { it is ZflSignalStep && (it.emits || it.response) }
         val results = mutableListOf<Outcome>()
@@ -439,7 +731,13 @@ class ZflSequencePaths(
                 else -> null
             }
             val text = single ?: reply.events.joinToString(", ")
-            if (text.isBlank()) return@forEach
+            if (text.isBlank()) {
+                // nothing to handle, the caller goes on
+                if (conditions || callee.external) {
+                    results += walk(rest, owner, reply.state).ifEmpty { if (silentOutcomes) listOf(Outcome(reply.state, emptyList(), emptyList(), owner)) else emptyList() }
+                }
+                return@forEach
+            }
             val replied = reply.state.add(
                 SequenceMessage(reply.emitter, owner, text, true, refs = eventRefs(reply.events.ifEmpty { reply.responses }))
             )
@@ -459,16 +757,19 @@ class ZflSequencePaths(
                 if (spent(results.size)) return@forEach
                 val signal = handler.signal
                 val action = handler.action
-                if (signal != null) {
+                if (signal != null && signal.noop && conditions) {
+                    results += noopExit(replied, owner, null, signal.noopReason, handler.line)
+                } else if (signal != null) {
                     var next = replied
                     val outcome = signal.outcome
                     if (several && outcome != null && next.choices.isNotEmpty()) {
                         next = next.copy(choices = next.choices.dropLast(1) + next.choices.last().copy(label = outcome))
                     }
+                    val failure = signal.options.containsKey("failure")
                     results += if (signal.response && !signal.emits) {
-                        Outcome(next, emptyList(), signal.events, owner, outcome)
+                        Outcome(next, emptyList(), signal.events, owner, outcome, failure)
                     } else {
-                        Outcome(next, signal.events, emptyList(), owner, outcome)
+                        Outcome(next, signal.events, emptyList(), owner, outcome, failure)
                     }
                 } else if (action != null) {
                     results += call(
@@ -482,6 +783,9 @@ class ZflSequencePaths(
         }
         return results
     }
+
+    private fun noopLabel(noop: ZflNoopStep): String =
+        listOfNotNull("noop", noop.condition?.let { "when ${it.text}" }, noop.reason?.let { "($it)" }).joinToString(" ")
 
     /** Emissions sharing an `@outcome` are one alternative; any other emission or response is its own. */
     private fun altSpecs(steps: List<ZflActionStep>): List<AltSpec> {

@@ -76,12 +76,12 @@ class ZflOutcomesExplorerTest {
     }
 
     @Test
-    fun aDeclaredRejectionEmitsItsEventsWhenTheBranchEmitsThem() {
+    fun aDeclaredRejectionEmitsItsEventsAndNoOtherBranchIsExplored() {
         val rejection = outcomes.replace("@failure(from: VOIDED, error: AlreadyVoided)", "@failure(from: VOIDED, error: AlreadyVoided, events: GatewayDown)")
         val start = explore(zfl, zdl = zdl(rejection, initial = "VOIDED"), enabled = setOf("E5")).starts.single()
-        // the GatewayDown branch emits it; the VoidAccepted branch is not the rejection's, so the run does nothing
+        // the GatewayDown branch emits it; the VoidAccepted branch is not what the ZDL declares for a VOIDED payment
         val rejected = start.steps.filter { "voidPayment rejected (AlreadyVoided)" in it.outcomes }
-        assertEquals(setOf(listOf("GatewayDown"), emptyList()), rejected.map { it.emits }.toSet())
+        assertEquals(setOf(listOf("GatewayDown")), rejected.map { it.emits }.toSet())
     }
 
     @Test
