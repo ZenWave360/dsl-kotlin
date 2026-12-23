@@ -151,6 +151,27 @@ $methods
     }
 
     @Test
+    fun anOutcomeWithNoFromHoldsOnlyWhereARowLeadsToItsTarget() {
+        // spec:dsl-kotlin/command-outcomes#co-r6: VOIDED comes from AUTHORIZED only, so the two are of different states
+        val apart = messages("""
+            @success(to: VOIDED, events: PaymentVoided)
+            @success(from: CAPTURE_FAILED, to: VOIDED, events: PaymentVoided)
+            @success(to: VOID_FAILED, events: PaymentVoided)
+            @transition(from: AUTHORIZED, to: VOIDED)
+            @transition(from: CAPTURE_FAILED, to: VOID_FAILED)
+            voidPayment(id) Payment withEvents PaymentVoided
+        """)
+        assertEquals(listOf("voidPayment: @success from CAPTURE_FAILED to VOIDED is not a pair of its @transition."), apart)
+        val same = messages("""
+            @success(to: VOIDED, events: PaymentVoided)
+            @success(from: AUTHORIZED, to: VOIDED, events: PaymentVoided)
+            @transition(from: AUTHORIZED, to: VOIDED)
+            voidPayment(id) Payment withEvents PaymentVoided
+        """)
+        assertEquals(listOf("voidPayment: two outcomes with the same from, to and events."), same)
+    }
+
+    @Test
     fun aTargetThatAnotherRowLeavesNeedsAnOutcomeToo() {
         // spec:dsl-kotlin/command-outcomes#co-r6: rows do not chain, so VOIDED is where a call ends
         val found = messages("""

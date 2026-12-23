@@ -5,7 +5,7 @@ import kotlinx.serialization.Serializable
 
 /**
  * One `@success` or `@failure` of a service method or aggregate command (spec:dsl-kotlin/command-outcomes#co-r4).
- * [from] null holds for every `from` of the method's `@transition` rows; [to] null leaves the state unchanged.
+ * [from] null holds where a `@transition` row of the method leads to its [to], everywhere without one; [to] null leaves the state unchanged.
  */
 @Serializable
 data class ZdlCommandOutcome(
@@ -120,10 +120,11 @@ object ZdlCommandOutcomes {
         errors.filter { e -> outcomes.none { !it.success && it.error == e } }.forEach { found += methodPath to "$name: error $it has no outcome." }
 
         outcomes.forEachIndexed { i, o ->
-            // overlapping `from` (an omitted one holds for every state), same `to` and events: two branches no run can tell apart;
+            // overlapping `from` (an omitted one is of the states whose row leads to the `to`, or of every state without it), same `to` and events: two branches no run can tell apart;
             // rejections (no `to`) are told apart by their error
             fun overlaps(a: List<String>?, b: List<String>?) = a == null || b == null || a.any { it in b }
-            val same = outcomes.subList(0, i).any { overlaps(it.from, o.from) && it.to == o.to && it.events.toSet() == o.events.toSet() && (o.to != null || it.error == o.error) }
+            fun statesOf(o: ZdlCommandOutcome) = o.from ?: o.to?.let { to -> rows.filter { to in it.to }.flatMap { it.from.ifEmpty { listOf("") } } }
+            val same = outcomes.subList(0, i).any { overlaps(statesOf(it), statesOf(o)) && it.to == o.to && it.events.toSet() == o.events.toSet() && (o.to != null || it.error == o.error) }
             if (same) found += o.path to "$name: two outcomes with the same from, to and events."
         }
         return found.distinct()
