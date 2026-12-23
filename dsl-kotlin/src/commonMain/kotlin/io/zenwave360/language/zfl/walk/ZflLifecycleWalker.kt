@@ -41,6 +41,9 @@ import io.zenwave360.language.zfl.semantic.ZflTimer
  * The paths that differ only in the turns of their cycles are one variant (spec:flows/eventflow#ef-r27), told by the id and the title the
  * diagrams give it. Each path is walked, up to its own bound, and the variant fails when any of them does.
  *
+ * The events of an `emits A, B` line are a variant each, as the diagrams draw them, but the command emits them together: each of the
+ * variants does what the whole line does (spec:dsl-kotlin/flow-explorer#fx-s4).
+ *
  * `noop` exits and state conditions are honoured (spec:dsl-kotlin/flow-explorer#fx-r15): a walk where a condition cannot be what
  * its commands did is not one, and is left out. So a timer that finds its `noop` condition holding changes and triggers nothing,
  * and a variant that a timer turns into a `noop` is not walked with that firing. A variant with no walk cannot happen. A rule, or
@@ -349,7 +352,7 @@ class ZflLifecycleWalker(
         private val runner = ZflSequencePaths(flow, maxCommandVisits, silentOutcomes = true, conditions = true, linesAfterAsyncCall = true, answersOf = lifecycles::answers)
         /** The same, with the outcomes where a command called does nothing: what a timer or a policy the variant does not follow may do. */
         private val answering = ZflSequencePaths(flow, maxCommandVisits, silentOutcomes = true, conditions = true, linesAfterAsyncCall = true, mayStaySilent = { lifecycles.transitions(it) != null }, answersOf = lifecycles::answers)
-        private val commands = CommandSteps(Semantics(), flow, lifecycles, traced = true)
+        private val commands = CommandSteps(Semantics(), flow, lifecycles, traced = true, linesSplit = true)
 
         private var actions = 0
         private fun action(outcome: SequenceRunOutcome) = Action(actions++, outcome, commands.Plan(outcome))

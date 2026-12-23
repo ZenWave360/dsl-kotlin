@@ -262,4 +262,85 @@ class ZflOneTransitionPerCallTest {
         assertEquals(expected, ExplorerFixtures.explore(zfl, zdl = zdl).starts.single().ends("Payment"))
         assertEquals(expected, walk(zfl, zdl).ends("Payment"))
     }
+
+    private fun lineZdl(initial: String, outcomes: String, rows: String = "@transition(from: [A, B], to: [XDONE, YDONE, ZDONE])") = """
+        @aggregate
+        @lifecycle(field: status, initial: $initial)
+        entity Order { orderId String required unique  status OrderStatus }
+        enum OrderStatus { A, B, XDONE, YDONE, ZDONE, SHIPPED, PAID, FAILED, VOID_FAILED }
+        input OrderInput { orderId String }
+        service OrderService for (Order) {
+            $outcomes
+            $rows
+            act(OrderInput) Order withEvents [E1 | E2]
+        }
+        event E1 { orderId String }
+        event E2 { orderId String }
+    """
+
+    /** With [relayed], another command calls act and ends with what it emits. */
+    private fun lineFlow(emits: String, relayed: Boolean) = """
+        systems { Shop { service OrderService { commands: act } } }
+        flow LineFlow {
+            view LineView by Order.orderId { Order }
+            start Made { orderId String }
+            ${if (relayed) "when Made do outer { call act }\n            do act {" else "when Made do act {"}
+                service Shop.OrderService
+                emits $emits
+            }
+            end { ${emits.split(", ").joinToString("\n") { "end$it: $it" }} }
+        }
+    """
+
+    /** The states of the order at rest, the same in the explorer and in the walk, whose variants have one event of the line each; with the E5 of the explorer. */
+    private fun line(emits: String, zdl: String): Pair<Set<String>, List<String>> =
+        listOf(false, true).map { line(emits, zdl, relayed = it) }.distinct().single()
+
+    private fun line(emits: String, zdl: String, relayed: Boolean): Pair<Set<String>, List<String>> {
+        val events = emits.split(", ")
+        val start = ExplorerFixtures.explore(lineFlow(emits, relayed), zdl = zdl, enabled = setOf("E5")).starts.single()
+        val found = start.findings.map { it.message }
+        val states = start.atRest.map { it.members.getValue("Order") }.toSet()
+        // the events of one line are emitted together, or none is (spec:dsl-kotlin/flow-explorer#fx-s4)
+        assertEquals(setOf(if (found.isEmpty()) events.toSet() else emptySet()), start.atRest.map { it.ends.toSet() }.toSet(), emits)
+        val walk = walk(lineFlow(emits, relayed), zdl)
+        assertEquals(events.flatMap { event -> states.map { event to it } }.toSet<Pair<String?, String>>(), walk.ends("Order"), "walk of $emits")
+        assertEquals(found.isEmpty(), walk.findings.none { it.check == ZflWalkCheck.COMMAND_IN_WRONG_STATE }, "${walk.findings.map { it.detail }}")
+        return states to found
+    }
+
+    @Test
+    fun theEventsOfOneLineAreEmittedTogetherWhereEachHasAnOutcome() {
+        fun refused(state: String, events: String, from: String) = setOf(state) to listOf("act reached while Order is $state, where it cannot emit $events: only from $from")
+        val first = "@success(from: A, to: XDONE, events: E1)"
+        val both = "$first\n@success(from: A, to: YDONE, events: E2)"
+        listOf("E1, E2", "E2, E1").forEach { emits ->
+            assertEquals(refused("B", emits, "A"), line(emits, lineZdl("B", both)))
+            // the call takes one row and one target: that of either outcome, and no other of the row
+            assertEquals(setOf("XDONE", "YDONE") to emptyList(), line(emits, lineZdl("A", both)))
+            // E1 of A and E2 of B: no state emits the two
+            val each = "$first\n@success(from: B, to: YDONE, events: E2)"
+            assertEquals(refused("A", "E2", "B"), line(emits, lineZdl("A", each)))
+            assertEquals(refused("B", "E1", "A"), line(emits, lineZdl("B", each)))
+            // no outcome holds E2: it follows E1
+            assertEquals(refused("B", "E1", "A"), line(emits, lineZdl("B", first)))
+            assertEquals(setOf("XDONE") to emptyList(), line(emits, lineZdl("A", first)))
+            // one outcome holds the two
+            val together = "@success(from: A, to: XDONE, events: [E1, E2])"
+            assertEquals(refused("B", emits, "A"), line(emits, lineZdl("B", together)))
+            assertEquals(setOf("XDONE") to emptyList(), line(emits, lineZdl("A", together)))
+            // no outcome at all picks as before
+            assertEquals(setOf("XDONE", "YDONE", "ZDONE") to emptyList(), line(emits, lineZdl("A", "")))
+        }
+    }
+
+    @Test
+    fun aStateOnlyAnotherRowLeadsToDoesNotHideTheOneAnotherEventNames() {
+        // spec:dsl-kotlin/flow-explorer#fx-r7
+        val rows = "@transition(from: A, to: XDONE)\n@transition(from: B, to: SHIPPED)"
+        listOf("Paid, Shipped", "Shipped, Paid", "Paid").forEach { assertEquals(setOf("PAID") to emptyList(), line(it, lineZdl("A", "", rows)), it) }
+        assertEquals(setOf("XDONE") to emptyList(), line("Shipped", lineZdl("A", "", rows)))
+        // PaymentVoidFailed is VOID_FAILED, of the other row, and not FAILED
+        assertEquals(setOf("XDONE") to emptyList(), line("PaymentVoidFailed", lineZdl("A", "", rows.replace("SHIPPED", "VOID_FAILED"))))
+    }
 }
