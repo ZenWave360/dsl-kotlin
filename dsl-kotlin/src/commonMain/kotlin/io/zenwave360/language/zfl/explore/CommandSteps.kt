@@ -46,9 +46,12 @@ internal class CommandSteps(
 
     /**
      * What a run did to its [member], by index: the instances as it found and as it left them, the rows it took, one after another, the
-     * instances with a row to take ([applied]), and the ones, with their state, outside every `from` with nothing declared ([outside]).
+     * instances with a row to take ([applied]), and the ones, with their state, where it can do nothing and nothing is declared ([outside]):
+     * they are outside every `from`, or, when there is a [refusal], in a state where it cannot emit what the flow says.
      */
-    class Ran(val member: Int, val before: List<String>, val after: List<String>, val taken: List<List<Taken>>, val applied: Set<Int>, val outside: Map<Int, String>)
+    class Ran(
+        val member: Int, val before: List<String>, val after: List<String>, val taken: List<List<Taken>>, val applied: Set<Int>, val outside: Map<Int, String>, val refusal: String? = null,
+    )
 
     private val commandLines: Map<String, Int> by lazy { flow.commands.asReversed().associate { it.name to (it.occurrences.firstOrNull()?.sourceRef?.line ?: it.sourceRef.line) } }
 
@@ -109,7 +112,7 @@ internal class CommandSteps(
         val muted: Set<Int> = emptySet(),
         /** For each run that found a state its method declares rejections for, by its place, that state and the rejection, how well the branch is what it declares. */
         val declared: Map<String, DeclaredAnswer> = emptyMap(),
-        /** For each run of a method that declares failures, by its place, the state it found and the [choices] in it, whether the method can answer there what the branch says. */
+        /** For each run of a method that says where a failure or an event is possible, by its place, the state it found and the [choices] in it, whether the method can answer or emit there what the branch says. */
         val possible: Map<String, Boolean> = emptyMap(),
         /** The rows taken, with the run that took each. */
         val rows: List<Pair<Int, String>> = emptyList(),
@@ -161,7 +164,7 @@ internal class CommandSteps(
             initial.copy(
                 members = initial.members.toMutableList().also { it[index] = to.instances }, assumed = initial.assumed + to.assumptions, pause = to.pending?.let { Pause(op, owner, index, it) },
                 rows = initial.rows + to.rows.map { owner to it }, possible = possible, changes = initial.changes + changesOf(owner, index, to.moves),
-                trail = if (ran == null) initial.trail else initial.trail + (owner to Ran(index, ran.before, to.instances, ran.taken + listOf(to.taken), ran.applied, ran.outside)),
+                trail = if (ran == null) initial.trail else initial.trail + (owner to Ran(index, ran.before, to.instances, ran.taken + listOf(to.taken), ran.applied, ran.outside, ran.refusal)),
             )
         }
     }
@@ -197,7 +200,7 @@ internal class CommandSteps(
         val members = branch.members.toMutableList()
         (before + now).groupBy { it.member }.forEach { (member, changes) -> members[member] = setBack(members[member], changes) }
         val trail = if (!traced) branch.trail else branch.trail.mapValues { (index, ran) ->
-            if (index == run || !isOwn(index, run, option)) ran else Ran(ran.member, members[ran.member], members[ran.member], emptyList(), emptySet(), ran.outside)
+            if (index == run || !isOwn(index, run, option)) ran else Ran(ran.member, members[ran.member], members[ran.member], emptyList(), emptySet(), ran.outside, ran.refusal)
         }
         return branch.copy(members = members, before = keptBefore, changes = kept, trail = trail)
     }
@@ -274,8 +277,8 @@ internal class CommandSteps(
 
     /**
      * The [branches] of a step, by outcome, without the ones where a command does not do what its ZDL declares for the state it
-     * found, when another does (spec:dsl-kotlin/command-outcomes#co-r10), and without the ones where it answers a failure that is not
-     * possible in that state, when it has another answer there with the same [choices] (spec:dsl-kotlin/command-outcomes#co-r9).
+     * found, when another does (spec:dsl-kotlin/command-outcomes#co-r10), and without the ones where it answers a failure, or emits an event, that is
+     * not possible in that state, when it has another answer there with the same [choices] (spec:dsl-kotlin/command-outcomes#co-r9).
      */
     fun <T> asDeclared(branches: List<Pair<T, Branch>>): List<Pair<T, Branch>> =
         branches.flatMap { it.second.declared.keys }.distinct().fold(possible(branches)) { left, place ->
@@ -375,14 +378,16 @@ internal class CommandSteps(
     private fun applyRun(branch: Branch, option: SequenceRunOutcome, runIndex: Int, op: Int, line: Int?): List<Branch> {
         val (member, transitions) = lifecycles.transitions(option.runs[runIndex].command) ?: return listOf(branch)
         val possible = indexOf[member.member.aggregate]?.let { possibleAt(branch, it, option, runIndex, transitions, emptyList(), member.member.many) }
-        val made = applyRows(branch, option, runIndex, op, line, member, transitions)
-        // a command that does nothing answers nothing
-        return if (possible == null) made else made.map { if (runIndex in it.silent) it else it.copy(possible = it.possible + possible) }
+        val emission = emissionOf(option, runIndex, transitions)
+        val refused = possible?.second == false && branch.members[indexOf.getValue(member.member.aggregate)].let { if (member.member.many) it + NONE else it }.any(emission::refusedAt)
+        val made = applyRows(branch, option, runIndex, op, line, member, transitions, emission)
+        // a command that does nothing answers nothing, unless that is for what the flow says it emits: another branch of the flow takes its place
+        return if (possible == null) made else made.map { if (runIndex in it.silent && !refused) it else it.copy(possible = it.possible + possible) }
     }
 
-    /** The entry of [Branch.possible] for the run [run], which took the rows [used] before; null when its method declares no failure with a name. */
+    /** The entry of [Branch.possible] for the run [run], which took the rows [used] before; null when no outcome of its method says where an answer is possible. */
     private fun possibleAt(branch: Branch, index: Int, option: SequenceRunOutcome, run: Int, transitions: List<ZdlTransition>, used: List<String>, many: Boolean): Pair<String, Boolean>? {
-        if (transitions.first().outcomes.none { !it.success && (it.error != null || it.events.isNotEmpty()) }) return null
+        if (transitions.first().outcomes.none { !it.success && it.error != null || it.events.isNotEmpty() }) return null
         val states = branch.states(index)
         val found = if (many && used.isEmpty() && transitions.any { it.creating }) states + NONE else states
         return "${answers.place(option, run)} in ${states.sorted()} ${choices(option, run)}" to canAnswer(option, run, found, transitions, used)
@@ -407,22 +412,73 @@ internal class CommandSteps(
     /**
      * Whether the run [index] can answer what it does on a member in [states]: a failure whose `@failure`s all have a `from` needs one that
      * holds a state, or one its rows go through on their way to another row (spec:dsl-kotlin/command-outcomes#co-r9). One with no `@failure` can
-     * be answered anywhere. The events a run emits decide by themselves.
+     * be answered anywhere. The events a run emits decide by themselves ([Emission]).
      */
     private fun canAnswer(option: SequenceRunOutcome, index: Int, states: List<String>, transitions: List<ZdlTransition>, used: List<String>): Boolean {
         val run = option.runs[index]
+        if (used.isEmpty()) emissionOf(option, index, transitions).let { emission -> if (emission.declared) return states.none(emission::refusedAt) || states.any(emission::runsAt) }
         val known = lifecycles.answers(run.command) ?: return true
         if (run.events.isNotEmpty() || run.responses.any { known.kindOf(it) == ZdlAnswerKind.SUCCESS }) return true
         val names = known.failuresNamed(run.responses)
         if (names.isEmpty()) return true
-        fun through(at: String, used: List<String>): Set<String> = rowsAt(transitions, at, used).flatMap { row ->
-            row.to.filter { it != at && rowsAt(transitions, it, used + row.path).isNotEmpty() }.flatMap { through(it, used + row.path) }
-        }.toSet() + at
-        val reached = states.flatMap { through(it, used) }.toSet()
+        val reached = states.flatMap { through(transitions, it, used) }.toSet()
         return names.any { name ->
             val declared = transitions.first().outcomes.filter { it.isNamed(setOf(name)) }
             declared.isEmpty() || unheard(option, index, declared, setOf(name)).any { it.from == null || it.from.any(reached::contains) }
         }
+    }
+
+    /** The state [at] and, when rows chain, the ones that a command which took the rows [used] goes through from there on its way to another row. */
+    private fun through(transitions: List<ZdlTransition>, at: String, used: List<String>): Set<String> =
+        if (semantics.rowChaining == RowChaining.ALTERNATIVES) setOf(at)
+        else rowsAt(transitions, at, used).flatMap { row ->
+            row.to.filter { it != at && rowsAt(transitions, it, used + row.path).isNotEmpty() }.flatMap { through(transitions, it, used + row.path) }
+        }.toSet() + at
+
+    /**
+     * Where a run can emit what the flow says it does (spec:dsl-kotlin/command-outcomes#co-r9). [ways] are the events, several lists when the run
+     * does not say which, each with the outcomes that hold them; one with none, or with an outcome that has no `from`, is possible everywhere.
+     */
+    private inner class Emission(private val transitions: List<ZdlTransition>, private val ways: List<Pair<List<String>, List<ZdlCommandOutcome>>>) {
+        /** Whether an outcome says where the events are emitted. */
+        val declared = ways.isNotEmpty() && ways.all { it.second.isNotEmpty() }
+        private val bound = declared && ways.all { (_, holders) -> holders.none { it.from == null } }
+        private val states = mutableMapOf<String, Boolean>()
+
+        /** Whether a row leaves [state] and none of the outcomes with the events is of it. */
+        fun refusedAt(state: String): Boolean = bound && states.getOrPut(state) {
+            rowsAt(transitions, state, emptyList()).isNotEmpty() && through(transitions, state, emptyList()).let { reached -> ways.none { (_, holders) -> holders.any { it.from.orEmpty().any(reached::contains) } } }
+        }
+
+        /** Whether a row leaves [state] and the events may be emitted there. */
+        fun runsAt(state: String): Boolean = rowsAt(transitions, state, emptyList()).isNotEmpty() && !refusedAt(state)
+
+        val events: String get() = ways.joinToString(" or ") { (events, _) -> events.joinToString(", ") }
+        val from: String get() = ways.flatMap { (_, holders) -> holders.flatMap { it.from.orEmpty() } }.distinct().joinToString(", ")
+    }
+
+    private fun emissionOf(option: SequenceRunOutcome, index: Int, transitions: List<ZdlTransition>): Emission =
+        Emission(transitions, emitted(option, index).map { events -> events to if (events.isEmpty()) emptyList() else transitions.first().outcomes.filter { it.events.containsAll(events) } })
+
+    /**
+     * The events that the flow says the run [index] emits: its own, else the ones of its ZDL that it answers or that no `on` hears. The run
+     * of a call that did nothing does not say what nobody heard: each event that could be is one of the lists.
+     */
+    private fun emitted(option: SequenceRunOutcome, index: Int): List<List<String>> {
+        val run = option.runs[index]
+        if (run.events.isNotEmpty()) return listOf(run.events)
+        val known = lifecycles.answers(run.command) ?: return emptyList()
+        if (run.responses.isNotEmpty()) {
+            val (successes, others) = run.responses.partition { known.kindOf(it) == ZdlAnswerKind.SUCCESS }
+            val events = if (successes.isNotEmpty()) successes.filter { it in known.events } else others.filter { it in known.failureEvents }
+            return listOf(events).filter { it.isNotEmpty() }
+        }
+        if (run.unheard.isNotEmpty()) return listOf(run.unheard.filter { it in known.events }).filter { it.isNotEmpty() }
+        if (option.marks.none { it is SequenceAnswer && it.callee == index && it.silent }) return emptyList()
+        val caller = option.callers.getOrNull(index) ?: return emptyList()
+        val answered = if (run.command !in lifecycles.external) flow.commands.firstOrNull { it.name == run.command }?.responses.orEmpty()
+        else callSteps(option.runs[caller].command).filter { it.action == run.command }.flatMap { call -> call.handlers.map { it.endOutcome } }
+        return known.unansweredSuccesses(answered)
     }
 
     /**
@@ -441,7 +497,7 @@ internal class CommandSteps(
     private fun rowsAt(transitions: List<ZdlTransition>, at: String, used: List<String>) =
         transitions.filter { it.path !in used && if (it.creating) at == NONE && used.isEmpty() else at in it.from }
 
-    private fun applyRows(branch: Branch, option: SequenceRunOutcome, runIndex: Int, op: Int, line: Int?, member: Tracked, transitions: List<ZdlTransition>): List<Branch> {
+    private fun applyRows(branch: Branch, option: SequenceRunOutcome, runIndex: Int, op: Int, line: Int?, member: Tracked, transitions: List<ZdlTransition>, emission: Emission): List<Branch> {
         val run = option.runs[runIndex]
         val index = indexOf[member.member.aggregate] ?: return listOf(branch)
         val name = member.member.aggregate
@@ -456,17 +512,18 @@ internal class CommandSteps(
             return done.copy(
                 assumed = branch.assumed + assumption, silent = if (silent) branch.silent + runIndex else branch.silent, found = branch.found + listOfNotNull(found),
                 pause = pending?.let { Pause(op, runIndex, index, it) }, rows = branch.rows + rows.map { runIndex to it },
-                trail = if (!traced) done.trail else done.trail + (runIndex to Ran(index, if (silent) done.members[index] else current, if (silent) done.members[index] else state, listOf(taken), applied, outside)),
+                trail = if (!traced) done.trail else done.trail + (runIndex to Ran(index, if (silent) done.members[index] else current, if (silent) done.members[index] else state, listOf(taken), applied, outside,
+                    if (outside.isNotEmpty() && (if (member.member.many) outside.values + NONE else outside.values).any(emission::refusedAt)) "it emits ${emission.events} only from ${emission.from}" else null)),
             )
         }
         val answer = answerOf(option, runIndex, transitions)
         // a command that answers a failure does what its `@failure` says (spec:dsl-kotlin/zfl-language#zfl-x8)
         // where one of its rows applies; elsewhere it does what its ZDL declares, as any other
-        if (answer.failures != null && transitions.any { row -> if (row.creating) member.member.many || current.single() == NONE else current.any { it in row.from } }) {
+        if (answer.failures != null && (if (member.member.many) current + NONE else current).any(emission::runsAt)) {
             fun after(state: String) = failureTargets(state, answer.failures, transitions, emptyList(), run.command)
-            val failed = current.map { state -> if (transitions.none { applicable(it, state, allowOverwrite = false) }) null else after(state) }
+            val failed = current.map { state -> if (emission.runsAt(state)) after(state) else null }
             // a `[]` member: a failure with a `to` that a creating row has adds the instance in that state, any other adds none
-            val (none, created) = (if (member.member.many && transitions.any { it.creating }) after(NONE) else emptyList()).partition { it.state == NONE }
+            val (none, created) = (if (member.member.many && emission.runsAt(NONE)) after(NONE) else emptyList()).partition { it.state == NONE }
             val ways = (if (created.isEmpty()) emptyList() else combine(current, created, failed)) + if (created.isEmpty() || none.isNotEmpty()) combine(current, null, failed) else emptyList()
             val unchanged = if ((created.isEmpty() || none.isNotEmpty()) && failed.all { it == null }) listOf(with(current, emptyList())) else emptyList()
             return ways.map { with(it.instances, it.assumptions, pending = it.pending, rows = it.rows, moves = it.moves, taken = it.taken, applied = it.applied) } + unchanged
@@ -490,28 +547,32 @@ internal class CommandSteps(
                 ),
             )
         }
-        fun outside(state: String, rows: List<ZdlTransition>): ZflStepFinding =
-            if (state == NONE && rows.none { it.creating }) ZflStepFinding(ZflExplorationChecks.E8, "${run.trigger ?: "a call"} runs ${run.command}, which leaves only ${rows.flatMap { it.from }.distinct().joinToString(", ")}, on $name that does not exist yet", line, name,
+        /** The finding of a run that does nothing in [state]: where it cannot emit what the flow says ([refused]), or outside every `from` of its [rows]. */
+        fun outside(state: String, rows: List<ZdlTransition>, refused: Boolean): ZflStepFinding =
+            if (refused) ZflStepFinding(ZflExplorationChecks.E5, "${run.command} reached while $name is $state, where it cannot emit ${emission.events}: only from ${emission.from}", line, name,
+                ZflStoryParts("${run.command} runs while $name is $state, where it cannot emit ${emission.events}", "$name in one of ${emission.from}"))
+            else if (state == NONE && rows.none { it.creating }) ZflStepFinding(ZflExplorationChecks.E8, "${run.trigger ?: "a call"} runs ${run.command}, which leaves only ${rows.flatMap { it.from }.distinct().joinToString(", ")}, on $name that does not exist yet", line, name,
                 ZflStoryParts("${run.trigger ?: "a call"} runs ${run.command} on $name before it exists", "$name created first: ${run.command} leaves only ${rows.flatMap { it.from }.distinct().joinToString(", ")}"))
             else ZflStepFinding(ZflExplorationChecks.E5, "${run.command} reached while $name is $state, outside every from: ${rows.flatMap { if (it.creating) listOf(NONE) else it.from }.distinct().joinToString(", ")}", line, name,
                 ZflStoryParts("${run.command} runs while $name is $state", "$name in one of ${rows.flatMap { if (it.creating) listOf(NONE) else it.from }.distinct().joinToString(", ")}"))
 
         if (!member.member.many) {
             val state = current.single()
-            val targets = targetsFor(state, rows, answering, member, name, allowOverwrite = true)
+            val refused = emission.refusedAt(state)
+            val targets = if (refused) null else targetsFor(state, rows, answering, member, name, allowOverwrite = true)
             if (targets == null) {
                 declaredRejections(state, transitions.first().outcomes).takeIf { it.isNotEmpty() && semantics.outsideFromSyntax == OutsideFromSyntax.OUTCOMES }
                     ?.let { rejections -> return rejections.flatMap { rejected(listOf(it), "$name in $state") } }
                 val creatingOnly = transitions.all { it.creating }
-                val label = if (creatingOnly) "createWhenExists" else "outsideFrom"
-                return listOf(with(current, listOf("$label: ${run.command} on $name in $state; no state change, no event"), silent = true, found = if (creatingOnly) null else outside(state, transitions), outside = mapOf(0 to state)))
+                val label = if (creatingOnly && !refused) "createWhenExists" else "outsideFrom"
+                return listOf(with(current, listOf("$label: ${run.command} on $name in $state; no state change, no event"), silent = true, found = if (creatingOnly && !refused) null else outside(state, transitions, refused), outside = mapOf(0 to state)))
             }
             return targets.map { with(listOf(it.state), listOfNotNull(it.assumption, it.outcome?.let { o -> OUTCOME_NOTE + o }), pending = it.used, rows = it.rows, taken = listOf(Taken(state, it.state, it.guess)), applied = setOf(0)) }
         }
 
         // a `[]` member: a creating row adds an instance, any other applies to every instance in one of its `from` states
-        val created = if (transitions.any { it.creating }) targetsFor(NONE, rows, answering, member, name, allowOverwrite = false) else null
-        val moved = current.map { targetsFor(it, rows, answering, member, name, allowOverwrite = false) }
+        val created = if (transitions.any { it.creating } && !emission.refusedAt(NONE)) targetsFor(NONE, rows, answering, member, name, allowOverwrite = false) else null
+        val moved = current.map { if (emission.refusedAt(it)) null else targetsFor(it, rows, answering, member, name, allowOverwrite = false) }
         if (created == null && moved.all { it == null }) {
             val states = branch.states(index)
             val where = states.sorted().joinToString(", ").ifEmpty { NONE }
@@ -520,11 +581,11 @@ internal class CommandSteps(
             if (states.isNotEmpty() && rejections.none { it.isEmpty() } && semantics.outsideFromSyntax == OutsideFromSyntax.OUTCOMES) {
                 return rejections.fold(listOf(emptyList<ZdlCommandOutcome>())) { ways, declared -> ways.flatMap { way -> declared.map { way + it } } }.flatMap { rejected(it, "a $name in $where") }
             }
-            return listOf(with(current, listOf("outsideFrom: ${run.command} on a $name in $where; no state change, no event"), silent = true, found = outside(if (states.isEmpty()) NONE else where, transitions),
+            return listOf(with(current, listOf("outsideFrom: ${run.command} on a $name in $where; no state change, no event"), silent = true, found = outside(if (states.isEmpty()) NONE else where, transitions, (states + NONE).any(emission::refusedAt)),
                 outside = outside(moved).ifEmpty { mapOf(-1 to NONE) }))
         }
         return combine(current, created, moved).map {
-            with(it.instances, it.assumptions, pending = it.pending, rows = it.rows, moves = it.moves, taken = it.taken, applied = it.applied, outside = if (created == null) outside(moved) else emptyMap())
+            with(it.instances, it.assumptions, pending = it.pending, rows = it.rows, moves = it.moves, taken = it.taken, applied = it.applied, outside = if (created == null) outside(moved).filterValues { !emission.refusedAt(it) } else emptyMap())
         }
     }
 

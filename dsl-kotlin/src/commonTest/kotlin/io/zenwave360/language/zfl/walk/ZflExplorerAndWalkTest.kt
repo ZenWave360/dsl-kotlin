@@ -220,6 +220,8 @@ class ZflExplorerAndWalkTest {
         "failure events" to "@transition(from: HELD, to: [SOLD, LOST])\n@success(to: SOLD, events: Sold)\n@failure(to: LOST, events: Missed)",
         "failure events with no success" to "@transition(from: HELD, to: [SOLD, LOST])\n@failure(to: LOST, events: Missed)",
         "failure events of a chain" to "@transition(from: HELD, to: WAITING)\n@transition(from: WAITING, to: [SOLD, LOST])\n@success(to: SOLD, events: Sold)\n@failure(from: WAITING, to: LOST, events: Missed)",
+        "an event of each state" to "@transition(from: [HELD, GONE], to: [SOLD, LOST])\n@success(from: HELD, to: SOLD, events: Sold)\n@success(from: GONE, to: LOST, events: Missed)",
+        "a success and a failure of other states" to "@transition(from: [HELD, GONE], to: [SOLD, LOST])\n@success(from: GONE, to: SOLD, events: Sold)\n@failure(from: HELD, to: LOST, events: Missed)",
         "a failure event that changes nothing" to "@transition(from: HELD, to: SOLD)\n@success(to: SOLD, events: Sold)\n@failure(events: Missed)",
     )
     private val missedCalls = listOf(
@@ -350,6 +352,11 @@ class ZflExplorerAndWalkTest {
         fun cases(rows: Collection<String>, signature: String, lines: List<String>) = rows.flatMap { row -> lines.map { Triple("PLACED", stockZdl("HELD", row).replace("Item | Denied | Closed withEvents Sold", signature), it) } }
         listOf("" to "Stock.ItemService.sell", "response Sold\nresponse Missed" to "sell").forEach { (sell, name) ->
             agree(cases(missed.values, missing, missedCalls.map { it.replace("CALL", "call $name") })) { flow(it, sell) }
+            agree(cases(missed.values, missing, missedCalls.map { it.replace("CALL", "call $name") }).map { (order, stock, lines) -> Triple(order, stock.replace("initial: HELD", "initial: GONE"), lines) }) { flow(it, sell) }
+            // one item HELD and one GONE
+            agree(cases(missed.values, missing, missedCalls.many().map { it.replace("CALL", "call $name") })) {
+                flow(it, sell, first = "when Go do first { service Orders.OrderService\ncall hold\ncall lose\nemits Main }", event = "Main", item = "Item[]")
+            }
         }
         listOf("" to "Stock.ItemService.sell", typed.joinToString("\n") { "response $it" } to "sell").forEach { (sell, name) ->
             listOf("Item" to typedCalls, "Item[]" to typedCalls.many()).forEach { (item, lines) -> agree(cases(creating.values, union, lines.map { it.replace("CALL", "call $name") })) { flow(it, sell, item = item) } }
