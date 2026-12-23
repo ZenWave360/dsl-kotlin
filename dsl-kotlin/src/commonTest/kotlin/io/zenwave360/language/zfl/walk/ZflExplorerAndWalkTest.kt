@@ -307,8 +307,8 @@ class ZflExplorerAndWalkTest {
                 listOfNotNull(forms("$kind\n  $relay", stock, typed, relaying) { name, sell -> relayed(name, sell, relay) }) + listOf("Stock.ItemService.sell" to "", "sell" to declares).mapNotNull { (name, sell) ->
                     val zfl = relayed(name, sell, relay)
                     val explored = ZflFlowExplorer(enabled = emptySet()).explore(parse(zfl), listOf("Orders" to relaying, "Stock" to stock).associate { (system, zdl) -> system to ZdlParser().parseModel(zdl) }).starts.single()
-                    // Closed has no `@failure`, so sell may always answer it; Denied too, unless its `from` leaves HELD out
-                    val fails = "Closed" in relay || "from: LOST" !in stock && "from: SOLD, error" !in stock
+                    // Closed has no `@failure`, so sell may always answer it; Denied too, unless its `from` leaves HELD out, also when another row leads to it: a call takes one
+                    val fails = "Closed" in relay || "from: LOST" !in stock && "from: SOLD, error" !in stock && "from: WAITING, to: LOST" !in stock
                     assertEquals(fails, explored.atRest.any { "Failed" in it.ends }, "$kind $name\n  $relay")
                     difference("$kind $name\n  $relay", zfl, mapOf("Orders" to relaying, "Stock" to stock))
                 }

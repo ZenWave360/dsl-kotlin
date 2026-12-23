@@ -15,7 +15,8 @@ class ArcadiaNoopAcceptanceTest {
     fun theMigratedFlowHasNoStuckNorWrongEndAndCancelsNoFulfillmentThatDoesNotExist() {
         val loaded = load("arcadia/noop", "place-order-flow.experimental.zfl", arcadiaZdls)
         assertEquals(emptyList(), loaded.errors)
-        val exploration = explore(loaded)
+        // its payments model saves AUTHORIZATION_REQUESTED on the way, in the same call: the rows run in steps (spec:dsl-kotlin/flow-explorer#fx-g9)
+        val exploration = explore(loaded, Semantics(rowChaining = RowChaining.STEPS))
         val start = exploration.starts.single { it.start == "StartOrderCheckout" }
         assertEquals(emptyList(), start.incomplete)
         assertEquals(emptyList(), start.findings.filter { it.check == "E1" || it.check == "E3" }.map(::describe))

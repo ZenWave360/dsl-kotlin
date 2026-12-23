@@ -270,6 +270,9 @@ class ZflFlowExplorerTest {
         }
     """
 
+    /** Rows run one after another only when asked for: a call takes one (spec:dsl-kotlin/flow-explorer#fx-g9). */
+    private val steps = Semantics(rowChaining = RowChaining.STEPS)
+
     private val chainZfl = """
         systems { Shop { service PaymentService { commands: reauthorizePayment, voidPayment } } }
         flow RetryFlow {
@@ -284,8 +287,8 @@ class ZflFlowExplorerTest {
     """
 
     @Test
-    fun rowsThatChainRunInSeparateStepsByDefaultAndTheEventsComeWithTheLastOne() {
-        val start = explore(chainZfl, zdl = chainZdl).starts.single()
+    fun rowsThatChainRunInSeparateStepsWhenAskedForAndTheEventsComeWithTheLastOne() {
+        val start = explore(chainZfl, steps, chainZdl).starts.single()
         assertEquals("AUTHORIZED", start.atRest.single().members["Payment"])
         val trace = start.traceTo(start.atRest.single().id)
         assertEquals(listOf(ZflStepKind.START, ZflStepKind.DELIVERY, ZflStepKind.CONTINUATION), trace.map { it.step.kind })
@@ -298,14 +301,15 @@ class ZflFlowExplorerTest {
         val between = start.state(trace[1].state)!!
         assertEquals(listOf("reauthorizePayment on Payment (REQUESTED)"), between.continuations)
         assertTrue(!between.atRest)
-        assertEquals(emptyMap(), explore(chainZfl, zdl = chainZdl).semantics)
+        assertEquals(mapOf("rowChaining" to "steps"), explore(chainZfl, steps, chainZdl).semantics)
     }
 
     @Test
-    fun alternativesRunOneRowPerRunAndChainedRunsAllInOneStep() {
-        val alternatives = explore(chainZfl, Semantics(rowChaining = RowChaining.ALTERNATIVES), chainZdl)
+    fun byDefaultACallTakesOneRowAndChainedRunsAllInOneStep() {
+        val alternatives = explore(chainZfl, zdl = chainZdl)
         assertEquals("REQUESTED", alternatives.starts.single().atRest.single().members["Payment"])
-        assertEquals(mapOf("rowChaining" to "alternatives"), alternatives.semantics)
+        assertTrue(alternatives.starts.single().steps.none { it.kind == ZflStepKind.CONTINUATION })
+        assertEquals(emptyMap(), alternatives.semantics)
         val chained = explore(chainZfl, Semantics(rowChaining = RowChaining.CHAINED), chainZdl)
         assertEquals("AUTHORIZED", chained.starts.single().atRest.single().members["Payment"])
         assertTrue(chained.starts.single().steps.none { it.kind == ZflStepKind.CONTINUATION })
@@ -327,7 +331,7 @@ class ZflFlowExplorerTest {
             }
             """,
         )
-        val start = explore(zfl, zdl = chainZdl, enabled = setOf("E5")).starts.single()
+        val start = explore(zfl, steps, chainZdl, enabled = setOf("E5")).starts.single()
         // the timer fires while the payment is in flight (REQUESTED), voids it, and the continuation finds it VOIDED
         val interleaved = start.steps.filter { it.kind == ZflStepKind.TIMER }.filter { start.state(it.from)!!.continuations.isNotEmpty() }
         assertTrue(interleaved.isNotEmpty())
@@ -341,7 +345,7 @@ class ZflFlowExplorerTest {
 
     @Test
     fun theGraphJsonCarriesTheContinuationStateAndEdge() {
-        val start = explore(chainZfl, zdl = chainZdl).starts.single()
+        val start = explore(chainZfl, steps, chainZdl).starts.single()
         val graph = Json.parseToJsonElement(start.graphJson("RetryFlow")).jsonObject
         val edges = graph["edges"]!!.jsonArray.map { it.jsonObject }
         assertTrue(edges.any { it["kind"]!!.jsonPrimitive.content == "continuation" && it["command"]!!.jsonPrimitive.content == "reauthorizePayment" })
@@ -355,7 +359,7 @@ class ZflFlowExplorerTest {
             "@transition(from: REQUESTED, to: AUTHORIZED)",
             "@transition(from: REQUESTED, to: FAILED)",
         )
-        val start = explore(chainZfl, zdl = zdl).starts.single()
+        val start = explore(chainZfl, steps, zdl).starts.single()
         // FAILED → REQUESTED → FAILED: each row runs once, the chain does not go round again
         assertEquals("FAILED", start.atRest.single().members["Payment"])
         assertEquals(1, start.steps.count { it.kind == ZflStepKind.CONTINUATION })

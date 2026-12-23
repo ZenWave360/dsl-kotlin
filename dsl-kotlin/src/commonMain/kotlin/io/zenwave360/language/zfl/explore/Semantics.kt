@@ -48,7 +48,8 @@ data class Semantics(
     val afterAsyncCall: AfterAsyncCall = AfterAsyncCall.UNREACHABLE,
     val emitsWithoutOutcome: EmitsWithoutOutcome = EmitsWithoutOutcome.ALTERNATIVES,
     val targetState: TargetState = TargetState.ROW_THEN_NAME,
-    val rowChaining: RowChaining = RowChaining.STEPS,
+    /** FX-G9: the rows of a method are alternatives, one per call; `steps` and `chained` run one after another, to compare. */
+    val rowChaining: RowChaining = RowChaining.ALTERNATIVES,
     val outsideFrom: OutsideFrom = OutsideFrom.SILENT,
     /** `outcomes`: a `@failure` with no `to` declares a rejection (spec:dsl-kotlin/command-outcomes#co-r10). */
     val outsideFromSyntax: OutsideFromSyntax = OutsideFromSyntax.OUTCOMES,

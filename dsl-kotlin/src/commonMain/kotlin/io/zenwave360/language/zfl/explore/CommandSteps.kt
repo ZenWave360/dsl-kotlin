@@ -721,7 +721,9 @@ internal class CommandSteps(
         state: String, rows: List<ZdlTransition>, transitions: List<ZdlTransition>, usedBefore: List<String>, run: SequenceRun, member: Tracked, name: String,
     ): List<Target> {
         fun follows(next: String) = transitions.any { other -> !other.creating && other.path !in usedBefore && other !in takenRows(rows, next) && next in other.from }
-        val picked = pick(state, rows, run, member, name, ::follows)
+        // a call takes one row: a state that another row leads to is not one this call can name (spec:dsl-kotlin/flow-explorer#fx-r7)
+        val elsewhere = if (semantics.rowChaining == RowChaining.ALTERNATIVES) (transitions - rows.toSet()).flatMap { it.to }.toSet() else emptySet()
+        val picked = pick(state, rows, run, member, name, elsewhere, ::follows)
         return picked.map { target ->
             val taken = takenRows(rows, target.state)
             val used = (usedBefore + taken.map { it.path }).distinct()
@@ -733,10 +735,10 @@ internal class CommandSteps(
     /**
      * The row whose `to` names a state the run matches wins; else the state the run's events name, as an assumption (only with
      * `targetState=rowThenName`, which also applies to a row with a single `to`); a row `to` that no event names is kept, as an
-     * assumption, and several of them stay possible, each a branch chosen without data. The state an earlier row of a chain
+     * assumption, and several of them stay possible, each a branch chosen without data. The events name no state of [elsewhere]. The state an earlier row of a chain
      * leaves for another row to take ([follows]) is the row's own, as declared.
      */
-    private fun pick(start: String, rows: List<ZdlTransition>, run: SequenceRun, member: Tracked, name: String, follows: (String) -> Boolean = { false }): List<Target> {
+    private fun pick(start: String, rows: List<ZdlTransition>, run: SequenceRun, member: Tracked, name: String, elsewhere: Set<String> = emptySet(), follows: (String) -> Boolean = { false }): List<Target> {
         val runNames = (listOfNotNull(run.outcome) + run.events + run.responses).map(::normalizedName)
         if (rows.all { it.to.isEmpty() }) return listOf(Target(start, null))
         selectedRejection(start, rows.first().outcomes, run.events)?.let { return listOf(Target(start, null, outcome = outcomeLabel(run.command, it))) }
@@ -749,7 +751,7 @@ internal class CommandSteps(
         if (named.isNotEmpty()) return named.flatMap { longestMatches(it.to, runNames) }.distinct().map { Target(it, null) }
         if (semantics.targetState == TargetState.ROW_THEN_NAME) {
             val byName = longestMatches(member.machine.states, runNames)
-            if (byName.isNotEmpty()) {
+            if (byName.isNotEmpty() && byName.none { it in elsewhere }) {
                 return byName.map { Target(it, "namedByEvent: ${run.command} $name $start→$it, a state no row of ${run.command} names", guess = Guess.NAMED_BY_EVENT) }
             }
         }

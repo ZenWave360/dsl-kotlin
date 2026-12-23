@@ -16,6 +16,9 @@ class ArcadiaOutcomesAcceptanceTest {
     private val flow = "place-order-flow.experimental.zfl"
     private val withOutcomes = arcadiaZdls + ("PaymentsProcessing" to "payments-processing-domain-model.outcomes.zdl") + ("OrdersCheckout" to "orders-checkout-domain-model.outcomes.zdl")
 
+    /** The payments model goes through AUTHORIZATION_REQUESTED in the same call (spec:dsl-kotlin/flow-explorer#fx-g9). */
+    private val steps = Semantics(rowChaining = RowChaining.STEPS)
+
     private fun key(f: ZflExplorationFinding) = "${f.check} line ${f.line} [${f.subject.orEmpty()}] ${f.message}"
     private fun assumed(e: ZflExploration, kind: String) = e.starts.flatMap { it.steps }.flatMap { it.assumed }.count { it.startsWith("$kind:") }
 
@@ -30,8 +33,8 @@ class ArcadiaOutcomesAcceptanceTest {
 
     @Test
     fun outcomesRemoveTheOpenBranchesAndTheE5TheyCaused() {
-        val plain = explore(load("arcadia/today", flow, arcadiaZdls))
-        val declared = explore(load("arcadia/today", flow, withOutcomes))
+        val plain = explore(load("arcadia/today", flow, arcadiaZdls), steps)
+        val declared = explore(load("arcadia/today", flow, withOutcomes), steps)
         // without outcomes, capture and void outcomes are chosen without data; with them, every branch is declared
         assertTrue(assumed(plain, "open") > 0)
         assertEquals(0, assumed(declared, "open"))

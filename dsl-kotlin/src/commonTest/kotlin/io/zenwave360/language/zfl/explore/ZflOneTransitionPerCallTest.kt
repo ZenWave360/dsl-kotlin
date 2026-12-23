@@ -9,10 +9,39 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * spec:dsl-kotlin/command-outcomes#co-r9: an event
+ * spec:dsl-kotlin/flow-explorer#fx-g9, spec:dsl-kotlin/command-outcomes#co-r9: a call of a command takes one `@transition` row, and an event
  * is emitted only from a state that an `@success` or `@failure` with it holds, in the explorer and in the walk.
  */
 class ZflOneTransitionPerCallTest {
+
+    private fun paymentZdl(outcomes: String = "") = """
+        @aggregate
+        @lifecycle(field: status, initial: REQUESTED)
+        entity Payment { orderId String required unique  status PaymentStatus }
+        enum PaymentStatus { REQUESTED, AUTHORIZED, DECLINED }
+        input OrderInput { orderId String }
+        event PaymentAuthorized { orderId String }
+        event PaymentDeclined { orderId String }
+        service PaymentService for (Payment) {
+            $outcomes
+            @transition(to: REQUESTED)
+            @transition(from: REQUESTED, to: [AUTHORIZED, DECLINED])
+            authorizePayment(OrderInput) Payment withEvents [PaymentAuthorized | PaymentDeclined]
+        }
+    """
+
+    private fun paymentFlow(lines: String, end: String) = """
+        systems { Shop { service PaymentService { commands: authorizePayment } } }
+        flow PaymentFlow {
+            view PaymentView by Payment.orderId { Payment }
+            start OrderCreated { orderId String }
+            when OrderCreated do authorizePayment {
+                service Shop.PaymentService
+                $lines
+            }
+            end { $end }
+        }
+    """
 
     private fun walk(zfl: String, zdl: String): ZflFlowWalk = ZflLifecycleWalker().walk(ExplorerFixtures.parse(zfl), mapOf("Shop" to ZdlParser().parseModel(zdl)))!!
 
@@ -21,6 +50,34 @@ class ZflOneTransitionPerCallTest {
         variants.flatMap { variant -> variant.walks.flatMap { walk -> walk.atRest.getValue(member).map { variant.endEvent to it } } }.toSet()
 
     private fun ZflStartExploration.ends(member: String): Set<Pair<String?, String>> = atRest.flatMap { rest -> rest.ends.ifEmpty { listOf(null) }.map { it to rest.members.getValue(member) } }.toSet()
+
+    @Test
+    fun aCommandWithACreatingRowAndOneAfterItTakesTheFirstOnly() {
+        val both = "emits PaymentAuthorized\nemits PaymentDeclined" to "authorized: PaymentAuthorized\ndeclined: PaymentDeclined"
+        listOf(both, "emits PaymentAuthorized" to "authorized: PaymentAuthorized", "emits PaymentSent" to "sent: PaymentSent").forEach { (lines, end) ->
+            val zfl = paymentFlow(lines, end)
+            val start = ExplorerFixtures.explore(zfl, zdl = paymentZdl()).starts.single()
+            assertEquals(setOf("REQUESTED"), start.atRest.map { it.members["Payment"] }.toSet(), lines)
+            assertEquals(setOf(ZflStepKind.DELIVERY), start.steps.map { it.kind }.toSet(), lines)
+            assertTrue(start.states.all { it.continuations.isEmpty() }, lines)
+            // the state the second row leads to is no state this call can name (spec:dsl-kotlin/flow-explorer#fx-r7)
+            assertTrue(start.steps.none { step -> step.assumed.any { "namedByEvent" in it } }, lines)
+            assertTrue(ExplorerFixtures.explore(zfl, zdl = paymentZdl(), enabled = setOf("E6")).findings.any { it.subject!!.startsWith("row:") && "REQUESTED" in it.message }, lines)
+            val payment = walk(zfl, paymentZdl()).variants.flatMap { it.members }.filter { it.member == "Payment" }
+            assertEquals(setOf(listOf("REQUESTED")), payment.map { it.atRest }.toSet(), "walk of $lines")
+            assertEquals(setOf("none" to "REQUESTED"), payment.flatMap { it.transitions }.map { it.from to it.to }.toSet(), "walk of $lines")
+        }
+    }
+
+    @Test
+    fun theStepsOfAChainAreStillThereWhenAskedFor() {
+        val zfl = paymentFlow("emits PaymentAuthorized", "authorized: PaymentAuthorized")
+        val steps = ExplorerFixtures.explore(zfl, Semantics(rowChaining = RowChaining.STEPS), paymentZdl())
+        assertEquals(setOf("AUTHORIZED"), steps.starts.single().atRest.map { it.members["Payment"] }.toSet())
+        assertTrue(steps.starts.single().steps.any { it.kind == ZflStepKind.CONTINUATION })
+        assertEquals(mapOf("rowChaining" to "steps"), steps.semantics)
+        assertEquals(emptyMap(), ExplorerFixtures.explore(zfl, Semantics(rowChaining = RowChaining.ALTERNATIVES), paymentZdl()).semantics)
+    }
 
     private val cancelled = "@success(from: CREATED, to: CANCELLED, events: OrderCancelled)"
     private val returned = "@success(from: SHIPPED, to: RETURN_REQUESTED, events: ReturnRequested)"
@@ -194,5 +251,15 @@ class ZflOneTransitionPerCallTest {
                 assertTrue(walked.findings.none { it.check == ZflWalkCheck.COMMAND_IN_WRONG_STATE }, "$form $first ${walked.findings.map { it.message }}")
             }
         }
+    }
+
+    @Test
+    fun aFailureInTheMiddleOfAChainIsNotAnsweredByTheFirstRow() {
+        // spec:dsl-kotlin/state-machines#fv-r4: the explorer and the walk take one row, and the failure is of a state this call does not reach
+        val zdl = paymentZdl("@success(to: AUTHORIZED, events: PaymentAuthorized)\n@failure(from: REQUESTED, to: DECLINED, events: PaymentDeclined)")
+        val zfl = paymentFlow("emits PaymentAuthorized\nemits PaymentDeclined", "authorized: PaymentAuthorized\ndeclined: PaymentDeclined")
+        val expected = setOf<Pair<String?, String>>("PaymentAuthorized" to "REQUESTED")
+        assertEquals(expected, ExplorerFixtures.explore(zfl, zdl = zdl).starts.single().ends("Payment"))
+        assertEquals(expected, walk(zfl, zdl).ends("Payment"))
     }
 }
