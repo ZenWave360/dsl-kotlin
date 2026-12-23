@@ -878,7 +878,7 @@ internal class CommandSteps(
         val candidates = rows.flatMap { it.to.ifEmpty { listOf(start) } }.distinct()
         if (semantics.rowChaining != RowChaining.ALTERNATIVES && candidates.all(follows)) return candidates.map { Target(it, null) }
         outcomeChoices(start, candidates, rows.first().outcomes, run.events)?.let { declared ->
-            return declared.map { (state, outcome) -> Target(state, null, outcome = outcomeLabel(run.command, outcome), stays = outcome.to == null) }.distinctBy { it.state to it.outcome }
+            return declared.map { (state, outcome) -> Target(state, null, outcome = outcomeLabel(run.command, outcome), stays = outcome.to == null) }.distinctBy { Triple(it.state, it.outcome, it.stays) }
         }
         val named = rows.filter { row -> row.to.any { nameMatches(it, runNames) } }
         if (named.isNotEmpty()) return named.flatMap { longestMatches(it.to, runNames) }.distinct().map { Target(it, null) }

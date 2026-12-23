@@ -71,6 +71,21 @@ class ZflCallFormsTest {
         assertEquals(setOf("Good" to listOf("SOLD", "SOLD"), "Good" to listOf("HELD", "WAITING")), ends(zdl, "call ACT\non Sold emits Good", "response Sold", listOf("Good")))
     }
 
+    @Test
+    fun aSuccessThatStaysIsNotTheOneThatLeadsToTheSameState() {
+        // spec:dsl-kotlin/command-outcomes#co-r9: for the item in HELD, staying and going to HELD are the same state, and for the one in WAITING they are not
+        val outcomes = listOf("@success(to: LOST, events: Sold)", "@success(events: Sold)", "@success(to: HELD, events: Sold)")
+        val orders = outcomes.flatMap { first -> (outcomes - first).flatMap { second -> (outcomes - first - second).map { listOf(first, second, it) } } }
+        assertEquals(6, orders.size)
+        orders.forEach { order ->
+            val zdl = items(order.joinToString("\n"), "act(ItemInput) Item withEvents Sold").replace("[SOLD, LOST, GONE]", "[SOLD, LOST, GONE, HELD]")
+            assertEquals(
+                setOf("Good" to listOf("HELD", "HELD"), "Good" to listOf("HELD", "WAITING"), "Good" to listOf("LOST", "LOST")),
+                ends(zdl, "call ACT\non Sold emits Good", "response Sold", listOf("Good")), "$order",
+            )
+        }
+    }
+
     private fun shop(billRow: String = "@transition(from: OPEN, to: PAID)") = """
         @aggregate @lifecycle(field: status, initial: HELD)
         entity Item { orderId String required unique  status ItemStatus }
