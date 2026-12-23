@@ -1,6 +1,8 @@
 package io.zenwave360.language.eventflow.view
 
 import io.zenwave360.language.zdl.ZdlParser
+import io.zenwave360.language.zfl.explore.RowChaining
+import io.zenwave360.language.zfl.explore.Semantics
 import io.zenwave360.language.zfl.explore.ZflExploration
 import io.zenwave360.language.zfl.explore.ZflFlowExplorer
 import io.zenwave360.language.zfl.explore.ZflStartExploration
@@ -294,7 +296,7 @@ class ZflTraceToMermaidTransformerTest {
 
     @Test
     fun aContinuationStepIsTheNextRowOfTheCommandAndCarriesItsEvents() {
-        // spec:dsl-kotlin/flow-explorer#fx-g9: the first row saves REQUESTED, a later step saves AUTHORIZED and emits the event
+        // spec:dsl-kotlin/flow-explorer#fx-g9: the first row saves REQUESTED and, with rowChaining=steps, a later step saves AUTHORIZED and emits the event
         val chainZdl = """
             @aggregate
             @lifecycle(field: status, initial: FAILED)
@@ -323,7 +325,7 @@ class ZflTraceToMermaidTransformerTest {
             }
         """
         val flow = ZflLinter().lint(zfl, "flow.zfl").model.flows.single()
-        val start = ZflFlowExplorer().explore(flow, mapOf("Shop" to ZdlParser().parseModel(chainZdl))).starts.single()
+        val start = ZflFlowExplorer(Semantics(rowChaining = RowChaining.STEPS)).explore(flow, mapOf("Shop" to ZdlParser().parseModel(chainZdl))).starts.single()
         val diagram = ZflTraceToMermaidTransformer(flow).state(start, start.atRest.single().id)!!
         val lines = diagram.lines().map { it.trim() }
         assertTrue("Note over PaymentService: Payment: FAILED→REQUESTED" in lines, diagram)

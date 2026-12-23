@@ -241,7 +241,7 @@ class ZflOneTransitionPerCallTest {
             "call pack\ncall pack" to setOf("Cancelled" to listOf("CANCELLED", "CANCELLED")),
         ).forEach { (first, expected) ->
             // one call of pack or send is dropped from the flow when nothing calls it
-            fun used(zfl: String) = if ("call send" in first) zfl else zfl.replace(Regex("""do send \{ service Shop.ParcelService\s+response Parcel }"""), "")
+            fun used(zfl: String) = if ("call send" in first) zfl else zfl.replace(Regex("""do send \{ service Shop.ParcelService\s+response Parcel \}"""), "")
             mapOf("qualified" to used(flow(first, "Shop.ParcelService.undo", "")), "declared" to used(flow(first, "undo", block))).forEach { (form, zfl) ->
                 val start = ExplorerFixtures.explore(zfl, zdl = zdl).starts.single()
                 assertEquals(expected, start.atRest.map { it.ends.single() to it.memberStates.getValue("Parcel").sorted() }.toSet(), "$form $first")
