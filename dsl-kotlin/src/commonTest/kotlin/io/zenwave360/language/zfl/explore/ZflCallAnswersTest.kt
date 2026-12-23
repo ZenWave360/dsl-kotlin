@@ -9,6 +9,7 @@ import io.zenwave360.language.zfl.semantic.Severity
 import io.zenwave360.language.zfl.walk.ZflLifecycleWalker
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * spec:dsl-kotlin/zfl-language#zfl-x8: what an answer of a call means is read from the ZDL method, the same for a command the flow
@@ -306,6 +307,9 @@ class ZflCallAnswersTest {
             // neither answer is of HELD: nothing is left
             assertEquals(setOf("[] {Order=CREATED, Stock=HELD}"), explore(zfl, zdls(later)).rests, form)
             assertEquals(listOf("E1", "E5"), explore(zfl, zdls(later)).findings.sorted(), form)
+            // the steps of a variant are given: what follows the answer runs, on a stock that did not change
+            assertEquals(setOf("[OrderPlaced] {Order=CREATED, Stock=HELD}", "[OrderRefused] {Order=none, Stock=HELD}"), walk(zfl, zdls(later)), "walk of $form")
+            assertTrue(walkFindings(zfl, zdls(later)).any { "on Stock in HELD; it can " in it && "only from OTHER" in it }, "walk of $form ${walkFindings(zfl, zdls(later))}")
         }
         both.forEach { (form, zfl) -> assertEquals(setOf(taken, ends("OrderRefused", "LOST")), explore(zfl, zdls(later), Semantics(rowChaining = RowChaining.STEPS)).rests, form) }
     }
