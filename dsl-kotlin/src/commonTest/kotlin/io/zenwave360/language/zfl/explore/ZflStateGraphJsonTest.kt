@@ -30,7 +30,10 @@ class ZflStateGraphJsonTest {
         assertEquals(first.toJson(), second.toJson())
     }
 
-    private val arcadia by lazy { AcceptanceFixtures.explore(load("arcadia/today", "place-order-flow.experimental.zfl", arcadiaZdls)) }
+    private fun arcadia(semantics: Semantics) = AcceptanceFixtures.explore(load("arcadia/today", "place-order-flow.experimental.zfl", arcadiaZdls), semantics)
+
+    /** With `rowChaining=steps`, as a state tells the outcome chosen when its command has a row to run yet (spec:dsl-kotlin/flow-explorer#fx-g9). */
+    private val arcadia by lazy { arcadia(Semantics(rowChaining = RowChaining.STEPS)) }
 
     private fun graph(start: ZflStartExploration, flow: String = "F") = Json.parseToJsonElement(start.graphJson(flow)).jsonObject
 
@@ -65,7 +68,7 @@ class ZflStateGraphJsonTest {
     }
 
     @Test
-    fun noTwoStepsOutOfAnArcadiaStateLookTheSame() = arcadia.starts.forEach { start ->
+    fun noTwoStepsOutOfAnArcadiaStateLookTheSame() = (arcadia.starts + arcadia(Semantics()).starts).forEach { start ->
         val same = edges(start).groupBy { edge -> edge.filterKeys { it != "to" } }.values.filter { it.size > 1 }
         assertEquals(emptyList(), same.map { group -> "${group.first().text("from")} to ${group.map { it.text("to") }}" }, start.start)
     }
@@ -99,7 +102,8 @@ class ZflStateGraphJsonTest {
         }
     """
 
-    private fun slow(body: String, semantics: Semantics = Semantics()) = ZflFlowExplorer(semantics, enabled = emptySet()).explore(
+    /** With `rowChaining=steps`, the way a command stops in the middle here: its rows run in steps of their own (spec:dsl-kotlin/flow-explorer#fx-g9). */
+    private fun slow(body: String, semantics: Semantics = Semantics()) = ZflFlowExplorer(semantics.copy(rowChaining = RowChaining.STEPS), enabled = emptySet()).explore(
         ExplorerFixtures.parse(
             """
             systems { Stock { service StockService { commands: slow, release, open } } }
@@ -177,7 +181,7 @@ class ZflStateGraphJsonTest {
                 getPayment(PayInput) Payment?
             }
         """
-        val start = ZflFlowExplorer(Semantics(crossContextRead = CrossContextRead.STALE), enabled = emptySet())
+        val start = ZflFlowExplorer(Semantics(crossContextRead = CrossContextRead.STALE, rowChaining = RowChaining.STEPS), enabled = emptySet())
             .explore(ExplorerFixtures.parse(zfl), mapOf("Stock" to ZdlParser().parseModel(slowZdl), "Pay" to ZdlParser().parseModel(pay))).starts.single()
         assertDistinct(start)
         val read = start.states.filter { it.members["Payment"] == "DONE" && it.members["Reservation"] == "RELEASING" }.flatMap { it.chosen }.map { it.reads.single() }

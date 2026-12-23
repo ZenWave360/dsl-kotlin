@@ -104,14 +104,14 @@ internal class ZflLifecycles(val flow: ZflFlow, viewMembers: List<ZflViewMember>
 /**
  * The states a command with outcomes takes [start] to, among the [candidates] of its rows (spec:dsl-kotlin/command-outcomes#co-r9):
  * the outcomes whose `from` holds [start] and whose `to` is a candidate, or none (a rejection). When the flow says what the run
- * emits, those whose events hold it; otherwise those that declare no events, if any (a branch that emits nothing does not take
+ * emits, those whose events hold it or, when no outcome holds all of it, those with some of it, as it is emitted together; otherwise those that declare no events, if any (a branch that emits nothing does not take
  * an outcome that emits), and of them the ones that change state, or the rejections if none does. Null when the
  * method has no outcomes or none applies: the caller then picks as before. Each state comes with the outcome that leads to it.
  */
 internal fun outcomeChoices(start: String, candidates: List<String>, outcomes: List<ZdlCommandOutcome>, events: List<String>): List<Pair<String, ZdlCommandOutcome>>? {
     if (outcomes.isEmpty()) return null
     val applicable = outcomes.filter { o -> (o.from == null || start in o.from) && (o.to == null || o.to in candidates) }
-    val chosen = if (events.isNotEmpty()) applicable.filter { it.events.containsAll(events) }
+    val chosen = if (events.isNotEmpty()) (if (outcomes.any { it.events.containsAll(events) }) applicable.filter { it.events.containsAll(events) } else applicable.filter { o -> o.events.any { it in events } })
     else applicable.filter { it.events.isEmpty() }.ifEmpty { applicable }.let { silent -> silent.filter { it.to != null && it.to != start }.ifEmpty { silent } }
     return chosen.map { (it.to ?: start) to it }.takeIf { it.isNotEmpty() }
 }

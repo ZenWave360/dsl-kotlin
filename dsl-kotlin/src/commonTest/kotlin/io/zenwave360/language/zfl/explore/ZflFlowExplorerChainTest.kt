@@ -1,15 +1,16 @@
 package io.zenwave360.language.zfl.explore
 
-import io.zenwave360.language.zfl.explore.ExplorerFixtures.explore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * spec:dsl-kotlin/flow-explorer#fx-g9: a command whose rows chain stops after one row and goes on in a later step, for a single member and
+ * spec:dsl-kotlin/flow-explorer#fx-g9: with `rowChaining=steps`, a command whose rows chain stops after one row and goes on in a later step, for a single member and
  * a `[]` member, with its callers waiting for it, each command emitting its events at its own last row.
  */
 class ZflFlowExplorerChainTest {
+
+    private fun explore(zfl: String, zdl: String, enabled: Set<String> = emptySet()) = ExplorerFixtures.explore(zfl, Semantics(rowChaining = RowChaining.STEPS), zdl, enabled = enabled)
 
     private val zdl = """
         @aggregate

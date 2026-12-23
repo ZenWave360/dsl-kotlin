@@ -430,8 +430,8 @@ class ZflLifecycleWalkerTest {
     )
 
     @Test
-    fun rowsOfOneMethodThatChainRunInOrderInTheSameCommand() {
-        // spec:dsl-kotlin/state-machines#fv-r4, spec:dsl-kotlin/flow-explorer#fx-g9: the creating row reaches AUTHORIZATION_REQUESTED, which the second row leaves
+    fun aCallTakesOneRowAlsoWhenAnotherLeavesTheStateItReaches() {
+        // spec:dsl-kotlin/state-machines#fv-r4, spec:dsl-kotlin/flow-explorer#fx-g9: the creating row reaches AUTHORIZATION_REQUESTED, and only another call would take the second row
         val zfl = flow(
             """
             when OrderPlaced do authorizePayment {
@@ -443,28 +443,22 @@ class ZflLifecycleWalkerTest {
         )
         val walk = walk(zfl, zdl = twoRowsZdl)
         val payment = walk.variant("authorized").member("Payment")
-        assertEquals(listOf("none", "AUTHORIZED"), payment.visited)
-        assertEquals(
-            listOf(
-                ZflTakenTransition("authorizePayment", "none", "AUTHORIZATION_REQUESTED"),
-                ZflTakenTransition("authorizePayment", "AUTHORIZATION_REQUESTED", "AUTHORIZED"),
-            ),
-            payment.transitions,
-        )
-        assertEquals(emptyList(), walk.findings)
+        assertEquals(listOf("none", "AUTHORIZATION_REQUESTED"), payment.visited)
+        assertEquals(listOf(ZflTakenTransition("authorizePayment", "none", "AUTHORIZATION_REQUESTED")), payment.transitions)
+        assertEquals(listOf("At rest Payment is AUTHORIZATION_REQUESTED, but 'authorized' expects AUTHORIZED"), walk.findings.map { it.detail })
     }
 
     @Test
-    fun aSecondRunOfAChainingMethodTakesTheRowFromTheStateItFindsAndAChainRunsEachRowOnce() {
+    fun aSecondCallOfAMethodTakesTheRowFromTheStateItFinds() {
         val zfl = twoRows("emits PaymentAuthorized", "authorized: PaymentAuthorized { Payment: AUTHORIZED }")
         val payment = walk(zfl, zdl = twoRowsZdl).variant("authorized").member("Payment")
-        // the first run chains both rows (the event it emits names the state it ends in); the second finds AUTHORIZATION_REQUESTED already left behind
+        assertEquals(listOf("none", "AUTHORIZATION_REQUESTED", "AUTHORIZED"), payment.visited)
         assertEquals(listOf("AUTHORIZED"), payment.atRest)
     }
 
     @Test
-    fun aRowThatWasNotTakenDoesNotStopTheNextOneAndTheEventNamesTheStateOfASingleTo() {
-        // from NEW both rows apply; the first leads to MID, which the second leaves
+    fun twoRowsFromTheSameStateAreAlternatives() {
+        // from NEW both rows apply and nothing picks one: a call takes either, and none after it (spec:dsl-kotlin/flow-explorer#fx-g9)
         val zdl = """
             @aggregate
             @lifecycle(field: status, initial: NEW)
@@ -493,7 +487,7 @@ class ZflLifecycleWalkerTest {
             }
         """
         val walk = walk(zfl, zdl = zdl)
-        assertEquals(listOf("DONE"), walk.variant("done").member("Payment").atRest)
+        assertEquals(listOf("MID", "DONE"), walk.variant("done").member("Payment").atRest)
         assertEquals(emptyList(), walk.findings)
     }
 

@@ -139,6 +139,12 @@ class ArcadiaAcceptanceTest {
         step.command == "confirmOrder" && "OrderConfirmed" in step.emits && step.assumed.any { "confirmStockReservation on" in it }
     }
 
+    /**
+     * The payments model of `arcadia/today` saves AUTHORIZATION_REQUESTED in one row and the result in another of the same call, as the rule was until
+     * FX-D17 (spec:dsl-kotlin/flow-explorer#fx-g9). What is checked on the flow with that model asks for the rows to run in steps.
+     */
+    private val modelledAsChain = Semantics(rowChaining = RowChaining.STEPS)
+
     // ---- FX-AC3
 
     @Test
@@ -158,19 +164,19 @@ class ArcadiaAcceptanceTest {
     }
 
     @Test
-    fun rowChainingStepsShowsThePaymentInFlightAndTheRowsOfAuthorizePaymentAreAllTaken() {
+    fun withRowChainingStepsThePaymentIsInFlightAndByDefaultACallOfAuthorizePaymentTakesItsFirstRow() {
         val today = load("arcadia/today", "place-order-flow.experimental.zfl")
-        val steps = explore(today)
-        val alternatives = explore(today, Semantics(rowChaining = RowChaining.ALTERNATIVES))
+        val steps = explore(today, modelledAsChain)
+        val alternatives = explore(today)
         // FX-G9: authorizePayment saves AUTHORIZATION_REQUESTED, and in a later step its outcome
         assertTrue(steps.starts.single().steps.any { it.kind == ZflStepKind.CONTINUATION && it.command == "authorizePayment" })
         assertTrue(steps.starts.single().states.any { it.members["Payment"] == "AUTHORIZATION_REQUESTED" && it.continuations.isNotEmpty() })
         assertTrue(alternatives.starts.single().steps.none { it.kind == ZflStepKind.CONTINUATION })
-        // FX-S5 now names AUTHORIZED from the event even under `alternatives`, so what remains of the difference is the second row,
-        // which only a chain takes, and the state it leaves
+        // one call takes one row: the payment stays in AUTHORIZATION_REQUESTED, and nothing takes the second row nor names the states it leads to
         assertTrue(findings(alternatives).has("E6", containing = "authorizePayment from AUTHORIZATION_REQUESTED"))
         assertTrue(findings(steps).none { it.check == "E6" && it.subject!!.startsWith("row:") })
-        assertTrue(findings(alternatives).has("E6", "state:Payment.AUTHORIZATION_REQUESTED"))
+        assertTrue(findings(alternatives).has("E6", "state:Payment.AUTHORIZED"))
+        assertTrue(alternatives.starts.single().states.any { it.members["Payment"] == "AUTHORIZATION_REQUESTED" })
         assertTrue(findings(steps).none { it.check == "E6" && it.subject == "state:Payment.AUTHORIZATION_REQUESTED" })
     }
 
@@ -181,13 +187,14 @@ class ArcadiaAcceptanceTest {
         val loaded = load("arcadia/today", "place-order-flow.experimental.zfl")
         val walk = io.zenwave360.language.zfl.walk.ZflLifecycleWalker().walk(loaded.flow, loaded.zdls)!!
         val details = walk.findings.map { it.detail }.toSet()
-        // FV-R4 with FX-G9: authorizePayment runs both rows in its one command, so Payment is AUTHORIZED, not AUTHORIZATION_REQUESTED
-        assertTrue(walk.variants.any { variant -> variant.members.any { it.member == "Payment" && "AUTHORIZED" in it.visited } })
-        assertTrue(details.none { it.startsWith("capturePayment runs on Payment in AUTHORIZATION_REQUESTED") }, details.toString())
+        // FV-R4 with FX-G9: a call of authorizePayment takes its first row only, so Payment is AUTHORIZATION_REQUESTED, which this model means as a step on the way
+        val taken = walk.variants.flatMap { it.members }.filter { it.member == "Payment" }.flatMap { it.transitions }.filter { it.command == "authorizePayment" }
+        assertEquals(setOf("none" to "AUTHORIZATION_REQUESTED"), taken.map { it.from to it.to }.toSet())
+        assertTrue("capturePayment runs on Payment in AUTHORIZATION_REQUESTED; it leaves only AUTHORIZED" in details, details.toString())
         // the timer firing before the steps of the flow: a cancelled order that was confirmed, and a payment left
-        // authorized for a cancelled order, as confirmOrder does nothing on it: these ZDLs declare no outcomes
+        // requested for a cancelled order, as confirmOrder does nothing on it: these ZDLs declare no outcomes
         assertTrue("At rest Order is CANCELLED, but 'completed' expects CONFIRMED" in details)
-        assertTrue(details.any { it.startsWith("At rest Payment is AUTHORIZED, but 'orderCancelled' expects") }, "$details")
+        assertTrue(details.any { it.startsWith("At rest Payment is AUTHORIZATION_REQUESTED, but 'orderCancelled' expects") }, "$details")
         assertTrue("confirmOrder runs on Order in CANCELLED; it leaves only CREATED" in details)
     }
 
@@ -195,7 +202,7 @@ class ArcadiaAcceptanceTest {
 
     private val unlessTimer = "timer after OrderCreated \"10 minutes\" unless PaymentAuthorized, PaymentDeclined, PaymentRetryExhausted do expireReservation {"
 
-    private fun mutated(flow: (String) -> String = { it }, zdl: Pair<String, (String) -> String>? = null, semantics: Semantics = Semantics()): List<ZflExplorationFinding> {
+    private fun mutated(flow: (String) -> String = { it }, zdl: Pair<String, (String) -> String>? = null, semantics: Semantics = modelledAsChain): List<ZflExplorationFinding> {
         val file = "place-order-flow.experimental.zfl"
         val base = AcceptanceFixtures.text("arcadia/today", file).replace("timer after OrderCreated \"10 minutes\" do expireReservation {", unlessTimer)
         val overrides = zdl?.let { (name, change) -> mapOf(name to change(AcceptanceFixtures.text("arcadia/today", name))) }.orEmpty()
@@ -207,7 +214,7 @@ class ArcadiaAcceptanceTest {
         val remove = { flow: String -> flow.replace("unless PaymentAuthorized, PaymentDeclined, PaymentRetryExhausted", "unless PaymentDeclined, PaymentRetryExhausted") }
         assertTrue((keys(mutated(remove)) - keys(mutated())).isNotEmpty(), "no new finding")
         // with the race of FX-R16 an `unless` is an optimisation: what removing one shows was found already
-        val race = Semantics(unlessRace = true)
+        val race = modelledAsChain.copy(unlessRace = true)
         assertEquals(emptySet(), keys(mutated(remove, semantics = race)) - keys(mutated(semantics = race)))
     }
 

@@ -299,9 +299,15 @@ class ZflCallAnswersTest {
         val refusedThere = setOf(taken, ends("OrderRefused", "HELD"))
         same(refusedThere, both, held("@success(to: RESERVED)\n@failure(from: LOST, error: Unavailable)\n@failure(from: HELD, error: Unavailable)", row, method), listOf("E3"))
         same(refusedThere, both, held("@success(to: RESERVED)", row, method), listOf("E3"))
-        // the state is one the rows go through
+        // a call takes one row: the state another row leaves is not one it answers in, but with the rows in steps (spec:dsl-kotlin/flow-explorer#fx-g9)
         val chain = "@transition(from: HELD, to: OTHER)\n    @transition(from: OTHER, to: [RESERVED, LOST])"
-        same(setOf(taken, ends("OrderRefused", "LOST")), both, held("@success(from: OTHER, to: RESERVED)\n@failure(from: OTHER, to: LOST, error: Unavailable)", chain, method), listOf("E3"), sameSteps = false)
+        val later = held("@success(from: OTHER, to: RESERVED)\n@failure(from: OTHER, to: LOST, error: Unavailable)", chain, method)
+        both.forEach { (form, zfl) ->
+            // neither answer is of HELD: nothing is left
+            assertEquals(setOf("[] {Order=CREATED, Stock=HELD}"), explore(zfl, zdls(later)).rests, form)
+            assertEquals(listOf("E1", "E5"), explore(zfl, zdls(later)).findings.sorted(), form)
+        }
+        both.forEach { (form, zfl) -> assertEquals(setOf(taken, ends("OrderRefused", "LOST")), explore(zfl, zdls(later), Semantics(rowChaining = RowChaining.STEPS)).rests, form) }
     }
 
     @Test

@@ -220,6 +220,8 @@ class ZflExplorerAndWalkTest {
         "failure events" to "@transition(from: HELD, to: [SOLD, LOST])\n@success(to: SOLD, events: Sold)\n@failure(to: LOST, events: Missed)",
         "failure events with no success" to "@transition(from: HELD, to: [SOLD, LOST])\n@failure(to: LOST, events: Missed)",
         "failure events of a chain" to "@transition(from: HELD, to: WAITING)\n@transition(from: WAITING, to: [SOLD, LOST])\n@success(to: SOLD, events: Sold)\n@failure(from: WAITING, to: LOST, events: Missed)",
+        "an event of each state" to "@transition(from: [HELD, GONE], to: [SOLD, LOST])\n@success(from: HELD, to: SOLD, events: Sold)\n@success(from: GONE, to: LOST, events: Missed)",
+        "a success and a failure of other states" to "@transition(from: [HELD, GONE], to: [SOLD, LOST])\n@success(from: GONE, to: SOLD, events: Sold)\n@failure(from: HELD, to: LOST, events: Missed)",
         "a failure event that changes nothing" to "@transition(from: HELD, to: SOLD)\n@success(to: SOLD, events: Sold)\n@failure(events: Missed)",
     )
     private val missedCalls = listOf(
@@ -305,8 +307,8 @@ class ZflExplorerAndWalkTest {
                 listOfNotNull(forms("$kind\n  $relay", stock, typed, relaying) { name, sell -> relayed(name, sell, relay) }) + listOf("Stock.ItemService.sell" to "", "sell" to declares).mapNotNull { (name, sell) ->
                     val zfl = relayed(name, sell, relay)
                     val explored = ZflFlowExplorer(enabled = emptySet()).explore(parse(zfl), listOf("Orders" to relaying, "Stock" to stock).associate { (system, zdl) -> system to ZdlParser().parseModel(zdl) }).starts.single()
-                    // Closed has no `@failure`, so sell may always answer it; Denied too, unless its `from` leaves HELD out
-                    val fails = "Closed" in relay || "from: LOST" !in stock && "from: SOLD, error" !in stock
+                    // Closed has no `@failure`, so sell may always answer it; Denied too, unless its `from` leaves HELD out, also when another row leads to it: a call takes one
+                    val fails = "Closed" in relay || "from: LOST" !in stock && "from: SOLD, error" !in stock && "from: WAITING, to: LOST" !in stock
                     assertEquals(fails, explored.atRest.any { "Failed" in it.ends }, "$kind $name\n  $relay")
                     difference("$kind $name\n  $relay", zfl, mapOf("Orders" to relaying, "Stock" to stock))
                 }
@@ -350,6 +352,11 @@ class ZflExplorerAndWalkTest {
         fun cases(rows: Collection<String>, signature: String, lines: List<String>) = rows.flatMap { row -> lines.map { Triple("PLACED", stockZdl("HELD", row).replace("Item | Denied | Closed withEvents Sold", signature), it) } }
         listOf("" to "Stock.ItemService.sell", "response Sold\nresponse Missed" to "sell").forEach { (sell, name) ->
             agree(cases(missed.values, missing, missedCalls.map { it.replace("CALL", "call $name") })) { flow(it, sell) }
+            agree(cases(missed.values, missing, missedCalls.map { it.replace("CALL", "call $name") }).map { (order, stock, lines) -> Triple(order, stock.replace("initial: HELD", "initial: GONE"), lines) }) { flow(it, sell) }
+            // one item HELD and one GONE
+            agree(cases(missed.values, missing, missedCalls.many().map { it.replace("CALL", "call $name") })) {
+                flow(it, sell, first = "when Go do first { service Orders.OrderService\ncall hold\ncall lose\nemits Main }", event = "Main", item = "Item[]")
+            }
         }
         listOf("" to "Stock.ItemService.sell", typed.joinToString("\n") { "response $it" } to "sell").forEach { (sell, name) ->
             listOf("Item" to typedCalls, "Item[]" to typedCalls.many()).forEach { (item, lines) -> agree(cases(creating.values, union, lines.map { it.replace("CALL", "call $name") })) { flow(it, sell, item = item) } }
@@ -420,7 +427,8 @@ class ZflExplorerAndWalkTest {
         val differ = mutableListOf<String>()
         // from HELD, which sell leaves: the steps of a variant are given, so what listens to a sell that does nothing runs in the walk
         fun compare(lines: String, outer: Pair<String, String>) {
-            someRows.forEach { row ->
+            // where the first of two rows is not the one of Sold, sell does nothing in HELD: here it is
+            someRows.map { it.replace("@success(to: SOLD, events: Sold)\n@failure(from: WAITING", "@success(to: WAITING, events: Sold)\n@failure(from: WAITING") }.forEach { row ->
                 someRejections.forEach { rejection ->
                     val stock = stockZdl("HELD", "$row\n$rejection").replace("sell(ItemInput) Item | Denied | Closed withEvents Sold", "sell(ItemInput) Item withEvents Sold")
                     val zfl = listening(lines, outer)
