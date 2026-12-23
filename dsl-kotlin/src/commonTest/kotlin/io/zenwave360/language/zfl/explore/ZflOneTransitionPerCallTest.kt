@@ -455,4 +455,118 @@ class ZflOneTransitionPerCallTest {
         assertEquals(rests(null to "B"), ExplorerFixtures.explore(zfl, zdl = zdl("B", ofA)).starts.single().ends("Order"))
         assertEquals(setOf("B"), walk(zfl, zdl("B", ofA)).ends("Order").map { it.second }.toSet())
     }
+
+    private val sharedRow = "@transition(from: [A, B], to: [XDONE, YDONE])"
+
+    /** With [relayed], another command calls act and ends with what it emits. */
+    private fun linesFlow(lines: List<String>, ends: List<String>, relayed: Boolean) = """
+        systems { Shop { service OrderService { commands: act } } }
+        flow LinesFlow {
+            view LinesView by Order.orderId { Order }
+            start Made { orderId String }
+            ${if (relayed) "when Made do outer { call act }\n            do act {" else "when Made do act {"}
+                service Shop.OrderService
+                ${lines.joinToString("\n                ")}
+            }
+            end { ${ends.joinToString("\n") { "end$it: $it" }} }
+        }
+    """
+
+    /** Each end with the states of the order at rest: the same in the explorer and in the walk, in the two orders of the [lines], direct and through a caller. */
+    private fun lines(lines: List<String>, ends: List<String>, zdl: String): Set<Pair<String?, String>> =
+        listOf(lines, lines.reversed()).flatMap { order -> listOf(false, true).map { order to it } }.map { (order, relayed) ->
+            val zfl = linesFlow(order, ends, relayed)
+            val start = ExplorerFixtures.explore(zfl, zdl = zdl).starts.single()
+            val explored = start.atRest.flatMap { rest -> rest.ends.map { it to rest.members.getValue("Order") } }.toSet<Pair<String?, String>>()
+            val variants = walk(zfl, zdl).variants
+            assertEquals(explored, walk(zfl, zdl).ends("Order"), "$order, relayed $relayed")
+            assertEquals(emptyList(), variants.flatMap { it.findings }.filter { it.check == ZflWalkCheck.COMMAND_IN_WRONG_STATE }.map { it.detail }, "$order, relayed $relayed")
+            explored
+        }.distinct().also { assertEquals(1, it.size, "$lines: $it") }.single()
+
+    @Test
+    fun anEventOfTwoLinesDoesWhatAnyOfThemCan() {
+        // spec:dsl-kotlin/flow-explorer#fx-s4: E3 is of no outcome and comes with E1 or with E2
+        val shared = listOf("emits E1, E3", "emits E2, E3")
+        val both = "@success(from: A, to: XDONE, events: E1)\n@failure(from: A, to: YDONE, events: E2)"
+        val x = "E1" to "XDONE"
+        val y = "E2" to "YDONE"
+        val each = setOf<Pair<String?, String>>("E3" to "XDONE", "E3" to "YDONE")
+        assertEquals(each + x + y, lines(shared, listOf("E1", "E2", "E3"), lineZdl("A", both, sharedRow)))
+        assertEquals(each, lines(shared, listOf("E3"), lineZdl("A", both, sharedRow)))
+        // only the line of E2 is of B
+        val apart = "@success(from: A, to: XDONE, events: E1)\n@success(from: B, to: YDONE, events: E2)"
+        assertEquals(setOf(y, "E3" to "YDONE"), lines(shared, listOf("E1", "E2", "E3"), lineZdl("B", apart, sharedRow)).toSet<Pair<String?, String>>())
+        assertEquals(setOf<Pair<String?, String>>("E3" to "XDONE"), lines(shared, listOf("E3"), lineZdl("A", apart, sharedRow)))
+        // three events on a line, and one with the shared event alone
+        val three = listOf("emits E1, E4, E3", "emits E2, E3, E5")
+        assertEquals(each + x + y + ("E4" to "XDONE") + ("E5" to "YDONE"), lines(three, listOf("E1", "E2", "E3", "E4", "E5"), lineZdl("A", both, sharedRow)))
+        assertEquals(setOf<Pair<String?, String>>("E3" to "YDONE", "E5" to "YDONE"), lines(three, listOf("E3", "E4", "E5"), lineZdl("B", apart, sharedRow)))
+        assertEquals(each, lines(listOf("emits E1, E3", "emits E3"), listOf("E3"), lineZdl("A", both, sharedRow)))
+    }
+
+    @Test
+    fun anEventOfALineWithAConditionComesOnlyWithThatLine() {
+        val both = "@success(from: A, to: XDONE, events: E1)\n@failure(from: A, to: YDONE, events: E2)"
+        fun rests(condition: String): Set<Pair<String?, String>> = listOf(false, true).map { relayed ->
+            val zfl = linesFlow(listOf("on { Order: $condition } emits E1, E3", "emits E2, E3"), listOf("E3"), relayed)
+            val zdl = lineZdl("A", both, sharedRow)
+            val explored = ExplorerFixtures.explore(zfl, zdl = zdl).starts.single().ends("Order")
+            assertEquals(explored, walk(zfl, zdl).ends("Order"), "$condition, relayed $relayed")
+            explored
+        }.distinct().single()
+        // the condition is on the state act finds
+        assertEquals(setOf<Pair<String?, String>>("E3" to "XDONE"), rests("A"))
+        assertEquals(setOf<Pair<String?, String>>("E3" to "YDONE"), rests("B"))
+    }
+
+    @Test
+    fun theReasonOfARefusedCallIsTheOneOfEachState() {
+        fun zdl(outcomes: String, rows: String, putB: String = "B") = """
+            @aggregate
+            @lifecycle(field: status, initial: A)
+            entity Order { orderId String required  status OrderStatus }
+            enum OrderStatus { A, B, C, XDONE, YDONE }
+            input OrderInput { orderId String }
+            event E1 { orderId String }
+            event E2 { orderId String }
+            service OrderService for (Order) {
+                @transition(to: A) putA(OrderInput) Order
+                @transition(to: $putB) putB(OrderInput) Order
+                $outcomes
+                $rows
+                act(OrderInput) Order withEvents [E1 | E2]
+            }
+        """
+        fun flow(calls: String) = """
+            systems { Shop { service OrderService { commands: putA, putB, act } } }
+            flow ManyFlow {
+                view ManyView by Order.orderId { Order[].orderId }
+                start Made { orderId String }
+                when Made do prepare {
+                    $calls
+                    emits Prepared
+                }
+                ${if ("putA" in calls) "do putA { service Shop.OrderService\nresponse Order }" else ""}
+                do putB { service Shop.OrderService
+                    response Order }
+                when Prepared do act { service Shop.OrderService
+                    emits E1, E2 }
+                end { one: E1
+                    two: E2 }
+            }
+        """
+        val two = "call putA\ncall putB"
+        fun explored(zfl: String, zdl: String) = ExplorerFixtures.explore(zfl, zdl = zdl, enabled = setOf("E5")).starts.single().findings.map { it.message }
+        fun walked(zfl: String, zdl: String) = walk(zfl, zdl).findings.filter { it.check == ZflWalkCheck.COMMAND_IN_WRONG_STATE }.map { it.detail }.distinct()
+
+        val apart = zdl("@success(from: A, to: XDONE, events: E1)\n@success(from: B, to: YDONE, events: E2)", sharedRow)
+        assertEquals(listOf("act reached while Order is A, where it cannot emit E2: only from B; B, where it cannot emit E1: only from A"), explored(flow(two), apart))
+        assertEquals(listOf("act runs on a Order in A or B; it can emit E2 only from B and emit E1 only from A"), walked(flow(two), apart))
+
+        // B is of no row: it is not there for what act emits
+        val creating = zdl("@success(to: A, events: E1)\n@success(from: A, to: YDONE, events: E2)", "@transition(to: A)\n@transition(from: A, to: YDONE)")
+        assertEquals(listOf("act runs on a Order in B; it leaves only none, A"), walked(flow("call putB"), creating))
+        assertEquals(listOf("act runs on a Order in A or B; it can emit E1 only from none and it leaves only none, A"), walked(flow(two), creating))
+    }
 }

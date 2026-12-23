@@ -13,6 +13,7 @@ import io.zenwave360.language.zfl.semantic.ZflActionStep
 import io.zenwave360.language.zfl.semantic.ZflCallStep
 import io.zenwave360.language.zfl.semantic.ZflCondition
 import io.zenwave360.language.zfl.semantic.ZflFlow
+import io.zenwave360.language.zfl.semantic.ZflNoopStep
 import io.zenwave360.language.zfl.semantic.ZflSignalStep
 
 /**
@@ -25,8 +26,6 @@ internal class CommandSteps(
     private val lifecycles: ZflLifecycles,
     /** Whether a [Branch] keeps what each run found and left ([Branch.trail]). */
     private val traced: Boolean = false,
-    /** Whether the runs have the events of an `emits A, B` line one by one, as the variants of the diagrams do. The command emits them together all the same. */
-    private val linesSplit: Boolean = false,
 ) {
     val tracked: List<Tracked> = lifecycles.members.values.toList()
     val names: List<String> = tracked.map { it.member.aggregate }
@@ -67,10 +66,14 @@ internal class CommandSteps(
 
     fun ruleNote(rule: String, holds: Boolean) = "rules($rule)" + if (holds) " holds" else " does not hold"
 
-    inner class Plan(val option: SequenceRunOutcome) {
+    /** [whole] is the outcome with all that its runs emit, where [option] has one event of a line: what a command does depends on all of them (spec:dsl-kotlin/flow-explorer#fx-s4). */
+    inner class Plan(val option: SequenceRunOutcome, val whole: SequenceRunOutcome = option) {
         val ops: List<OutcomeOp> = operationsOf(option)
-        /** The outcome with the events of the whole line where a run has one of them: what the command does depends on all it emits (spec:dsl-kotlin/flow-explorer#fx-s4). */
-        val whole: SequenceRunOutcome by lazy { if (linesSplit) option.copy(runs = option.runs.indices.map { option.runs[it].copy(events = lineEvents(option, it)) }) else option }
+        /**
+         * The outcome of a variant, which has the events of an `emits A, B` line one by one, with the whole line: a plan for each of the lines
+         * that emit its event, as they are alternatives.
+         */
+        val lines: List<Plan> by lazy { linesOf(option).map { Plan(option, it) } }
         val text: String by lazy { outcomeText(option) }
 
         /**
@@ -372,21 +375,54 @@ internal class CommandSteps(
         return callSteps(option.runs[caller].command).firstOrNull { it.action == option.runs[index].command }?.line ?: lineOfCommand(option.runs[caller].command)
     }
 
-    /** The events that the run [index] emits together with its own: those of the line they are on, in its command or in the one it called that emits them. */
-    private fun lineEvents(option: SequenceRunOutcome, index: Int): List<String> {
+    /** [option] with the events of a whole line in each run that has one of them, for each of the lines that may be. A run that ends with what its call emits has the line of that call. */
+    private fun linesOf(option: SequenceRunOutcome): List<SequenceRunOutcome> {
+        val lines = option.runs.indices.map { lineEvents(option, it) }
+        fun source(index: Int): Int = if (lines[index].isNotEmpty()) index
+        else option.runs.indices.firstOrNull { option.callers.getOrNull(it) == index && option.runs[it].events == option.runs[index].events }?.let(::source) ?: index
+        val sources = option.runs.indices.map(::source)
+        return sources.distinct().filter { lines[it].isNotEmpty() }.fold(listOf(option)) { ways, from ->
+            ways.flatMap { way -> lines[from].map { events -> way.copy(runs = way.runs.mapIndexed { index, run -> if (sources[index] == from) run.copy(events = events) else run }) } }
+        }
+    }
+
+    /** The events of each line of its command that the run [index] may have emitted its own with; none when no line has them. */
+    private fun lineEvents(option: SequenceRunOutcome, index: Int): List<List<String>> {
         val run = option.runs[index]
-        if (run.events.isEmpty() || run.outcome != null) return run.events
-        val command = flow.commands.firstOrNull { it.name == run.command } ?: return run.events
+        if (run.events.isEmpty() || run.outcome != null) return emptyList()
+        val command = flow.commands.firstOrNull { it.name == run.command } ?: return emptyList()
+        val calls = option.runs.indices.filter { option.callers.getOrNull(it) == index }
+        // an `on` emits its own events, all of them
+        fun List<ZflCallStep>.emitted(): Boolean = any { call ->
+            call.handlers.any { on -> on.signal?.emits == true && on.signal.events == run.events && calls.any { option.runs[it].command == call.action && on.endOutcome in option.runs[it].let { called -> called.events + called.responses } } }
+        }
+        if (callSteps(run.command).emitted()) return listOf(run.events)
         val occurrences = command.occurrences.filter { if (run.trigger == null) it.triggers.isEmpty() else run.trigger in it.triggers }.ifEmpty { command.occurrences }
         val steps = occurrences.map { it.steps.ifEmpty { command.steps } }.ifEmpty { listOf(command.steps) }
         val lines = steps.flatMap { own ->
-            own.filterIsInstance<ZflSignalStep>().filter { it.emits && "outcome" !in it.options }.fold(emptyList<List<String>>()) { lines, step ->
-                if (step.eventIndex > 0 && lines.isNotEmpty()) lines.dropLast(1) + listOf(lines.last() + step.endOutcome) else lines + listOf(listOf(step.endOutcome))
+            own.withIndex().filter { (_, step) -> step is ZflSignalStep && step.emits && step.eventIndex == 0 && "outcome" !in step.options }.map { (at, first) ->
+                val line = own.drop(at).withIndex().takeWhile { (next, step) -> step is ZflSignalStep && step.emits && (next == 0 || step.eventIndex > 0) }.map { (it.value as ZflSignalStep).endOutcome }
+                line to reached(option, index, own, at, first as ZflSignalStep)
             }
+        }.filter { (line, _) -> line.containsAll(run.events) }
+        return (lines.filter { it.second }.ifEmpty { lines }).map { it.first }.distinct()
+    }
+
+    /** Whether the run [index] got to [line], the step [at] of its [steps], and no further, by the conditions it went through and the calls it made. */
+    private fun reached(option: SequenceRunOutcome, index: Int, steps: List<ZflActionStep>, at: Int, line: ZflSignalStep): Boolean {
+        val decided = option.marks.filterIsInstance<SequenceDecision>().filter { it.run == index && it.condition != null }.associate { it.line to it.holds }
+        if (line.condition != null && decided[line.line] != true) return false
+        fun passed(step: ZflActionStep, before: Boolean): Boolean = when {
+            step is ZflSignalStep && step.condition != null && step.line != line.line -> decided[step.line] == if (before) false else null
+            step is ZflNoopStep && step.condition != null -> decided[step.line] == if (before) false else null
+            step is ZflCallStep && step.condition != null -> (step.line in decided) == before
+            else -> true
         }
-        if (run.events in lines) return run.events
-        return lines.firstOrNull { it.containsAll(run.events) }
-            ?: option.runs.indices.firstOrNull { option.callers.getOrNull(it) == index && option.runs[it].events == run.events }?.let { lineEvents(option, it) } ?: run.events
+        if (steps.withIndex().any { (other, step) -> other != at && !passed(step, other < at) }) return false
+        val called = steps.filterIsInstance<ZflCallStep>().filter { !it.async }
+        if (called.any { call -> call.handlers.any { it.chainedCall != null } }) return true
+        val made = steps.take(at).count { it is ZflCallStep && !it.async && (it.condition == null || decided[it.line] == true) }
+        return option.runs.indices.count { option.callers.getOrNull(it) == index } == made
     }
 
     private val callStepsOf = mutableMapOf<String, List<ZflCallStep>>()
@@ -498,14 +534,20 @@ internal class CommandSteps(
         /** Whether a row leaves [state] and the events may be emitted there. */
         fun runsAt(state: String): Boolean = rowsAt(transitions, state, emptyList()).isNotEmpty() && !refusedAt(state)
 
-        /** What the run cannot do in the ones of [states] that refuse it, and the states it can do it from. */
-        fun refusal(states: Collection<String>): Pair<String, String> {
-            val lacking = states.filter(::refusedAt).flatMap(::lacking)
+        /** The reasons why the ones of [states] that refuse the run do. */
+        fun refusals(states: Collection<String>): List<Refusal> = states.distinct().filter(::refusedAt).map { state ->
             fun from(outcome: ZdlCommandOutcome) = outcome.from ?: transitions.filter { outcome.to in it.to }.flatMap { if (it.creating) listOf(NONE) else it.from }
-            return lacking.map { way -> way.groupBy { it.answers }.values.joinToString(" and ") { same -> Held(same.flatMap { it.names }.distinct(), emptyList(), same.first().answers).text } }.distinct().joinToString(" or ") to
-                lacking.flatMap { way -> way.flatMap { held -> held.holders.flatMap(::from) } }.distinct().ifEmpty { listOf("no state") }.joinToString(", ")
-        }
+            val lacking = lacking(state)
+            Refusal(
+                listOf(state),
+                lacking.map { way -> way.groupBy { it.answers }.values.joinToString(" and ") { same -> Held(same.flatMap { it.names }.distinct(), emptyList(), same.first().answers).text } }.distinct().joinToString(" or "),
+                lacking.flatMap { way -> way.flatMap { held -> held.holders.flatMap(::from) } }.distinct().ifEmpty { listOf("no state") },
+            )
+        }.groupBy { it.cannot to it.from }.values.map { same -> Refusal(same.flatMap { it.states }, same.first().cannot, same.first().from) }
     }
+
+    /** Where a run cannot do what the flow says: the [states] with the same reason, what it [cannot] do in them and the ones it can do it [from]. */
+    private class Refusal(val states: List<String>, val cannot: String, val from: List<String>)
 
     private fun emissionOf(option: SequenceRunOutcome, index: Int, transitions: List<ZdlTransition>): Emission {
         val emitted = emitted(option, index)
@@ -591,7 +633,7 @@ internal class CommandSteps(
                 assumed = branch.assumed + assumption, silent = if (silent) branch.silent + runIndex else branch.silent, found = branch.found + listOfNotNull(found),
                 pause = pending?.let { Pause(op, runIndex, index, it) }, rows = branch.rows + rows.map { runIndex to it },
                 trail = if (!traced) done.trail else done.trail + (runIndex to Ran(index, if (silent) done.members[index] else current, if (silent) done.members[index] else state, listOf(taken), applied, outside,
-                    if (outside.isNotEmpty() && (if (member.member.many) outside.values + NONE else outside.values).any(emission::refusedAt)) emission.refusal(outside.values + if (member.member.many) listOf(NONE) else emptyList()).let { (events, from) -> "it can $events only from $from" } else null)),
+                    emission.refusals(outside.values).takeIf { it.isNotEmpty() }?.joinToString(" and ", "it can ") { "${it.cannot} only from ${it.from.joinToString(", ")}" })),
             )
         }
         val answer = answerOf(option, runIndex, transitions)
@@ -627,9 +669,14 @@ internal class CommandSteps(
         }
         /** The finding of a run that does nothing in [state]: where one of [found] is a state it cannot emit what the flow says in, or outside every `from` of its [rows]. */
         fun outside(state: String, rows: List<ZdlTransition>, found: Collection<String>): ZflStepFinding =
-            if (found.any(emission::refusedAt)) emission.refusal(found).let { (events, from) ->
-                ZflStepFinding(ZflExplorationChecks.E5, "${run.command} reached while $name is $state, where it cannot $events: only from $from", line, name,
-                    ZflStoryParts("${run.command} runs while $name is $state, where it cannot $events", "$name in one of $from"))
+            if (found.any(emission::refusedAt)) {
+                val refusals = emission.refusals(found)
+                val leaves = rows.flatMap { if (it.creating) listOf(NONE) else it.from }.distinct()
+                // the instances no row leaves; there is always one that does not exist, for a row that creates it
+                val others = found.filter { it != NONE && !emission.refusedAt(it) }.distinct().sorted().joinToString(", ")
+                fun clauses(end: (Refusal) -> String) = refusals.joinToString("; ") { "${it.states.sorted().joinToString(", ")}, where it cannot ${it.cannot}${end(it)}" }
+                ZflStepFinding(ZflExplorationChecks.E5, "${run.command} reached while $name is ${clauses { ": only from ${it.from.joinToString(", ")}" }}${if (others.isEmpty()) "" else "; $others, outside every from: ${leaves.joinToString(", ")}"}", line, name,
+                    ZflStoryParts("${run.command} runs while $name is ${clauses { "" }}${if (others.isEmpty()) "" else "; $others"}", "$name in one of ${refusals.flatMap { it.from }.distinct().joinToString(", ")}"))
             }
             else if (state == NONE && rows.none { it.creating }) ZflStepFinding(ZflExplorationChecks.E8, "${run.trigger ?: "a call"} runs ${run.command}, which leaves only ${rows.flatMap { it.from }.distinct().joinToString(", ")}, on $name that does not exist yet", line, name,
                 ZflStoryParts("${run.trigger ?: "a call"} runs ${run.command} on $name before it exists", "$name created first: ${run.command} leaves only ${rows.flatMap { it.from }.distinct().joinToString(", ")}"))

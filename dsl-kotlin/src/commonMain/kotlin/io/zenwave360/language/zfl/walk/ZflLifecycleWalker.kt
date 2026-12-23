@@ -352,7 +352,7 @@ class ZflLifecycleWalker(
         private val runner = ZflSequencePaths(flow, maxCommandVisits, silentOutcomes = true, conditions = true, linesAfterAsyncCall = true, answersOf = lifecycles::answers)
         /** The same, with the outcomes where a command called does nothing: what a timer or a policy the variant does not follow may do. */
         private val answering = ZflSequencePaths(flow, maxCommandVisits, silentOutcomes = true, conditions = true, linesAfterAsyncCall = true, mayStaySilent = { lifecycles.transitions(it) != null }, answersOf = lifecycles::answers)
-        private val commands = CommandSteps(Semantics(), flow, lifecycles, traced = true, linesSplit = true)
+        private val commands = CommandSteps(Semantics(), flow, lifecycles, traced = true)
 
         private var actions = 0
         private fun action(outcome: SequenceRunOutcome) = Action(actions++, outcome, commands.Plan(outcome))
@@ -574,7 +574,7 @@ class ZflLifecycleWalker(
          */
         private fun waysIn(world: List<List<String>>, action: Action, kind: ZflWalkStepKind, rules: Map<String, Boolean>): List<Branch> {
             val start = Branch(world, emptyList(), rules = rules)
-            var own = commands.runThrough(start, action.plan, null)
+            var own = action.plan.lines.flatMap { commands.runThrough(start, it, null) }
             // the steps of the variant are given, but a command that does nothing answers nothing where its ZDL declares so, nor what the variant does not show
             if (kind == ZflWalkStepKind.VARIANT) own = own.filter { way ->
                 way.silent.none { run ->
@@ -585,7 +585,7 @@ class ZflLifecycleWalker(
             }
             if (own.all { way -> way.declared.isEmpty() && way.possible.values.all { it } }) return own
             val top = action.outcome.runs.first()
-            val others = answersOf(top.command, top.trigger).filter { it !== action }.flatMap { commands.runThrough(start, it.plan, null) }
+            val others = answersOf(top.command, top.trigger).filter { it !== action }.flatMap { it.plan.lines }.flatMap { commands.runThrough(start, it, null) }
             return commands.asDeclared(own.map { true to it } + others.map { false to it }).filter { it.first }.map { it.second }
         }
 
@@ -610,10 +610,13 @@ class ZflLifecycleWalker(
             val wrong = instances.flatMap { instance -> ran.mapNotNull { it.outside[instance] ?: it.before.getOrNull(instance) } }.distinct().ifEmpty { return null }
             val (tracked, transitions) = lifecycles.transitions(run.command) ?: return null
             val name = tracked.member.aggregate
-            val leaves = transitions.flatMap { if (it.creating) listOf(NONE) else it.from }.distinct().joinToString(", ")
+            val leaves = transitions.flatMap { if (it.creating) listOf(NONE) else it.from }.distinct()
+            // several lines of the flow may emit the event of the variant, each refused for its own reason
+            val refused = ran.mapNotNull { it.refusal }.distinct().joinToString(" or ").ifEmpty { null }
+            val reasons = listOfNotNull(refused, "it leaves only ${leaves.joinToString(", ")}".takeIf { refused == null || wrong.any { it !in leaves } })
             return ZflWalkFinding(
                 ZflWalkCheck.COMMAND_IN_WRONG_STATE, Severity.WARNING,
-                "${run.command} runs on ${if (tracked.member.many) "a $name" else name} in ${wrong.joinToString(" or ")}; ${ran.firstNotNullOfOrNull { it.refusal } ?: "it leaves only $leaves"}",
+                "${run.command} runs on ${if (tracked.member.many) "a $name" else name} in ${wrong.joinToString(" or ")}; ${reasons.joinToString(" and ")}",
                 variantId = "", variantTitle = "", member = name, command = run.command, states = wrong, sourceRef = sourceOf(run),
             )
         }
