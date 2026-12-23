@@ -151,6 +151,18 @@ $methods
     }
 
     @Test
+    fun aTargetThatAnotherRowLeavesNeedsAnOutcomeToo() {
+        // spec:dsl-kotlin/command-outcomes#co-r6: rows do not chain, so VOIDED is where a call ends
+        val found = messages("""
+            @success(from: VOIDED, to: VOID_FAILED)
+            @transition(from: AUTHORIZED, to: VOIDED)
+            @transition(from: VOIDED, to: VOID_FAILED)
+            voidPayment(id) Payment
+        """)
+        assertEquals(listOf("voidPayment: VOIDED from AUTHORIZED has no outcome."), found)
+    }
+
+    @Test
     fun aMethodWithoutOutcomesGetsNoOutcomeWarnings() {
         assertEquals(emptyList(), messages("""
             @transition(from: [AUTHORIZED, CAPTURE_FAILED], to: [VOIDED, VOID_FAILED])

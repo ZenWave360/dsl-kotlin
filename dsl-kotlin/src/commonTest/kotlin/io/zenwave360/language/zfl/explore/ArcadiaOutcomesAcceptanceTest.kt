@@ -20,9 +20,12 @@ class ArcadiaOutcomesAcceptanceTest {
     private fun assumed(e: ZflExploration, kind: String) = e.starts.flatMap { it.steps }.flatMap { it.assumed }.count { it.startsWith("$kind:") }
 
     @Test
-    fun theOutcomesOfThePaymentsZdlAreCompleteAndConsistent() {
+    fun theOutcomesOfThePaymentsZdlAreConsistentAndLackOnlyTheStateItsRowsGoThrough() {
         val loaded = load("arcadia/today", flow, withOutcomes)
-        listOf("PaymentsProcessing", "OrdersCheckout").forEach { assertEquals(emptyList(), loaded.zdls.getValue(it).getProblems().map { p -> p["message"] }, it) }
+        fun problems(system: String) = loaded.zdls.getValue(system).getProblems().map { it["message"] }
+        assertEquals(emptyList(), problems("OrdersCheckout"))
+        // spec:dsl-kotlin/command-outcomes#co-r6: the state this model saves on the way is where a call ends, and no outcome says so
+        assertEquals(listOf("authorizePayment: AUTHORIZATION_REQUESTED has no outcome.", "reauthorizePayment: AUTHORIZATION_REQUESTED from FAILED has no outcome."), problems("PaymentsProcessing"))
     }
 
     @Test
