@@ -434,8 +434,13 @@ internal class CommandSteps(
         flow.commands.firstOrNull { it.name == command }?.let { found -> scan(found.steps) + found.occurrences.flatMap { scan(it.steps) } }.orEmpty()
     }
 
-    /** [used] are the rows run when others follow in later steps (spec:dsl-kotlin/flow-explorer#fx-g9); null when this is the last. [rows] are the ones taken here. */
-    private class Target(val state: String, val assumption: String?, val used: List<String>? = null, val outcome: String? = null, val rows: List<String> = emptyList(), val guess: Guess? = null)
+    /**
+     * [used] are the rows run when others follow in later steps (spec:dsl-kotlin/flow-explorer#fx-g9); null when this is the last. [rows] are the ones taken here.
+     * With [stays] it is no state to go to: its outcome, one with no `to`, leaves any instance in the state it has.
+     */
+    private class Target(
+        val state: String, val assumption: String?, val used: List<String>? = null, val outcome: String? = null, val rows: List<String> = emptyList(), val guess: Guess? = null, val stays: Boolean = false,
+    )
 
     private fun applyRun(branch: Branch, option: SequenceRunOutcome, runIndex: Int, op: Int, line: Int?): List<Branch> {
         val (member, transitions) = lifecycles.transitions(option.runs[runIndex].command) ?: return listOf(branch)
@@ -770,7 +775,7 @@ internal class CommandSteps(
         }
         val rows = rowsAt(transitions, state, used)
         val here = failures.filter { it.isOf(state) }.mapNotNull { failure ->
-            if (failure.to == null) Target(state, null)
+            if (failure.to == null) Target(state, null, stays = true)
             else rows.filter { failure.to in it.to }.takeIf { it.isNotEmpty() }?.let { taken -> Target(failure.to, null, outcome = outcomeLabel(command, failure), rows = taken.map { it.path }) }
         }.distinctBy { it.state to it.outcome }
         val later = if (semantics.rowChaining == RowChaining.ALTERNATIVES) emptyList() else rows.flatMap { row ->
@@ -780,7 +785,7 @@ internal class CommandSteps(
                 else failureTargets(next, failures, transitions, taken, command).map { Target(it.state, null, outcome = it.outcome, rows = listOf(row.path) + it.rows) }
             }
         }
-        return (here + later).ifEmpty { listOf(Target(state, null)) }
+        return (here + later).ifEmpty { listOf(Target(state, null, stays = true)) }
     }
 
     private class Moved(
@@ -788,14 +793,15 @@ internal class CommandSteps(
     )
 
     /**
-     * One outcome for every instance of a `[]` member that moves: the distinct states they can reach, each a branch, with what the
+     * One outcome for every instance of a `[]` member that moves: the distinct states they can reach, or staying as they are, each a branch, with what the
      * picked targets assumed and, when some picked row is followed by another, the rows taken so far (the whole member then
      * waits for its next row as one unit).
      */
     private fun combine(current: List<String>, created: List<Target>?, moved: List<List<Target>?>): List<Moved> {
-        val labels = (created.orEmpty() + moved.flatMap { it.orEmpty() }).map { it.state }.distinct()
+        fun Target.label() = if (stays) null else state
+        val labels = (created.orEmpty() + moved.flatMap { it.orEmpty() }).map { it.label() }.distinct()
         return labels.map { label ->
-            fun pick(options: List<Target>) = options.firstOrNull { it.state == label } ?: options.first()
+            fun pick(options: List<Target>) = options.firstOrNull { it.label() == label } ?: options.first()
             val picked = listOfNotNull(created?.let(::pick)) + moved.mapNotNull { it?.let(::pick) }
             val instances = current.mapIndexed { i, state -> moved[i]?.let { pick(it).state } ?: state } + listOfNotNull(created?.let { pick(it).state })
             val pending = picked.mapNotNull { it.used }.flatten().distinct().takeIf { picked.any { target -> target.used != null } }
@@ -854,8 +860,8 @@ internal class CommandSteps(
         return picked.map { target ->
             val taken = takenRows(rows, target.state)
             val used = (usedBefore + taken.map { it.path }).distinct()
-            if (semantics.rowChaining == RowChaining.STEPS && transitions.any { !it.creating && it.path !in used && target.state in it.from }) Target(target.state, target.assumption, used, target.outcome, taken.map { it.path }, target.guess)
-            else Target(target.state, target.assumption, null, target.outcome, taken.map { it.path }, target.guess)
+            if (semantics.rowChaining == RowChaining.STEPS && transitions.any { !it.creating && it.path !in used && target.state in it.from }) Target(target.state, target.assumption, used, target.outcome, taken.map { it.path }, target.guess, target.stays)
+            else Target(target.state, target.assumption, null, target.outcome, taken.map { it.path }, target.guess, target.stays)
         }
     }
 
@@ -872,7 +878,7 @@ internal class CommandSteps(
         val candidates = rows.flatMap { it.to.ifEmpty { listOf(start) } }.distinct()
         if (semantics.rowChaining != RowChaining.ALTERNATIVES && candidates.all(follows)) return candidates.map { Target(it, null) }
         outcomeChoices(start, candidates, rows.first().outcomes, run.events)?.let { declared ->
-            return declared.map { (state, outcome) -> Target(state, null, outcome = outcomeLabel(run.command, outcome)) }.distinctBy { it.state to it.outcome }
+            return declared.map { (state, outcome) -> Target(state, null, outcome = outcomeLabel(run.command, outcome), stays = outcome.to == null) }.distinctBy { Triple(it.state, it.outcome, it.stays) }
         }
         val named = rows.filter { row -> row.to.any { nameMatches(it, runNames) } }
         if (named.isNotEmpty()) return named.flatMap { longestMatches(it.to, runNames) }.distinct().map { Target(it, null) }

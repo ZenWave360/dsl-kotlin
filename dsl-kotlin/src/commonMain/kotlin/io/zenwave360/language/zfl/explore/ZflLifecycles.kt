@@ -46,7 +46,14 @@ internal class ZflLifecycles(val flow: ZflFlow, viewMembers: List<ZflViewMember>
                 machine.transitions.filter { !it.aggregate && it.service == target.service && it.method == target.command }.takeIf { it.isNotEmpty() }?.let { machine to it }
             }
         }
-        val system = flow.commands.firstOrNull { it.name == command }?.system
+        val declared = flow.commands.firstOrNull { it.name == command }
+        val system = declared?.system
+        // the method of its service, also when it has no row: another service may have one with the name
+        if (system != null && declared.service != null && ZdlCommandAnswers.methodOf(zdls, system, declared.service, command) != null) {
+            return machines[system].orEmpty().firstNotNullOfOrNull { machine ->
+                machine.transitions.filter { !it.aggregate && it.service == declared.service && it.method == command }.takeIf { it.isNotEmpty() }?.let { machine to it }
+            }
+        }
         val searched = listOfNotNull(system?.let(machines::get)) + ordered
         return searched.firstNotNullOfOrNull { ofZdl ->
             ofZdl.firstNotNullOfOrNull { machine ->
@@ -91,7 +98,7 @@ internal class ZflLifecycles(val flow: ZflFlow, viewMembers: List<ZflViewMember>
     }
 
     /** Whether the flow runs the rows of [transition]: it declares its command, or calls it by its qualified name. */
-    fun runs(transition: ZdlTransition, system: String?): Boolean = flow.commands.any { it.name == transition.method } ||
+    fun runs(transition: ZdlTransition, system: String?): Boolean = flow.commands.any { command -> command.name == transition.method && machineOf(command.name)?.second.orEmpty().any { it === transition } } ||
         external.any { (name, target) -> if (target == null) name == transition.method else target.system == system && target.service == transition.service && target.command == transition.method }
 
     fun creates(command: String, aggregate: String): Boolean =
