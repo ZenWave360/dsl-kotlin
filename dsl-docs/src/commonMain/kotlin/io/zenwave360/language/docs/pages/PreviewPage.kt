@@ -4,6 +4,7 @@ import io.zenwave360.language.docs.DocsSource
 import io.zenwave360.language.docs.SourceKind
 import io.zenwave360.language.docs.internal.Anchors
 import io.zenwave360.language.docs.internal.Markdown
+import io.zenwave360.language.docs.internal.PageText
 import io.zenwave360.language.docs.internal.string
 import io.zenwave360.language.zdl.view.ZdlDomain
 
@@ -35,8 +36,8 @@ internal object PreviewPage {
 
         // Before the sections, so its heading is numbered in page order, as the client numbers it.
         val toc = anchors.toc()
-        val content = ModuleContent(domain, anchors, safe = true)
-        val sections = apis(document, anchors) + content.services() + content.aggregates() + content.rules() + content.domainEvents() + content.commands() + content.glossary()
+        val content = ModuleContent(domain, anchors, page = PageText.PREVIEW, apis = document.apis)
+        val sections = ModuleContent.BLOCKS.joinToString("") { it.render(content) }
         if (sections.isEmpty()) {
             append("This model has no services, entities or events to show yet.\n")
             return@buildString
@@ -44,33 +45,4 @@ internal object PreviewPage {
         append(toc)
         append(sections)
     }
-
-    @Suppress("UNCHECKED_CAST")
-    private fun apis(document: ZdlDocument, anchors: Anchors): String {
-        val apis = document.model["apis"] as? Map<String, Any?> ?: return ""
-        val rows = apis.mapNotNull { (key, raw) ->
-            val api = raw as? Map<String, Any?> ?: return@mapNotNull null
-            val name = (api["name"] as? String) ?: key
-            val type = api["type"] as? String ?: ""
-            val role = api["role"] as? String ?: ""
-            val location = api["uri"] as? String ?: ""
-            listOf(Markdown.safeInline(name), Markdown.safeInline(type), Markdown.safeInline(role), location(location))
-        }
-        if (rows.isEmpty()) return ""
-        return buildString {
-            append(anchors.heading(2, "APIs"))
-            append("The APIs this model provides or uses.\n\n")
-            append(Markdown.table(listOf("API", "Kind", "Role", "Location"), rows)).append('\n')
-        }
-    }
-
-    /** Only paths the preview host can follow are links. Everything else remains escaped text. */
-    private fun location(uri: String): String {
-        val href = uri.takeIf(::linkableLocation)?.replace("(", "%28")?.replace(")", "%29")
-        return if (href == null) Markdown.safeLiteral(uri) else "[${Markdown.safeLiteral(uri)}]($href)"
-    }
-
-    private fun linkableLocation(uri: String): Boolean =
-        (uri.startsWith("http://", ignoreCase = true) || uri.startsWith("https://", ignoreCase = true) || !uri.contains(':') && !uri.startsWith('/')) &&
-            uri.matches(Regex("[-A-Za-z0-9._~:!$&'*+,;=@%/?#()]+"))
 }

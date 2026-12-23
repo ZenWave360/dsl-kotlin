@@ -2,10 +2,10 @@ package io.zenwave360.language.docs.pages
 
 import io.zenwave360.language.docs.internal.Anchors
 import io.zenwave360.language.docs.internal.Markdown
+import io.zenwave360.language.docs.internal.PageText
 import io.zenwave360.language.docs.internal.resolveRuleRef
 import io.zenwave360.language.docs.internal.ruleAnchor
 import io.zenwave360.language.docs.internal.ruleKey
-import io.zenwave360.language.docs.internal.ruleTags
 import io.zenwave360.language.zdl.architecture.ZdlArchitecture
 import io.zenwave360.language.zdl.view.AggregateLifecycle
 import io.zenwave360.language.zdl.view.CommandAdapter
@@ -30,8 +30,8 @@ import io.zenwave360.language.zdl.view.ZdlTypeKind
  * gives the adapters of a command with the owner module of listener and AsyncAPI events resolved (null:
  * use the unresolved ones). [modulePage] is the page of a module, relative to this page.
  *
- * With [safe] the text the user wrote (descriptions, names) goes through [Markdown.safeInline] and [Markdown.safeJavadoc],
- * so it cannot add HTML, images or links to the page; see there.
+ * [page] says how the text the user wrote (descriptions, names) is written; in a safe page it cannot add HTML, images or links.
+ * [apis] is the `apis` block of the model, for [apis].
  */
 internal class ModuleContent(
     private val domain: ZdlDomain,
@@ -39,20 +39,17 @@ internal class ModuleContent(
     private val moduleId: String? = null,
     private val resolvedAdapters: (service: String, method: String) -> List<CommandAdapter>? = { _, _ -> null },
     private val modulePage: (moduleId: String) -> String? = { null },
-    private val safe: Boolean = false,
+    private val page: PageText = PageText.GENERATED,
+    private val apis: Map<String, Any?> = emptyMap(),
 ) {
 
-    /** The text of a heading. */
-    private fun inline(text: String?): String = if (safe) Markdown.safeHeading(text) else Markdown.inline(text)
+    private fun inline(text: String?): String = page.heading(text)
 
-    /** Text the model gave (a name, a type, an annotation value) written in a cell, a link label or a line. */
-    private fun text(text: String): String = if (safe) Markdown.safeInline(text) else text
+    private fun text(text: String): String = page.text(text)
 
-    /** A code span; in a safe page one whose text has markup or a URL is written escaped instead, so the page carries neither. */
-    private fun code(text: String): String =
-        if (safe && (text.contains('<') || text.contains('>') || text.contains("://") || text.contains('['))) Markdown.safeLiteral(text) else Markdown.code(text)
+    private fun code(text: String): String = page.code(text)
 
-    private fun javadoc(text: String?): String = if (safe) Markdown.safeJavadoc(text) else Markdown.javadoc(text)
+    private fun javadoc(text: String?): String = page.javadoc(text)
 
     /** `## Architecture`: the module flowchart, or nothing when the module has no commands or events. */
     fun architecture(architecture: ZdlArchitecture, moduleId: String): String {
@@ -66,6 +63,35 @@ internal class ModuleContent(
         }
     }
 
+    /** `## APIs`: the APIs the model provides or uses. The generated folder has pages of its own for them. */
+    @Suppress("UNCHECKED_CAST")
+    fun apis(): String {
+        val rows = apis.mapNotNull { (key, raw) ->
+            val api = raw as? Map<String, Any?> ?: return@mapNotNull null
+            val name = (api["name"] as? String) ?: key
+            val type = api["type"] as? String ?: ""
+            val role = api["role"] as? String ?: ""
+            val location = api["uri"] as? String ?: ""
+            listOf(text(name), text(type), text(role), location(location))
+        }
+        if (rows.isEmpty()) return ""
+        return buildString {
+            append(anchors.heading(2, "APIs"))
+            append("The APIs this model provides or uses.\n\n")
+            append(Markdown.table(listOf("API", "Kind", "Role", "Location"), rows)).append('\n')
+        }
+    }
+
+    /** Only paths the preview host can follow are links, and in a dossier only absolute ones. Everything else remains escaped text. */
+    private fun location(uri: String): String {
+        val href = uri.takeIf { linkableLocation(it) && (page != PageText.DOSSIER || Markdown.absoluteLink(it)) }?.replace("(", "%28")?.replace(")", "%29")
+        return if (href == null) Markdown.safeLiteral(uri) else "[${Markdown.safeLiteral(uri)}]($href)"
+    }
+
+    private fun linkableLocation(uri: String): Boolean =
+        (uri.startsWith("http://", ignoreCase = true) || uri.startsWith("https://", ignoreCase = true) || !uri.contains(':') && !uri.startsWith('/')) &&
+            uri.matches(Regex("[-A-Za-z0-9._~:!$&'*+,;=@%/?#()]+"))
+
     /** `## Services`: one EventStorming diagram per service. */
     fun services(): String {
         if (domain.services.isEmpty()) return ""
@@ -77,7 +103,7 @@ internal class ModuleContent(
                 append(anchors.heading(3, inline(service.name)))
                 service.javadoc?.let { append(javadoc(it)).append("\n\n") }
                 diagram.mermaid?.let { append(Markdown.mermaid(it)).append('\n') }
-                if (safe) {
+                if (page.safe) {
                     // The generator's line puts names between backticks, which a name with a backtick would close.
                     diagram.queries.takeIf { it.isNotEmpty() }?.let { append("Queries: ").append(it.joinToString(", ") { q -> code(q) }).append(".\n\n") }
                 } else {
@@ -101,7 +127,7 @@ internal class ModuleContent(
                 lifecycles[diagram.aggregate]?.let { lifecycle ->
                     append(anchors.heading(4, "Lifecycle"))
                     append(Markdown.mermaid(lifecycle.mermaid)).append('\n')
-                    append(if (safe) lifecycleCaption(lifecycle) else lifecycle.caption).append("\n\n")
+                    append(if (page.safe) lifecycleCaption(lifecycle) else lifecycle.caption).append("\n\n")
                 }
             }
             classes.inputs?.let {
@@ -144,10 +170,10 @@ internal class ModuleContent(
             append("The business rules of the module, and the commands that apply them.\n\n")
             for (rule in domain.rules) {
                 append(anchors.heading(3, inline(rule.name), ruleAnchor(rule.aggregate, rule.name)))
-                if (rule.options.isNotEmpty()) append(ruleTags(rule.options)).append("\n\n")
-                rule.javadoc?.takeIf { it.isNotBlank() }?.let { append(text(it.replace(Regex("\\s*[\\r\\n]+\\s*"), " ").trim())).append("\n\n") }
+                if (rule.options.isNotEmpty()) append(page.tags(rule.options)).append("\n\n")
+                rule.javadoc?.takeIf { it.isNotBlank() }?.let { append(page.paragraph(it)).append("\n\n") }
                 rule.aggregate?.let { append("Aggregate: ").append(text(it)).append("\n\n") }
-                if (rule.value.isNotBlank()) append(text(rule.value.replace(Regex("\\s*[\\r\\n]+\\s*"), " ").trim())).append("\n\n")
+                if (rule.value.isNotBlank()) append(page.paragraph(rule.value)).append("\n\n")
                 val appliedBy = domain.services.flatMap { s ->
                     s.methods.filter { m -> m.rules.any { resolveRuleRef(it, ruleList) == ruleKey(rule.aggregate, rule.name) } }.map { "${s.name}.${it.name}" }
                 }
@@ -276,4 +302,17 @@ internal class ModuleContent(
         Markdown.table(listOf("Field", "Type", "Description"), domain.fieldsOf(type).map { f -> listOf(text(f.name), fieldType(f), javadoc(f.javadoc)) })
 
     private fun fieldType(f: ZdlField): String = (if (f.json) "@json " else "") + typeLink(f.type, f.isArray)
+
+    companion object {
+        /** The blocks of a ZDL that come from the document alone, in the order of its preview. */
+        val BLOCKS: List<Block<ModuleContent>> = listOf(
+            Block("apis", "APIs") { it.apis() },
+            Block("services", "Services") { it.services() },
+            Block("aggregates", "Aggregates") { it.aggregates() },
+            Block("rules", "Rules") { it.rules() },
+            Block("domainEvents", "Domain events") { it.domainEvents() },
+            Block("commands", "Commands") { it.commands() },
+            Block("glossary", "Glossary") { it.glossary() },
+        )
+    }
 }

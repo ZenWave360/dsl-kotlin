@@ -17,7 +17,7 @@ internal fun resolveRuleRef(ref: String, rules: List<Pair<String?, String>>): St
 }
 
 /** The annotations of a rule as inline code tags (`@invariant`, `@rule(severity: high)`), or empty. */
-internal fun ruleTags(options: Map<String, String?>): String =
+internal fun ruleTags(options: Map<String, String?>, code: (String) -> String = Markdown::code): String =
     options.entries.joinToString(" ") { (name, value) ->
-        Markdown.code(if (value == null || value == "true") "@$name" else "@$name($value)")
+        code(if (value == null || value == "true") "@$name" else "@$name($value)")
     }

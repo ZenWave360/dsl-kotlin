@@ -55,17 +55,24 @@ internal object Markdown {
      * Javadoc as safe CommonMark. Each source line ends in a CommonMark hard break; empty lines remain paragraph breaks.
      * Markdown emphasis, lists, inline code and links are retained, while raw HTML and images are text. Headings, quotes,
      * rules, fences and tables are escaped so the Javadoc cannot alter the page structure or its generated fences.
+     * A link whose destination [keepLink] refuses shows its label only.
      */
-    fun safeJavadoc(text: String?): String {
+    fun safeJavadoc(text: String?, keepLink: (String) -> Boolean = { true }): String {
         val lines = text.orEmpty().lines().map { it.trim().removePrefix("*").trimStart() }
         return buildString {
             lines.forEachIndexed { index, line ->
-                append(safeJavadocLine(line))
+                append(safeJavadocLine(line, keepLink))
                 if (line.isNotBlank() && index < lines.lastIndex) append("  ")
                 if (index < lines.lastIndex) append('\n')
             }
         }
     }
+
+    /** [safeJavadoc] for text that is one paragraph and has no comment markers. */
+    fun safeParagraph(text: String?, keepLink: (String) -> Boolean = { true }): String = safeJavadocLine(inline(text), keepLink)
+
+    /** An `http(s)` or `mailto` destination that is the same wherever the page is, and has nothing that could end the link. */
+    fun absoluteLink(href: String): Boolean = ABSOLUTE_LINK.matches(href)
 
     /**
      * [safeInline] for the text of a heading. A closing run of `#` is escaped: the client reads it as the end of the heading and
@@ -86,8 +93,8 @@ internal object Markdown {
         }
     }
 
-    private fun safeJavadocLine(text: String): String {
-        val escaped = safeJavadocInline(text).replace("|", "\\|")
+    private fun safeJavadocLine(text: String, keepLink: (String) -> Boolean): String {
+        val escaped = safeJavadocInline(text, keepLink).replace("|", "\\|")
         val listItem = LIST_ITEM_START.matchEntire(escaped)
         return if (listItem != null) listItem.groupValues[1] + safeJavadocContainer(listItem.groupValues[2])
         else if (BLOCK_START.containsMatchIn(escaped)) "\\$escaped"
@@ -95,7 +102,7 @@ internal object Markdown {
     }
 
     /** Preserve links for the preview host to decide where they open, but keep all other user text inert. */
-    private fun safeJavadocInline(text: String): String = buildString {
+    private fun safeJavadocInline(text: String, keepLink: (String) -> Boolean): String = buildString {
         var copied = 0
         var searchFrom = 0
         while (searchFrom < text.length) {
@@ -116,8 +123,9 @@ internal object Markdown {
                 continue
             }
             append(safeInline(text.substring(copied, start)))
-            append('[').append(safeInline(text.substring(start + 1, labelEnd))).append("](")
-                .append(text.substring(labelEnd + 2, destinationEnd)).append(')')
+            val label = safeInline(text.substring(start + 1, labelEnd))
+            val destination = text.substring(labelEnd + 2, destinationEnd)
+            if (keepLink(destination)) append('[').append(label).append("](").append(destination).append(')') else append(label)
             copied = destinationEnd + 1
             searchFrom = copied
         }
@@ -133,6 +141,7 @@ internal object Markdown {
         else -> text
     }
 
+    private val ABSOLUTE_LINK = Regex("(?:https?://|mailto:)[-A-Za-z0-9._~:!$&'*+,;=@%/?#()]+", RegexOption.IGNORE_CASE)
     private val HEADING_START = Regex("^#{1,6}(?:\\s|$)")
     private val QUOTE_START = Regex("^>")
     private val SETEXT_START = Regex("^[-=]+\\s*$")

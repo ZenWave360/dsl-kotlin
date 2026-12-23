@@ -12,6 +12,7 @@ internal class ZdlDocument(val source: DocsSource) {
     val model: ZdlModel = ZdlParser().parseModel(source.content)
     val title: String? = model["config"].asMap().string("title")
     val version: String? = model["config"].asMap().string("version")
+    val apis: Map<String, Any?> get() = model["apis"].asMap()
 
     val problems: List<String> = model.getProblems().map { problemText(it) }
 }
