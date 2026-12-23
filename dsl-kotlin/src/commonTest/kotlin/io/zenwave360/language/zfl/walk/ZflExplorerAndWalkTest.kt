@@ -427,7 +427,8 @@ class ZflExplorerAndWalkTest {
         val differ = mutableListOf<String>()
         // from HELD, which sell leaves: the steps of a variant are given, so what listens to a sell that does nothing runs in the walk
         fun compare(lines: String, outer: Pair<String, String>) {
-            someRows.forEach { row ->
+            // where the first of two rows is not the one of Sold, sell does nothing in HELD: here it is
+            someRows.map { it.replace("@success(to: SOLD, events: Sold)\n@failure(from: WAITING", "@success(to: WAITING, events: Sold)\n@failure(from: WAITING") }.forEach { row ->
                 someRejections.forEach { rejection ->
                     val stock = stockZdl("HELD", "$row\n$rejection").replace("sell(ItemInput) Item | Denied | Closed withEvents Sold", "sell(ItemInput) Item withEvents Sold")
                     val zfl = listening(lines, outer)

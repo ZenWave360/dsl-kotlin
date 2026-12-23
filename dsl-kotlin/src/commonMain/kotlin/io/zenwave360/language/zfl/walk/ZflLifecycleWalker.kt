@@ -29,7 +29,7 @@ import io.zenwave360.language.zfl.semantic.ZflTimer
  *
  * A walk replays the commands of a variant (spec:flows/eventflow#ef-r25). Each member starts as `none`; a command applies
  * the `@transition` row of its method whose `from` holds the member's state (rows are alternatives, not a chain: a call takes one, spec:dsl-kotlin/flow-explorer#fx-g9), a creating
- * row only when it is `none`. An event that `@success` or `@failure` hold only for other states is not emitted there (spec:dsl-kotlin/command-outcomes#co-r9). When several `to` could apply, the run's `@outcome` and the events it ends with pick
+ * row only when it is `none`. What `@success` or `@failure` hold only for other states is not emitted, nor answered, there (spec:dsl-kotlin/command-outcomes#co-r9). When several `to` could apply, the run's `@outcome` and the events it ends with pick
  * the state whose name ends theirs (`PaymentVoidFailed` → `VOID_FAILED`); when none does, every `to` stays possible, and
  * the next command keeps those it leaves. A member with `[]` gets a new instance from each creating transition, and any
  * other transition applies to every instance. An event triggers every policy that lists it, while a variant follows only
@@ -624,7 +624,7 @@ class ZflLifecycleWalker(
         private fun asked(action: Action): Set<Int> = askedBy.getOrPut(action.id) {
             val top = action.outcome.runs.first()
             val own = listOf(action.outcome)
-            val rejects = own.first().runs.any { run -> lifecycles.transitions(run.command)?.second?.first()?.outcomes.orEmpty().any { !it.success && it.to == null || it.from != null && it.events.isNotEmpty() } }
+            val rejects = own.first().runs.any { run -> lifecycles.transitions(run.command)?.second?.first()?.outcomes.orEmpty().any { !it.success || it.from != null || it.to != null } }
             (if (rejects) own + answersOf(top.command, top.trigger).map { it.outcome } else own).flatMap { outcome ->
                 outcome.runs.mapNotNull { run -> lifecycles.transitions(run.command)?.takeIf { (tracked, rows) -> !tracked.member.many || rows.any { !it.creating } }?.first?.member?.aggregate } +
                     outcome.marks.flatMap { mark ->

@@ -255,12 +255,17 @@ class ZflOneTransitionPerCallTest {
 
     @Test
     fun aFailureInTheMiddleOfAChainIsNotAnsweredByTheFirstRow() {
-        // spec:dsl-kotlin/state-machines#fv-r4: the explorer and the walk take one row, and the failure is of a state this call does not reach
+        // spec:dsl-kotlin/state-machines#fv-r4: the explorer and the walk take one row, and neither outcome is of it: the failure has another `from`,
+        // and the success, with none, holds only where a row leads to AUTHORIZED (spec:dsl-kotlin/command-outcomes#co-r9)
         val zdl = paymentZdl("@success(to: AUTHORIZED, events: PaymentAuthorized)\n@failure(from: REQUESTED, to: DECLINED, events: PaymentDeclined)")
         val zfl = paymentFlow("emits PaymentAuthorized\nemits PaymentDeclined", "authorized: PaymentAuthorized\ndeclined: PaymentDeclined")
-        val expected = setOf<Pair<String?, String>>("PaymentAuthorized" to "REQUESTED")
-        assertEquals(expected, ExplorerFixtures.explore(zfl, zdl = zdl).starts.single().ends("Payment"))
-        assertEquals(expected, walk(zfl, zdl).ends("Payment"))
+        val start = ExplorerFixtures.explore(zfl, zdl = zdl, enabled = setOf("E5")).starts.single()
+        assertEquals(setOf<Pair<String?, String>>(null to "none"), start.ends("Payment"))
+        assertEquals(setOf("E5"), start.findings.map { it.check }.toSet())
+        assertEquals(setOf("none"), walk(zfl, zdl).ends("Payment").map { it.second }.toSet())
+        // with the rows in steps the call goes through REQUESTED, where both are
+        val steps = ExplorerFixtures.explore(zfl, Semantics(rowChaining = RowChaining.STEPS), zdl).starts.single()
+        assertEquals(setOf<Pair<String?, String>>("PaymentAuthorized" to "AUTHORIZED", "PaymentDeclined" to "DECLINED"), steps.ends("Payment"))
     }
 
     private fun lineZdl(initial: String, outcomes: String, rows: String = "@transition(from: [A, B], to: [XDONE, YDONE, ZDONE])") = """
@@ -342,5 +347,112 @@ class ZflOneTransitionPerCallTest {
         assertEquals(setOf("XDONE") to emptyList(), line("Shipped", lineZdl("A", "", rows)))
         // PaymentVoidFailed is VOID_FAILED, of the other row, and not FAILED
         assertEquals(setOf("XDONE") to emptyList(), line("PaymentVoidFailed", lineZdl("A", "", rows.replace("SHIPPED", "VOID_FAILED"))))
+    }
+
+    /** act on an order in [initial], by each form of a call whose caller answers with an event of its own; [brings] the order with `call … returns`. */
+    private fun answered(zdl: String, answers: List<String>, on: List<String> = answers, brings: Boolean = false): Pair<Set<Pair<String?, String>>, List<String>> {
+        val signals = on.joinToString("\n") { "on $it emits Heard$it" }
+        fun flow(name: String, block: String) = """
+            systems { Shop { service OrderService { commands: act } } }
+            flow AnswerFlow {
+                view AnswerView by Order.orderId { Order }
+                start Made { orderId String }
+                when Made do outer {
+                    call $name${if (brings) " returns Order" else ""}
+                    $signals
+                    emits Done
+                }
+                $block
+                end { done: Done
+                    ${on.joinToString("\n") { "heard$it: Heard$it" }} }
+            }
+        """
+        val declared = "do act { service Shop.OrderService\n${answers.joinToString("\n") { "response $it" }} }"
+        return mapOf("qualified" to flow("Shop.OrderService.act", ""), "declared" to flow("act", declared)).map { (form, zfl) ->
+            val start = ExplorerFixtures.explore(zfl, zdl = zdl, enabled = setOf("E5")).starts.single()
+            val walked = walk(zfl, zdl).variants.filter { variant -> variant.walks.isNotEmpty() && variant.findings.none { it.check == ZflWalkCheck.COMMAND_IN_WRONG_STATE } }
+                .flatMap { variant -> variant.walks.flatMap { walk -> walk.atRest.getValue("Order").map { variant.endEvent to it } } }.toSet()
+            val found = start.findings.map { it.message.replace("Shop.OrderService.act", "act") }
+            if (found.isEmpty()) assertEquals(start.ends("Order"), walked, "walk of $form")
+            // the variants that hear nothing are the ones the walk can take where the call does nothing
+            else assertTrue(start.ends("Order").containsAll(walked), "walk of $form $walked")
+            start.ends("Order") to found
+        }.distinct().also { assertEquals(1, it.size, "$it") }.single()
+    }
+
+    private val chainRows = "@transition(to: A)\n@transition(from: A, to: XDONE)"
+
+    @Test
+    fun anOutcomeWithNoFromHoldsOnlyWhereTheRowThatAppliesLeadsToIts() {
+        // spec:dsl-kotlin/command-outcomes#co-r9: XDONE is of A and YDONE of B
+        val apart = "@transition(from: A, to: XDONE)\n@transition(from: B, to: YDONE)"
+        val each = "@success(to: XDONE, events: E1)\n@success(to: YDONE, events: E2)"
+        fun only(state: String, event: String, from: String) = setOf(state) to listOf("act reached while Order is $state, where it cannot emit $event: only from $from")
+        assertEquals(setOf("XDONE") to emptyList(), line("E1", lineZdl("A", each, apart)))
+        assertEquals(only("A", "E2", "B"), line("E2", lineZdl("A", each, apart)))
+        assertEquals(setOf("YDONE") to emptyList(), line("E2", lineZdl("B", each, apart)))
+        assertEquals(only("B", "E1", "A"), line("E1", lineZdl("B", each, apart)))
+        mapOf("A" to ("E1" to "XDONE"), "B" to ("E2" to "YDONE")).forEach { (initial, end) ->
+            assertEquals(setOf<Pair<String?, String>>("Heard${end.first}" to end.second) to emptyList(), answered(lineZdl(initial, each, apart), listOf("E1", "E2")))
+        }
+        // with no `to` it holds wherever the command runs
+        val stays = "@success(to: XDONE, events: E1)\n@failure(events: E2)"
+        assertEquals(setOf("B") to emptyList(), line("E2", lineZdl("B", stays, apart)))
+        // a rejection declared for the state is what the command does there (spec:dsl-kotlin/command-outcomes#co-r10)
+        assertEquals(emptyList(), ExplorerFixtures.explore(lineFlow("E2", false), zdl = lineZdl("A", "$each\n@failure(from: A, error: No)", apart).replace(") Order with", ") Order | No with"), enabled = setOf("E5")).starts.single().findings.map { it.message })
+        // a failure by its error too: it cannot be answered where no row leads to its `to`
+        val fails = "@success(to: XDONE, events: E1)\n@failure(to: YDONE, error: No)"
+        val zdl = lineZdl("A", fails, apart).replace(") Order with", ") Order | No with")
+        assertEquals(setOf<Pair<String?, String>>("HeardE1" to "XDONE"), answered(zdl, listOf("E1", "No")).first)
+    }
+
+    @Test
+    fun theSecondCallOfACommandDoesNotEmitTheEventOfTheFirst() {
+        val outcomes = "@success(to: A, events: E1)\n@success(from: A, to: XDONE, events: E2)"
+        val zfl = """
+            systems { Shop { service OrderService { commands: act } } }
+            flow TwiceFlow {
+                view TwiceView by Order.orderId { Order }
+                start Made { orderId String }
+                when Made do act { service Shop.OrderService
+                    emits E1
+                    emits E2 }
+                when E1 do again { call Shop.OrderService.act
+                    on E1 emits First
+                    on E2 emits Second }
+                end { first: First
+                    second: Second
+                    early: E2 }
+            }
+        """
+        val zdl = lineZdl("A", outcomes, chainRows)
+        val expected = setOf<Pair<String?, String>>("Second" to "XDONE")
+        val start = ExplorerFixtures.explore(zfl, zdl = zdl, enabled = setOf("E5")).starts.single()
+        assertEquals(expected, start.ends("Order"))
+        assertEquals(emptyList(), start.findings)
+        assertEquals(expected, walk(zfl, zdl).ends("Order"))
+    }
+
+    @Test
+    fun aSuccessAnsweredByTypeNeedsASuccessOfTheState() {
+        val row = "@transition(from: [A, B], to: [XDONE, YDONE])"
+        val ofA = "@success(from: A, to: XDONE, events: E1)\n@failure(from: B, to: YDONE, error: No)"
+        fun zdl(initial: String, outcomes: String) = lineZdl(initial, outcomes, row).replace(") Order with", ") Order | No with").replace("[E1 | E2]", "E1").replace("event E1", "output No { reason String }\nevent E1")
+        fun rests(vararg ends: Pair<String?, String>) = setOf(*ends)
+        listOf(false, true).forEach { brings ->
+            assertEquals(rests("HeardNo" to "YDONE") to emptyList(), answered(zdl("B", ofA), listOf("Order", "No"), brings = brings), "$brings")
+            // nothing left: the caller goes on, as with an event
+            val lone = "@success(from: A, to: XDONE, events: E1)"
+            val refused = rests("Done" to "B") to listOf("act reached while Order is B, where it cannot answer Order: only from A")
+            assertEquals(refused, answered(zdl("B", lone).replace("Order | No", "Order"), listOf("Order"), brings = brings), "$brings")
+            // nobody hears it
+            assertEquals(refused.first, answered(zdl("B", "@success(from: A, to: XDONE)").replace("Order | No", "Order").replace(" withEvents E1", ""), listOf("Order"), on = emptyList(), brings = brings).first, "$brings")
+            // a method with no @success picks by the row
+            assertEquals(rests("HeardOrder" to "XDONE", "HeardOrder" to "YDONE", "HeardNo" to "YDONE") to emptyList(), answered(zdl("B", "@failure(from: B, to: YDONE, error: No)"), listOf("Order", "No"), brings = brings), "$brings")
+        }
+        // by a command that a `when` runs
+        val zfl = "systems { Shop { service OrderService { commands: act } } }\nflow F { view V by Order.orderId { Order }\nstart Made { orderId String }\nwhen Made do act { service Shop.OrderService\nresponse Order }\nend { done: Order } }"
+        assertEquals(rests(null to "B"), ExplorerFixtures.explore(zfl, zdl = zdl("B", ofA)).starts.single().ends("Order"))
+        assertEquals(setOf("B"), walk(zfl, zdl("B", ofA)).ends("Order").map { it.second }.toSet())
     }
 }

@@ -240,8 +240,8 @@ class ZflQualifiedCallTest {
         listOf(RowChaining.STEPS, RowChaining.CHAINED).forEach { chaining ->
             assertEquals(setOf("Paid" to "RELEASED", "Late" to "LOST"), reached(outcomes + chained + method, eachAnswer, Semantics(rowChaining = chaining)), "$chaining")
         }
-        // a call takes one row, and the failure is of a state it does not find (spec:dsl-kotlin/command-outcomes#co-r9)
-        assertEquals(setOf("Paid" to "RELEASING"), reached(outcomes + chained + method, eachAnswer))
+        // a call takes one row, which leads to neither outcome: nothing is left to answer (spec:dsl-kotlin/command-outcomes#co-r9)
+        assertEquals(emptySet(), reached(outcomes + chained + method, eachAnswer))
         val steps = Semantics(rowChaining = RowChaining.STEPS)
         // a failure with no `from` is of the row that has its `to`
         assertEquals(setOf("Paid" to "RELEASED", "Late" to "LOST"), reached(outcomes.replace("from: RELEASING, ", "") + chained + method, eachAnswer, steps))
