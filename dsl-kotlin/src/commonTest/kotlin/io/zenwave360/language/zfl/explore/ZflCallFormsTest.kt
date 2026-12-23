@@ -118,4 +118,59 @@ class ZflCallFormsTest {
         // a method with no row changes nothing, whatever the one of the other service does
         check("BillService", "Bill", shop(""), mapOf("Item" to listOf("HELD"), "Bill" to listOf("OPEN")))
     }
+
+    private fun orders(initial: String) = """
+        @aggregate @lifecycle(field: status, initial: $initial)
+        entity Order { orderId String required unique  status OrderStatus }
+        enum OrderStatus { A, B, XDONE, YDONE }
+        input OrderInput { orderId String }
+        output Err { reason String }
+        service OrderService for (Order) {
+            @success(from: A, to: XDONE)
+            @failure(from: A, to: YDONE, error: Err)
+            @transition(from: [A, B], to: [XDONE, YDONE])
+            act(OrderInput) Order | Err
+        }
+    """
+
+    @Test
+    fun theMemberThatACallReturnsIsAnAnswerByItsType() {
+        // spec:dsl-kotlin/command-outcomes#co-r9: also when the command that the flow declares does not list it
+        fun flow(name: String, block: String) = """
+            systems { Shop { service OrderService { commands: act } } }
+            flow ReturnsFlow {
+                view ReturnsView by Order.orderId { Order }
+                start Go { orderId String }
+                when Go do sup { call $name returns Order
+                    on Err emits Failed
+                    emits Finished }
+                $block
+                end { failed: Failed
+                    finished: Finished }
+            }
+        """
+        // the lint wants the `on` of a declared command among its answers: with none, nobody hears Err
+        val unlisted = flow("act", "do act { service Shop.OrderService }").replace("on Err emits Failed", "").replace("failed: Failed", "")
+        val forms = mapOf("qualified" to flow("Shop.OrderService.act", "")) +
+            listOf("response Order\nresponse Err", "response Err").associateWith { flow("act", "do act { service Shop.OrderService\n$it }") } + ("nothing" to unlisted)
+        forms.forEach { (form, zfl) ->
+            // it can give neither answer in B: the message names the one that the command lists
+            val answer = if (form == "response Err") "Err" else "Order"
+            val refused = ExplorerFixtures.explore(zfl, zdl = orders("B"), enabled = setOf("E5")).starts.single()
+            assertEquals(setOf("Finished" to "B"), refused.atRest.map { it.ends.single() to it.members.getValue("Order") }.toSet(), form)
+            assertEquals(listOf("act reached while Order is B, where it cannot answer $answer: only from A"), refused.findings.map { it.message.replace("Shop.OrderService.", "") }, form)
+            val expectedInA = setOf("Finished" to "XDONE") + if (form == "nothing") emptySet() else setOf("Failed" to "YDONE")
+            assertEquals(expectedInA, ExplorerFixtures.explore(zfl, zdl = orders("A")).starts.single().atRest.map { it.ends.single() to it.members.getValue("Order") }.toSet(), form)
+
+            // the variant of a command that lists no answer does not have its call: its walk says nothing of it
+            if (form == "nothing") return@forEach
+            // with Err alone there is no variant where the member comes back
+            val end = if (form == "response Err") "Failed" else "Finished"
+            val walked = walk(zfl, orders("B")).variants.filter { it.endEvent == end }
+            assertEquals(setOf(listOf("B")), walked.flatMap { it.walks }.map { it.atRest.getValue("Order") }.toSet(), "walk of $form")
+            assertEquals(listOf("act runs on Order in B; it can answer $answer only from A"), walked.flatMap { it.findings }.map { it.message.replace("Shop.OrderService.", "").substringBefore(" (in ") }.distinct(), "walk of $form")
+            val drawn = expectedInA.filter { form != "response Err" || it.first == end }.toSet()
+            assertEquals(drawn, walk(zfl, orders("A")).variants.flatMap { variant -> variant.walks.flatMap { walk -> walk.atRest.getValue("Order").map { variant.endEvent!! to it } } }.toSet(), "walk of $form")
+        }
+    }
 }

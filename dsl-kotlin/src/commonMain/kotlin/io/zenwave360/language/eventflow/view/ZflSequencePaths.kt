@@ -649,14 +649,16 @@ class ZflSequencePaths(
                 (reply.events + reply.responses).any { handled(it) && known?.kindOf(it) != ZdlAnswerKind.SUCCESS }
         }
         val index = sent.runs.size
+        // the member is an answer by its type, also when the command does not list it
+        val brought = listOf(member).filter { known?.kindOf(it) == ZdlAnswerKind.SUCCESS }
         val read = answered.map { reply ->
             // a success that an `on` handles is not a failure: the member is read and the `on` fires
             if ((reply.events + reply.responses).any(::handled)) return@map reply
             val success = reply.responses.filter { known?.kindOf(it) == ZdlAnswerKind.SUCCESS }
-            val runs = reply.state.runs.toMutableList().also { it[index] = it[index].copy(responses = emptyList(), unheard = it[index].unheard + success) }
+            val runs = reply.state.runs.toMutableList().also { it[index] = it[index].copy(responses = emptyList(), unheard = (it[index].unheard + success).ifEmpty { if (reply.events.isEmpty() && reply.responses.isEmpty() && reply.noop == null) brought else emptyList() }) }
             reply.copy(state = reply.state.copy(runs = runs), responses = emptyList())
         }.distinctBy { it.state.runs to it.state.marks }.ifEmpty {
-            val run = SequenceRun(callee.name, null)
+            val run = SequenceRun(callee.name, null, unheard = brought)
             val answer = SequenceAnswer(sent.stack.last(), index + 1, index, silent = false, member = null).takeIf { mayStaySilent(callee.name) }
             listOf(Outcome(sent.copy(runs = sent.runs + run, callers = sent.callers + sent.stack.lastOrNull(), marks = sent.marks + listOfNotNull(answer)), emptyList(), emptyList(), callee.participant))
         }
