@@ -16,4 +16,14 @@ class JsBrowserSmokeTest {
         assertEquals(listOf("README.md", "architecture.md", "domain.md"), output.files.map { it.path })
         assertTrue(output.files.last().content.contains("class Order"))
     }
+
+    @Test
+    fun writesADossierFromAnInlineModel() {
+        val source = DocsSource(SourceKind.ZDL, "model.zdl", "entity Order { name String }")
+        val dossier = DslDocs().dossier(listOf(DossierEntry(source, listOf("glossary"))), "Orders")
+
+        assertEquals(emptyList(), dossier.problems)
+        assertTrue(dossier.content.startsWith("# Orders\n"))
+        assertTrue(dossier.content.contains("### Glossary"))
+    }
 }

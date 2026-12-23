@@ -13,6 +13,8 @@ package io.zenwave360.language.docs.internal
 internal class Anchors private constructor(
     private val resolved: Map<String, String>?,
     private val entries: List<TocEntry> = emptyList(),
+    private val scopes: List<String> = listOf(""),
+    private val levels: Int = 0,
 ) {
 
     constructor() : this(null)
@@ -28,17 +30,32 @@ internal class Anchors private constructor(
      * `type:Order`); headings that nobody links to need none.
      */
     fun heading(level: Int, text: String, key: String? = null): String {
-        headings += Registered(level, key, text)
-        return "#".repeat(level) + " " + text + "\n\n"
+        val shown = level + levels
+        headings += Registered(shown, key?.let { scopes.first() + it }, text)
+        return "#".repeat(shown) + " " + text + "\n\n"
     }
 
     /** True when a heading was registered under [key] (only known in the second pass). */
-    fun has(key: String): Boolean = resolved?.containsKey(key) == true
+    fun has(key: String): Boolean = anchorOf(key) != null
 
     /** `[label](#anchor)` when [key] has a heading, else [label]. */
     fun link(key: String, label: String): String {
-        val anchor = resolved?.get(key) ?: return label
+        val anchor = anchorOf(key) ?: return label
         return "[$label](#$anchor)"
+    }
+
+    private fun anchorOf(key: String): String? = scopes.firstNotNullOfOrNull { resolved?.get(it + key) }
+
+    /**
+     * A part of a page made of several documents. [render] gets a registry whose headings are [levels] deeper and whose keys belong
+     * to the first of [scopes], so two documents can both have a `type:Order`; links look in every one of [scopes], in order.
+     * When [render] throws, none of its headings count.
+     */
+    fun section(scopes: List<String>, levels: Int, render: (Anchors) -> String): String {
+        val section = Anchors(resolved, entries, scopes, levels)
+        val text = render(section)
+        headings += section.headings
+        return text
     }
 
     /** The registry for the second pass. A key registered twice points to the first heading. */

@@ -4,6 +4,7 @@ import io.zenwave360.language.docs.pages.ArchitectureContext
 import io.zenwave360.language.docs.pages.ArchitecturePage
 import io.zenwave360.language.docs.pages.AsyncApiPage
 import io.zenwave360.language.docs.pages.DomainPage
+import io.zenwave360.language.docs.pages.DossierPage
 import io.zenwave360.language.docs.pages.FlowsPage
 import io.zenwave360.language.docs.pages.IndexPage
 import io.zenwave360.language.docs.pages.ModulePage
@@ -29,7 +30,7 @@ import io.zenwave360.language.zdl.view.ZdlArchitectureToMermaidTransformer
 class DslDocs {
 
     fun generate(input: DocsInput): DocsOutput {
-        val sources = input.sources.map { it.copy(content = normalize(it.content)) }
+        val sources = input.sources.map { normalize(it) }
         val problems = mutableListOf<String>()
         val files = mutableListOf<DocsFile>()
         val pages = mutableListOf<PageEntry>()
@@ -112,6 +113,36 @@ class DslDocs {
      * extension does) with a `Problems` block. The output depends on the input only.
      */
     fun previewZw(text: String, catalogue: PluginCatalogue? = null): String = ZwPreviewPage.zw(normalize(text), catalogue)
+
+    /**
+     * One Markdown document with the chosen blocks of several ZDL and ZFL files, in the order of [entries]: a heading per entry,
+     * its description and its blocks, under one table of contents. [title] is the title of the document.
+     *
+     * **Experimental**: the first step of the dossier, whose design is still open, so this API may change or go without notice.
+     * See `work/dossier-brief.md` in zenwave-specs.
+     *
+     * A block is a whole section: a ZDL has the ones of [previewZdl], a ZFL the ones of its page in [generate]; [dossierBlocks]
+     * lists them. A link goes to the entry it is in, or to another entry of the same source; when the document does not have the
+     * heading it is plain text, so two models can both have an `Order`. What the user wrote in the models is escaped as in
+     * [previewZdl], and only its `http(s)` and `mailto` links stay, because the others depend on where each source is. The document has no
+     * generated-file header.
+     *
+     * It never throws on a bad model or a bad choice: an unknown, repeated or empty block and the errors of a model are told in
+     * [Dossier.problems], and the rest is written. Blocks nobody chose by id are left out in silence when they are empty. Line
+     * endings are normalized as in [generate]. Reads no file and gives the same text for the same input on every platform.
+     */
+    fun dossier(entries: List<DossierEntry>, title: String? = null): Dossier =
+        DossierPage.render(title, entries.map { it.copy(source = normalize(it.source)) })
+
+    /**
+     * The blocks that [source] can bring to a [dossier], in the usual order, with whether the model has content for each one. Empty
+     * for a source that is not a ZDL or a ZFL.
+     *
+     * **Experimental**, as [dossier].
+     */
+    fun dossierBlocks(source: DocsSource): List<DossierBlock> = DossierPage.blocks(normalize(source))
+
+    private fun normalize(source: DocsSource): DocsSource = source.copy(content = normalize(source.content))
 
     private fun normalize(text: String): String = text.replace("\r\n", "\n").replace('\r', '\n')
 
