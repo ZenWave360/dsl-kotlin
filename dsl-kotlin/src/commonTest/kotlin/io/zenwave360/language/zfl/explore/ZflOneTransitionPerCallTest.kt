@@ -138,7 +138,7 @@ class ZflOneTransitionPerCallTest {
     }
 
     @Test
-    fun anOutcomeWithNoFromHoldsForEveryFromOfTheRowsAndAnEventOfNoOutcomePicksAsBefore() {
+    fun anOutcomeWithNoFromHoldsWhereItsRowAppliesAndAnEventOfNoOutcomePicksAsBefore() {
         val everywhere = orderZdl("SHIPPED", "@success(to: CANCELLED, events: OrderCancelled)\n$returned")
         val both = setOf<Pair<String?, String>>("OrderCancelled" to "CANCELLED", "ReturnRequested" to "RETURN_REQUESTED")
         assertEquals(both, ExplorerFixtures.explore(orderFlow(asked), zdl = everywhere).starts.single().ends("Order"))
