@@ -19,6 +19,26 @@ data class ZdlCommandOutcome(
     val path: String,
 )
 
+/**
+ * What the [outcomes] of a method say of its `@transition` row [from] (empty when it creates) to [to] (spec:dsl-kotlin/command-outcomes#co-r6):
+ * each `to` needs an outcome that leads to it from a state of the row, and each `from` one with a `to` of the row that holds there. A pair of
+ * a `from` and a `to` that have theirs, but not together, is left out on purpose.
+ */
+internal class ZdlOutcomeCoverage(private val from: List<String>, private val to: List<String>, private val outcomes: List<ZdlCommandOutcome>) {
+    private val starts: List<String?> = from.ifEmpty { listOf(null) }
+
+    private fun covers(start: String?, target: String) = outcomes.any { it.to == target && (it.from == null || (start != null && start in it.from)) }
+
+    /** The `to`s that no outcome leads to from this row. */
+    val targetsWithout: List<String> = to.filter { target -> starts.none { covers(it, target) } }
+
+    /** The `from`s where no outcome with a `to` of this row holds. */
+    val startsWithout: List<String> = if (to.isEmpty()) emptyList() else from.filter { start -> to.none { covers(start, it) } }
+
+    fun leavesOut(start: String?, target: String): Boolean =
+        outcomes.isNotEmpty() && start in starts && target in to && !covers(start, target) && target !in targetsWithout && start !in startsWithout
+}
+
 /** The warnings of spec:dsl-kotlin/command-outcomes#co-r6, and the outcomes of a method as typed values. */
 object ZdlCommandOutcomes {
 
@@ -108,13 +128,14 @@ object ZdlCommandOutcomes {
         // coverage, once a method has outcomes
         val methodPath = command.path
         rows.forEach { row ->
-            row.to.forEach { to ->
-                val starts = row.from.ifEmpty { listOf(null) }
-                starts.forEach { from ->
-                    val covered = outcomes.any { o -> o.to == to && (o.from == null || (from != null && from in o.from)) }
-                    if (!covered) found += methodPath to "$name: $to${from?.let { " from $it" }.orEmpty()} has no outcome."
-                }
+            val coverage = ZdlOutcomeCoverage(row.from, row.to, outcomes)
+            coverage.targetsWithout.forEach { to ->
+                // one that another row leads to has an outcome, but not from here
+                val from = if (outcomes.any { it.to == to } && rows.any { it !== row && to in it.to }) row.from else emptyList()
+                found += methodPath to "$name: $to${if (from.isEmpty()) "" else from.joinToString(prefix = " from ")} has no outcome."
             }
+            // when no `to` has an outcome, no `from` has one either: the same gap
+            if (coverage.targetsWithout.size < row.to.size) coverage.startsWithout.forEach { found += methodPath to "$name: no outcome from $it." }
         }
         events.filter { e -> outcomes.none { e in it.events } }.forEach { found += methodPath to "$name: event $it has no outcome." }
         errors.filter { e -> outcomes.none { !it.success && it.error == e } }.forEach { found += methodPath to "$name: error $it has no outcome." }

@@ -122,6 +122,19 @@ class ZflOneTransitionPerCallTest {
     )
 
     @Test
+    fun aPairThatTheOutcomesLeaveOutIsNoFindingAndIsNotExplored() {
+        // spec:dsl-kotlin/command-outcomes#co-r6: the outcomes give each `from` and each `to` of the row, not every pair
+        RowChaining.entries.forEach { chaining ->
+            mapOf("CREATED" to ("OrderCancelled" to "CANCELLED"), "SHIPPED" to ("ReturnRequested" to "RETURN_REQUESTED")).forEach { (initial, end) ->
+                val zdl = orderZdl(initial)
+                assertEquals(emptyList(), ZdlParser().parseModel(zdl).getProblems().map { it["message"].toString() }.filterNot { "cannot be reached" in it })
+                val start = ExplorerFixtures.explore(orderFlow(asked), Semantics(rowChaining = chaining), zdl).starts.single()
+                assertEquals(setOf<Pair<String?, String>>(end), start.ends("Order"), "$chaining from $initial")
+            }
+        }
+    }
+
+    @Test
     fun eachStateHasOnlyTheEventAndTheTargetOfItsOutcome() {
         mapOf("CREATED" to ("OrderCancelled" to "CANCELLED"), "SHIPPED" to ("ReturnRequested" to "RETURN_REQUESTED")).forEach { (initial, end) ->
             val zdl = orderZdl(initial)
