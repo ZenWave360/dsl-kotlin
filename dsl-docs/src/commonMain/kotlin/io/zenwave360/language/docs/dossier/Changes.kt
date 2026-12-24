@@ -27,9 +27,12 @@ import kotlinx.serialization.json.contentOrNull
 
 /**
  * A side of an element that is compared: what it has, by name. The names of the [shown] ones are told when they change; of the others
- * only the [label] is. Nothing is told of it when [unless] came or went, because that already says it.
+ * only the [label] is. Nothing is told of it when [unless] came or went, because that already says it. With [common] only the names
+ * that both versions have are compared.
  */
-internal class Aspect(val label: String, val entries: Map<String, String>, val shown: Boolean = true, val unless: String? = null)
+internal class Aspect(val label: String, val entries: Map<String, String>, val shown: Boolean = true, val unless: String? = null, val common: Boolean = false) {
+    fun differs(other: Aspect): Boolean = if (common) entries.any { (name, value) -> other.entries[name].let { it != null && it != value } } else entries != other.entries
+}
 
 /** An element of one version, as the comparison sees it. [context] is the title of the ZDL that has it. */
 internal class Element(val kind: DossierNodeKind, val id: String, val source: String, val name: String, val fullName: String, val context: String?, val aspects: List<Aspect>)
@@ -64,7 +67,7 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
             val files = after.keys + before.keys
             val missing = since.missing.map { model.paths.of(it) }.toSet().let { given -> files.filter { it in given } }
             for (path in (files - missing.toSet()).filter { path -> before[path].let { it == null || it.content != after[path]?.content || it.kind != after[path]?.kind } }) {
-                val old = before[path]?.let { read(it, model.paths) } ?: Version(emptyList())
+                val old = before[path]?.let { read(it, model.paths, files) } ?: Version(emptyList())
                 val new = if (path in after) present(model, after.getValue(path)) else Version(emptyList())
                 if (old.failure != null) warn(path, "it cannot be read as it was in ${since.label}, so its changes are not known: ${old.failure}")
                 else if (new.failure != null) warn(path, "it cannot be read, so its changes since ${since.label} are not known: ${new.failure}")
@@ -91,21 +94,21 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
                     val flows = model.flows.filter { it.source.path == source.path }
                     val document = flows.first().document
                     val failure = document.failure ?: failure(document.model)
-                    if (failure != null) Version(emptyList(), failure) else Version(flows.mapNotNull { flow -> flow.flow?.let { element(flow.id, source.path, it) } })
+                    if (failure != null) Version(emptyList(), failure) else Version(flows.mapNotNull { flow -> flow.flow?.let { element(flow.id, source.path, it, document.flows, document.model, model.paths) } })
                 }
             }
         }
 
         /** A file of the base. Only the model of a flow is read, not its paths and diagrams. */
-        private fun read(source: DocsSource, paths: Paths): Version = guarded {
+        private fun read(source: DocsSource, paths: Paths, files: Set<String>): Version = guarded {
             when (source.kind) {
-                SourceKind.USE_CASE -> Version(listOf(element(UseCase(source, paths))))
+                SourceKind.USE_CASE -> Version(listOf(element(UseCase(source, paths) { it in files })))
                 SourceKind.ZDL -> of(Context(source))
                 else -> {
                     val file = ZflParser().parseModel(source.content)
                     val failure = failure(file)
                     if (failure != null) Version(emptyList(), failure)
-                    else ZflSemanticAnalyzer().analyze(file).flows.let { flows -> Version(flows.zip(Flow.ids(source.path, flows.map { it.name })).map { (flow, id) -> element(id, source.path, flow) }) }
+                    else ZflSemanticAnalyzer().analyze(file).flows.let { flows -> Version(flows.zip(Flow.ids(source.path, flows.map { it.name })).map { (flow, id) -> element(id, source.path, flow, flows, file, paths) }) }
                 }
             }
         }
@@ -123,7 +126,7 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
             val ids = new.map { it.id }.toSet()
             return new.distinctBy { it.id }.mapNotNull { element ->
                 val was = before[element.id] ?: return@mapNotNull Change(element, DossierChange.NEW, emptyList())
-                val aspects = element.aspects.zip(was.aspects).filter { (a, b) -> a.entries != b.entries }
+                val aspects = element.aspects.zip(was.aspects).filter { (a, b) -> a.differs(b) }
                 if (aspects.isEmpty()) null else Change(element, DossierChange.CHANGED, differences(aspects))
             } + old.filter { it.id !in ids }.distinctBy { it.id }.map { Change(it, DossierChange.REMOVED, emptyList()) }
         }
@@ -155,17 +158,26 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
             ),
         )
 
-        /** Its order counts only where the happy path is the first one written: the starts, and what a command emits. */
-        private fun element(id: String, path: String, flow: ZflFlow): Element {
+        /**
+         * A flow of the [file] with these [flows]. Its order counts only where the page follows it: which start is the first, what a
+         * command emits and the commands that one event runs.
+         */
+        private fun element(id: String, path: String, flow: ZflFlow, flows: List<ZflFlow>, file: Map<String, Any?>, paths: Paths): Element {
             val tree = JSON.encodeToJsonElement(ZflFlow.serializer(), flow) as JsonObject
             fun list(key: String) = (tree[key] as? JsonArray).orEmpty().map { it as JsonObject }
             fun JsonObject.name(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
             val steps = mutableMapOf<String, MutableList<String>>()
-            fun step(command: String, block: JsonObject, vararg without: String) { steps.getOrPut(command) { mutableListOf() } += canonical(JsonObject(block - without.toSet())) }
+            /** `when A, B do c` is the same as one `when` for each; a join has its groups too. */
+            fun step(command: String, block: JsonObject, vararg without: String) {
+                val triggers = (block["triggers"] as? JsonArray).orEmpty().ifEmpty { listOf(JsonPrimitive("")) }
+                steps.getOrPut(command) { mutableListOf() } += triggers.map { canonical(JsonObject(block - without.toSet() + ("triggers" to it))) }
+            }
             for (command in list("commands")) (command["occurrences"] as? JsonArray).orEmpty().ifEmpty { listOf(command) }.forEach { step(command.name("name"), it as JsonObject, "key", "index") }
             // The events of a policy are the ones of its command.
             for (policy in list("policies")) step(policy.name("command"), policy, "events")
             for (timer in list("timers")) step(timer.name("command"), timer)
+            val systems = file["systems"].asMap()
+            val byEvent = flow.policies.flatMap { policy -> policy.triggers.map { it to policy.command } }.groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }
             val actors = flow.starts.map { it.actor } + flow.policies.map { it.actor } + flow.commands.flatMap { c -> c.occurrences.map { it.actor } + c.actor }
             val ends = flow.end.outcomes.associate { end ->
                 end.name to end.variants.map { v -> canonical(mapOf("events" to v.events.sorted(), "states" to v.expectedStates.mapValues { it.value.sorted() })) }.sorted().joinToString()
@@ -174,6 +186,9 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
                 quiet("description", text(flow.description)),
                 Aspect("starts", list("starts").mapIndexed { i, start -> start.name("name") to "${i == 0} ${canonical(start)}" }.toMap()),
                 Aspect("steps", steps.mapValues { it.value.sorted().joinToString() }),
+                // Of the events that run the same commands as before.
+                Aspect("order of the commands", byEvent.entries.associate { (event, commands) -> "$event: ${commands.sorted()}" to commands.joinToString() }, shown = false, common = true),
+                Aspect("systems", Flow.systemsOf(flow, flows, systems.keys).associateWith { Flow.files(systems[it], path, paths).joinToString() }),
                 Aspect("events", flow.events.associate { it.name to canonical(mapOf("description" to text(it.description), "error" to it.isError)) }),
                 Aspect("ends", flow.end.endOutcomes.mapValues { it.value.sorted().joinToString() } + ends),
                 quiet("description of the ends", text(flow.end.description)),
@@ -187,7 +202,9 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
 
         private fun elements(context: Context): List<Element> {
             fun element(kind: DossierNodeKind, id: String, name: String, fullName: String, aspects: List<Aspect>) = Element(kind, id, context.id, name, fullName, context.title, aspects)
-            return context.commands.map { element(DossierNodeKind.COMMAND, context.commandId(it), it.name, "${it.owner}.${it.name}", command(context, it)) } +
+            val repeated = context.rules.groupBy { it.name }.filterValues { it.size > 1 }.keys
+            val own = Element(DossierNodeKind.BLUEPRINT, context.id, context.id, context.title, context.title, null, listOf(quiet("title", context.title), quiet("description", text(context.document.model.string("javadoc")))))
+            return listOf(own) + context.commands.map { element(DossierNodeKind.COMMAND, context.commandId(it), context.name(it), "${it.owner}.${it.name}", command(context, it)) } +
                 context.aggregates.map { element(DossierNodeKind.AGGREGATE, context.aggregateId(it), it.name, it.name, aggregate(context, it)) } +
                 context.entities.map { element(DossierNodeKind.ENTITY, context.entityId(it.name), it.name, it.name, entity(context, it.name, it.javadoc)) } +
                 context.events.map { event ->
@@ -198,7 +215,7 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
                     ))
                 } +
                 context.rules.map { rule ->
-                    element(DossierNodeKind.RULE, context.ruleId(rule), rule.name, ruleKey(rule.aggregate, rule.name), listOf(
+                    element(DossierNodeKind.RULE, context.ruleId(rule), if (rule.name in repeated) ruleKey(rule.aggregate, rule.name) else rule.name, ruleKey(rule.aggregate, rule.name), listOf(
                         quiet("text", Markdown.inline(rule.value)), quiet("description", text(rule.javadoc)),
                         Aspect("annotations", rule.options.map { (name, value) -> "@$name" to value.orEmpty() }.toMap()),
                     ))
@@ -216,7 +233,7 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
             return listOf(
                 quiet("description", text(c.javadoc)),
                 Aspect("triggers", c.adapters.associate(::trigger) + of("timer").associate { "timer " + (it as? String ?: canonical(it)) to "" }),
-                annotations(options, only = TRIGGERS, label = "trigger annotations", unless = "triggers"),
+                annotations(options, only = TRIGGERS - "timer", label = "trigger annotations", unless = "triggers") { _, value -> value.asMap() - TRIGGER },
                 Aspect("calls", calls.associate { it.string("command").orEmpty() to canonical(it) }),
                 Aspect("events", c.eventNames.associateWith { event -> c.events.filter { event in it }.map { it.sorted().joinToString() }.sorted().joinToString("; ") }),
                 Aspect("input", id + listOfNotNull(c.parameter?.let { it to "${c.parameterIsOptional}" })),
@@ -371,6 +388,9 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
         /** Before the name of a type in the names of [fields], which cannot have it. */
         private const val TYPE = "type "
         private val TRIGGERS = setOf("get", "post", "put", "patch", "delete", "listener", "asyncapi", "timer")
+
+        /** What of the annotation of a trigger is told as the trigger, however it is written: `@get("/a")` is `@get({path: "/a"})`. */
+        private val TRIGGER = setOf("path", "event", "zdl", "channel", "api")
         private val PLACES = setOf("sourceRef", "returnsRef", "ruleRef", "line")
         private val SETS = setOf("triggers", "joinGroups", "rules", "states", "unless", "members")
         private val OF_THE_AUTHOR = setOf("options")

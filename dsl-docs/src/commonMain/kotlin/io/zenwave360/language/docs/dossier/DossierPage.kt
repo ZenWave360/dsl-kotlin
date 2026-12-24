@@ -113,10 +113,11 @@ internal class DossierPage(private val input: DossierInput, private val outlines
         fun line(change: Change): String {
             val element = change.element
             val others = alike[Triple(element.kind, element.name, element.context)].orEmpty().map { it.element }
-            val name = if (others.isEmpty()) element.name else element.fullName
+            val name = (if (others.isEmpty()) element.name else element.fullName).let { if (element.kind == DossierNodeKind.BLUEPRINT) Names.contextTitle(it, model.system) else it }
             val label = if (element.context == null && element.id in shown) page.heading(name) else page.code(name)
             val key = when (element.kind) {
                 DossierNodeKind.USE_CASE -> USE_CASE + element.id
+                DossierNodeKind.BLUEPRINT -> CONTEXT + element.id
                 DossierNodeKind.RULE -> element.source + "#rules"
                 else -> element.id
             }
@@ -335,7 +336,7 @@ internal class DossierPage(private val input: DossierInput, private val outlines
         val context = model.contexts.first { it.id == node.id }
         val shown = node.children.flatMap { it.children }.map { it.id }.toSet()
         return buildString {
-            append(anchors.heading(3, page.heading(model.title(context)), CONTEXT + context.id))
+            append(anchors.heading(3, page.heading(model.title(context)), CONTEXT + context.id)).append(marked(context.id))
             context.document.model.string("javadoc")?.let { append(page.javadoc(it)).append("\n\n") }
             val users = node.usedBy.filter { anchors.has(USE_CASE + it) }.map { id -> anchors.link(USE_CASE + id, page.heading(model.useCases.first { it.source.path == id }.title)) }
             val source = if (architects) "Source: ${page.code(model.fileName(context.id))}." else ""
@@ -600,7 +601,7 @@ internal class DossierPage(private val input: DossierInput, private val outlines
         /** The names that a line of the changes tells, of each thing. */
         const val MAX_NAMES = 8
         val CHANGED_KINDS = listOf(
-            DossierNodeKind.USE_CASE to "Use cases", DossierNodeKind.FLOW to "Flows", DossierNodeKind.COMMAND to "Commands", DossierNodeKind.AGGREGATE to "Aggregates",
+            DossierNodeKind.USE_CASE to "Use cases", DossierNodeKind.FLOW to "Flows", DossierNodeKind.BLUEPRINT to "Bounded contexts", DossierNodeKind.COMMAND to "Commands", DossierNodeKind.AGGREGATE to "Aggregates",
             DossierNodeKind.ENTITY to "Entities", DossierNodeKind.EVENT to "Events", DossierNodeKind.RULE to "Rules",
         )
         val LIST_ITEM = Regex("^(?:[-*+]|\\d+[.)])[ \\t]")

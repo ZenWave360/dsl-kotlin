@@ -71,6 +71,15 @@ class DossierRequestTest {
     }
 
     @Test
+    fun aUseCaseLinksToAnAddressThatIsASource() {
+        val address = "https://host.test/api/m.zdl"
+        assertEquals(listOf(address), reached(input(useCase("u.md", "$address#S.run"), model(address))))
+        // Another address is only for the reader.
+        val problems = docs.dossierOutline(input(useCase("u.md", "https://host.test/other.zdl"), model(address))).problems
+        assertEquals(listOf("it has no link to a model"), problems.map { it.message })
+    }
+
+    @Test
     fun aLinkIsDecoded() {
         val names = mapOf("a%20b.zdl" to "a b.zdl", "pedidos-a%C3%B1o.zdl" to "pedidos-año.zdl", "%28x%29%23.zdl" to "(x)#.zdl", "%F0%9F%98%80.zdl" to "\uD83D\uDE00.zdl", "100%.zdl" to "100%.zdl", "%C3.zdl" to "%C3.zdl", "%zz%C3%A9%FF.zdl" to "%zzé%FF.zdl", "%252F.zdl" to "%2F.zdl")
         for ((link, path) in names) {

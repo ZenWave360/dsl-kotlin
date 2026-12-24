@@ -164,7 +164,7 @@ enum class DossierChange { NEW, CHANGED, REMOVED }
  * An element of the outline, with its [children] in the order of the document. [id] is stable, and starts with the path of the source
  * of the element, see [DossierInput]. [title] is the exact name in the model. It is shown when it and everything above it are [checked]. [usedBy] are the ids of the use cases that reach it. [new],
  * [byHand] and [stale] are the marks of its [DossierItem]. [change] is what it is since [DossierInput.since], null when it is the same,
- * when it is not a use case, a flow or an element of a model, or when nothing is compared.
+ * when it is not a use case, a flow, a blueprint or an element of one, or when nothing is compared.
  */
 @Serializable
 data class DossierNode(

@@ -5,8 +5,11 @@ import io.zenwave360.language.docs.DocsSource
 /** A Markdown link of a use case. [path] is relative to the folder of the sources, [element] is what follows `#`. */
 internal class ModelLink(val label: String, val path: String, val element: String?)
 
-/** A use case file (spec:flows/dossier#dos-r2). The texts are as written; [problems] say what the form lacks. */
-internal class UseCase(val source: DocsSource, paths: Paths) {
+/**
+ * A use case file (spec:flows/dossier#dos-r2). The texts are as written; [problems] say what the form lacks. A link to an address is
+ * for the reader, unless it is the one of a [known] source.
+ */
+internal class UseCase(val source: DocsSource, paths: Paths, known: (String) -> Boolean) {
     val title: String
     val actor: String?
     val goal: String?
@@ -37,7 +40,7 @@ internal class UseCase(val source: DocsSource, paths: Paths) {
         goal = fields["goal"]?.joined()
         ends = fields["ends"].orEmpty().filter { it.isNotEmpty() }
         links = fields["model"].orEmpty().flatMap { text -> LINK.findAll(text).map { it.groupValues[1] to it.groupValues[2] } }
-            .filterNot { (_, href) -> "://" in href }
+            .filter { (_, href) -> "://" !in href || known(paths.resolve(source.path, href.substringBefore('#'))) }
             .map { (label, href) -> ModelLink(label.trim('`'), paths.resolve(source.path, href.substringBefore('#')), href.substringAfter('#', "").ifEmpty { null }) }
         problems = listOfNotNull(
             if (heading == null) "it has no title" else null,

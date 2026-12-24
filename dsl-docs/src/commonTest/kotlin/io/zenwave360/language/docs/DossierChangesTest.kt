@@ -234,6 +234,7 @@ class DossierChangesTest {
         val loose = "$shop\nentity Loose { a String }"
         assertEquals(listOf("**Entities**", "- New: `Loose`"), changed(loose))
         assertEquals(listOf("**Entities**", "- Changed: `Loose` (fields: `a`)"), changed(loose.with("{ a String }", "{ a Integer }"), loose))
+        assertContains(docs.dossier(input(listOf(zdl.copy(content = loose)), listOf(zdl))).content, "\n#### Entity `Loose`\n\n**New**\n\n")
         assertEquals(listOf("**Entities**", "- Removed: `Loose`"), changed(shop, loose))
     }
 
@@ -294,6 +295,109 @@ class DossierChangesTest {
         assertEquals(listOf("**Use cases**", "- Removed: `Buy`"), changes(input(listOf(zfl, zdl), listOf(md, zfl, zdl))))
     }
 
+    @Test
+    fun aBoundedContextHasATitleAndADescription() {
+        val described = "/** The shop. */\n$shop"
+        assertEquals(listOf("**Bounded contexts**", "- Changed: Sales (title)"), changed(shop.with("Shop - Orders", "Sales")))
+        assertEquals(listOf("**Bounded contexts**", "- Changed: Shop - Orders (description)"), changed(described.with("The shop", "Our shop"), described))
+        val page = docs.dossier(input(listOf(zdl.copy(content = shop.with("Shop - Orders", "Sales"))), listOf(zdl))).content
+        assertContains(page, "- Changed: [Sales](#sales-1) (title)")
+        assertContains(page, "\n### Sales\n\n**Changed**\n\n")
+        val other = DocsSource(SourceKind.ZDL, "x.zdl", "config { title \"X\" }")
+        assertEquals(listOf("**Bounded contexts**", "- New: `X` (left out)"), changes(input(listOf(zdl, other), listOf(zdl))))
+        assertEquals(listOf("**Bounded contexts**", "- Removed: `X`"), changes(input(listOf(zdl), listOf(zdl, other))))
+    }
+
+    private fun flow(now: String, before: String) = changes(input(listOf(zfl.copy(content = now), zdl), listOf(zfl.copy(content = before), zdl)))
+
+    @Test
+    fun theOrderOfAFlowCountsWhereThePageFollowsIt() {
+        // The first start is the one of the happy path.
+        val again = buy.with("when Buy do", "start Again { code String }\n    when Buy, Again do")
+        val start = "    start Again { code String }\n"
+        val first = again.with(start, "").with("    /** The customer buys. */", start + "    /** The customer buys. */")
+        assertEquals(listOf("**Flows**", "- Changed: Buy flow (starts: `Again`, `Buy`)"), flow(first, again))
+        // So is the first outcome of a command.
+        assertEquals(listOf("**Flows**", "- Changed: Buy flow (steps: `pay`)"), flow(buy.with("emits Paid emits Told", "emits Told emits Paid"), buy))
+        // And the order of what one event runs, but not of what others run.
+        val pay = "    when Created do pay { service Orders.Orders emits Paid }\n"
+        val summary = "    when Created do summary { service Orders.Orders emits Told }\n"
+        val create = "    when Buy do create { service Orders.Orders emits Created }\n"
+        fun of(vararg whens: String) = "flow BuyFlow {\n    start Buy { code String }\n${whens.joinToString("")}    end { completed: Paid told: Told }\n}"
+        val before = of(create, pay, summary)
+        assertEquals(listOf("**Flows**", "- Changed: Buy flow (order of the commands)"), flow(of(create, summary, pay), before))
+        assertEquals(none, flow(of(pay, create, summary), before))
+        assertEquals(none, flow(of(pay, summary, create), before))
+        assertEquals(listOf("**Flows**", "- Changed: Buy flow (steps: -`summary`; events: -`Told`)"), flow(of(create, pay), before))
+    }
+
+    @Test
+    fun oneWhenForTwoEventsIsTwoWhens() {
+        val head = "flow BuyFlow {\n    start Buy { a String }\n    start Again { a String }\n"
+        val one = "$head    when Buy, Again do create { service Orders.Orders emits Created }\n    end { completed: Created }\n}"
+        val body = "do create { service Orders.Orders emits Created }"
+        val two = "$head    when Again $body\n    when Buy $body\n    end { completed: Created }\n}"
+        assertEquals(none, flow(two, one))
+        assertEquals(none, flow(one, two))
+        // A command that several blocks run, in another order.
+        assertEquals(none, flow(two.with("    when Again $body\n    when Buy $body\n", "    when Buy $body\n    when Again $body\n"), two))
+        assertEquals(listOf("**Flows**", "- Changed: Buy flow (steps: `create`)"), flow(two.with("    when Again $body\n", ""), two))
+    }
+
+    @Test
+    fun theSystemsOfAFlowAreCompared() {
+        val more = " @zdl(\"billing.zdl\") Billing { service BillingService { commands: charge } } }"
+        fun told(now: String, before: String) = docs.dossier(input(listOf(zfl.copy(content = now), zdl), listOf(zfl.copy(content = before), zdl))).content.let(::section).withoutLinks()
+        assertEquals(listOf("**Flows**", "- Changed: Buy flow (systems: `Orders`)"), told(buy.with("orders.zdl", "sales.zdl"), buy))
+        val added = buy.with("pay } } }", "pay } }$more")
+        assertEquals(listOf("**Flows**", "- Changed: Buy flow (systems: +`Billing`)"), told(added, buy))
+        assertEquals(listOf("**Flows**", "- Changed: Buy flow (systems: -`Billing`)"), told(buy, added))
+        assertEquals(none, told(buy.with("orders.zdl", "./x/../orders.zdl"), buy))
+    }
+
+    @Test
+    fun theEndsAndTheViewOfAFlowAreCompared() {
+        val view = buy.with("    end { completed: Paid }", "    view Buying by Order.code { Order }\n    end { completed: Paid { Order: PAID } }")
+        val states = flow(view.with("Order: PAID", "Order: NEW"), view)
+        assertEquals(listOf("**Flows**", "- Changed: Buy flow (ends: `completed`)"), states)
+        assertEquals(listOf("**Flows**", "- Changed: Buy flow (view)"), flow(view.with("Order.code {", "Order.status {"), view))
+    }
+
+    @Test
+    fun whatTheModelSaysOfAFieldIsCompared() {
+        val rich = shop.with("event Told { code String }", "event Told { @old(1) code String = \"a\" }")
+        for ((old, new) in listOf("@old(1)" to "@old(2)", "= \"a\"" to "= \"b\"")) assertEquals(listOf("**Events**", "- Changed: `Told` (fields: `code`)"), changed(rich.with(old, new), rich), new)
+        val timed = shop.with("@rules(paidOnce)", "@timer(\"daily\")\n@rules(paidOnce)")
+        assertEquals(listOf("**Commands**", "- Changed: `pay` (triggers: +`timer hourly`, -`timer daily`)"), changed(timed.with("daily", "hourly"), timed))
+        assertEquals(listOf("**Aggregates**", "- Changed: `Order` (annotations: +`@audited`)"), changed(shop.with("@lifecycle", "@audited\n@lifecycle")))
+        val rule = shop.with("rules { limit", "rules { /** Why. */ limit")
+        assertEquals(listOf("**Rules**", "- Changed: `limit` (description)"), changed(rule.with("Why.", "Because."), rule))
+        val related = shop.with("relationship OneToMany { Order{lines} to Line }", "relationship OneToMany { /** Its lines. */ Order{lines} to Line }\nrelationship ManyToOne { Order to Draft }")
+        assertEquals(listOf("**Aggregates**", "- Changed: `Order` (relationships: `lines`)"), changed(related.with("Its lines.", "The lines."), related))
+        assertEquals(listOf("**Aggregates**", "- Changed: `Order` (relationships: -`Order to Draft`)"), changed(related.with("relationship ManyToOne { Order to Draft }", ""), related))
+        // Two types down, but not inside another aggregate.
+        val deep = shop.with("entity Address { street String }", "entity Address { street String city City }\nentity City { name String }").with("event Told {", "event Told { draft Draft")
+        assertEquals(
+            listOf("**Aggregates**", "- Changed: `Order` (fields: `City.name`)", "- Changed: `Draft` (fields: `City.name`)", "**Events**", "- Changed: `Created` (fields: `City.name`)"),
+            changed(deep.with("entity City { name String", "entity City { name Integer"), deep),
+        )
+    }
+
+    @Test
+    fun aTriggerIsTheSameHoweverItIsWritten() {
+        assertEquals(none, changed(shop.with("@get(\"/summary\")", "@get({path: \"/summary\"})")))
+        assertEquals(none, changed(shop.with("@rest(\"/orders\")", "").with("@post\n", "@post(\"/orders\")\n").with("@get(\"/summary\")", "@get(\"/orders/summary\")")))
+    }
+
+    @Test
+    fun aCommandWithARepeatedNameIsToldWithItsService() {
+        val two = shop.with("service Drafts for (Draft) {", "service Drafts for (Draft) { pay(id) Draft")
+        val page = docs.dossier(input(listOf(zdl.copy(content = two.with("@rules(paidOnce)", ""))), listOf(zdl.copy(content = two)))).content
+        assertEquals(listOf("**Commands**", "- Changed: [`Orders.pay`](#orderspay) (rules: -`paidOnce`)"), section(page))
+        val rules = shop.with("rules { limit", "rules { paidOnce \"p\"\nlimit")
+        assertEquals(listOf("**Rules**", "- Changed: `Order.paidOnce` (text)"), changed(rules.with("An order is paid once", "Once"), rules))
+    }
+
     // ---- shared types, names, files ----------------------------------------------------------
 
     @Test
@@ -339,15 +443,15 @@ class DossierChangesTest {
         val billing = DocsSource(SourceKind.ZDL, "billing.zdl", "config { title \"Shop - Billing\" }\n@aggregate entity Order { a String }")
         val page = docs.dossier(input(listOf(zdl.copy(content = shop.with("code String required", "code Integer required")), billing), listOf(zdl))).content
         assertLinks(page)
-        assertEquals(listOf("**Aggregates**", "- New: [`Order`](#aggregate-order-1), in [Billing](#billing)", "- Changed: [`Order`](#aggregate-order), in [Orders](#orders) (fields: `code`)"), section(page))
-        assertEquals(listOf("**Aggregates**", "- Removed: `Order`, in Shop - Billing"), changes(input(listOf(zdl), listOf(zdl, billing))))
+        assertEquals(listOf("**Bounded contexts**", "- New: [Billing](#billing)", "**Aggregates**", "- New: [`Order`](#aggregate-order-1), in [Billing](#billing)", "- Changed: [`Order`](#aggregate-order), in [Orders](#orders) (fields: `code`)"), section(page))
+        assertEquals(listOf("**Bounded contexts**", "- Removed: `Shop - Billing`", "**Aggregates**", "- Removed: `Order`, in Shop - Billing"), changes(input(listOf(zdl), listOf(zdl, billing))))
     }
 
     @Test
     fun aRepositoryThatWasNotThereIsNew() {
         val other = listOf("../api/a.zdl", "../api/b.zdl").map { DocsSource(SourceKind.ZDL, it, "event E { a String }") }
         val outline = docs.dossierOutline(input(listOf(zdl) + other, listOf(zdl)))
-        assertEquals(listOf("../api/a.zdl#events.E", "../api/b.zdl#events.E"), nodes(outline).filter { it.change == DossierChange.NEW }.map { it.id })
+        assertEquals(listOf("../api/a.zdl", "../api/a.zdl#events.E", "../api/b.zdl", "../api/b.zdl#events.E"), nodes(outline).filter { it.change == DossierChange.NEW }.map { it.id })
         assertEquals(emptyList(), outline.problems.filter { it.kind == DossierProblemKind.UNREADABLE })
     }
 
@@ -388,10 +492,16 @@ class DossierChangesTest {
     }
 
     @Test
+    fun aLongListOfNamesIsCut() {
+        val many = changed(shop.with("event Told { code String", "event Told { code String " + (1..10).joinToString(" ") { "f$it String" }))
+        assertEquals(listOf("**Events**", "- Changed: `Told` (fields: ${(1..8).joinToString(", ") { "+`f$it`" }}, 2 more)"), many)
+    }
+
+    @Test
     fun everyMarkIsUnderItsHeading() {
         val page = docs.dossier(input(listOf(md, zfl, zdl), emptyList())).content
         assertLinks(page)
-        for (heading in listOf("### Buy", "## Buy flow", "#### Aggregate `Order`", "##### `create`", "##### `Created`")) assertContains(page, "\n$heading\n\n**New**\n\n")
+        for (heading in listOf("### Buy", "## Buy flow", "### Shop - Orders", "#### Aggregate `Order`", "##### `create`", "##### `Created`")) assertContains(page, "\n$heading\n\n**New**\n\n")
         val places = listOf("\n## Contents\n", "\n## Changes since `v1`\n", "\n## Use cases\n").map { page.indexOf(it) }
         assertEquals(places.sorted(), places)
         assertTrue(places.first() > 0)
