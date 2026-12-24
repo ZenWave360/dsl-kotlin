@@ -346,13 +346,16 @@ internal class DossierPage(private val input: DossierInput) {
             "Output" to output,
             "Errors" to errors,
         )
-        append(lines(lines))
+        append(lines(lines, command.javadoc))
         append(folded)
     }
 
-    private fun lines(lines: List<Pair<String, List<String>>>): String {
+    /** A list of [lines], after the description [javadoc]: one that ends in a list with the same marker would take them as its own. */
+    private fun lines(lines: List<Pair<String, List<String>>>, javadoc: String?): String {
         val shown = lines.filter { it.second.isNotEmpty() }
-        return if (shown.isEmpty()) "" else shown.joinToString("") { (label, values) -> "- $label: ${values.joinToString(", ")}\n" } + "\n"
+        val last = page.javadoc(javadoc).trim().split(Regex("\\n\\s*\\n")).last().lines().lastOrNull { LIST_ITEM.containsMatchIn(it) }
+        val marker = if (last?.first() == '-') "*" else "-"
+        return if (shown.isEmpty()) "" else shown.joinToString("") { (label, values) -> "$marker $label: ${values.joinToString(", ")}\n" } + "\n"
     }
 
     /** The `@timer` of a command: `timer`, with the channel or the text it is written with. */
@@ -396,6 +399,7 @@ internal class DossierPage(private val input: DossierInput) {
                     "Topic" to listOfNotNull(event.topic?.let(page::code)),
                     "Key" to listOfNotNull(event.key?.let(page::code)),
                 ),
+                event.javadoc,
             ),
         )
         ZdlEventToMermaidClassDiagramTransformer().transform(context.domain, event.name)?.let { append(Markdown.mermaid(it)).append('\n') }
@@ -505,6 +509,7 @@ internal class DossierPage(private val input: DossierInput) {
 
     private companion object {
         const val TITLE = "Dossier"
+        val LIST_ITEM = Regex("^(?:[-*+]|\\d+[.)])[ \\t]")
 
         /** The key prefixes of the headings of a context and of a use case, whose ids are the paths of their files. */
         const val CONTEXT = "context:"

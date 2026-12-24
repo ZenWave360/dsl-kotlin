@@ -607,6 +607,16 @@ class DossierReviewTest {
         assertContains(page, "- Triggered by: timer `each-night`\n")
     }
 
+    @Test
+    fun aListAtTheEndOfADescriptionDoesNotTakeTheGeneratedLines() {
+        fun page(javadoc: String) = docs.dossier(architects(zdl("m.zdl", "@aggregate entity O { a String }\nservice S for (O) {\n/**\n$javadoc\n*/\nrun(id) O withEvents E }\n/** - last */\nevent E { a String }"))).content
+        val lines = "Emits: [`E`](#e)"
+        for (list in listOf(" * Does:\n * - one\n * - two", " * - one\n * - two\n *   and more", " * - one\n *\n * - two")) assertContains(page(list), "\n\n* $lines\n* Input: `id`\n")
+        // Another marker, or a paragraph after the list, already ends it.
+        for (other in listOf(" * + one", " * 1. one", " * - one\n *\n * The end.", " * Runs it.")) assertContains(page(other), "\n\n- $lines\n- Input: `id`\n")
+        assertContains(page(" * Runs it."), "- last\n\n* Emitted by: ")
+    }
+
     // ---- use cases, dos-r2 -------------------------------------------------------------------
 
     @Test
