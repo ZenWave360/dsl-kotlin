@@ -221,14 +221,17 @@ class ZflQualifiedCallTest {
     """
 
     /** What each event of close, but the one it always may emit, finds the reservation in, at rest. */
-    private fun reached(rows: String, lines: String, semantics: Semantics = Semantics()): Set<Pair<String, String>> {
+    private fun explored(rows: String, lines: String, semantics: Semantics = Semantics()): ZflStartExploration {
         val zfl = flow("", lines).replace("end { completed: Closed }", "end { ${if ("Paid" in lines) "paid: Paid" else ""}\nlate: Late\ncompleted: Closed }")
-        val start = ZflFlowExplorer(semantics, enabled = emptySet()).explore(ExplorerFixtures.parse(zfl), mapOf("Orders" to ZdlParser().parseModel(ordersZdl), "Stock" to ZdlParser().parseModel(rowsZdl.replace("ROWS", rows)))).starts.single()
+        val start = ZflFlowExplorer(semantics, enabled = setOf("E5")).explore(ExplorerFixtures.parse(zfl), mapOf("Orders" to ZdlParser().parseModel(ordersZdl), "Stock" to ZdlParser().parseModel(rowsZdl.replace("ROWS", rows)))).starts.single()
         assertEquals(emptyList(), start.incomplete)
         val left = start.steps.map { it.from }.toSet()
         assertEquals(emptyList(), start.states.filter { !it.atRest && it.id !in left }.map { it.id })
-        return start.atRest.flatMap { state -> (state.ends - "Closed").map { it to state.members.getValue("Reservation") } }.toSet()
+        return start
     }
+
+    private fun reached(rows: String, lines: String, semantics: Semantics = Semantics()): Set<Pair<String, String>> =
+        explored(rows, lines, semantics).atRest.flatMap { state -> (state.ends - "Closed").map { it to state.members.getValue("Reservation") } }.toSet()
 
     private val chained = "@transition(from: RESERVED, to: RELEASING)\n@transition(from: RELEASING, to: [RELEASED, LOST])\n"
     private val method = "release(StockInput) Reservation | ReleaseFailed withEvents StockReleased"
@@ -240,11 +243,17 @@ class ZflQualifiedCallTest {
         listOf(RowChaining.STEPS, RowChaining.CHAINED).forEach { chaining ->
             assertEquals(setOf("Paid" to "RELEASED", "Late" to "LOST"), reached(outcomes + chained + method, eachAnswer, Semantics(rowChaining = chaining)), "$chaining")
         }
+        // a call takes one row, which leads to neither outcome: nothing is left to answer (spec:dsl-kotlin/command-outcomes#co-r9)
+        val refused = explored(outcomes + chained + method, eachAnswer)
+        assertEquals(setOf(listOf("Closed") to "RESERVED"), refused.atRest.map { it.ends to it.members.getValue("Reservation") }.toSet())
+        assertEquals(listOf("E5"), refused.findings.map { it.check })
+        assertTrue("Reservation is RESERVED" in refused.findings.single().message, refused.findings.single().message)
+        val steps = Semantics(rowChaining = RowChaining.STEPS)
         // a failure with no `from` is of the row that has its `to`
-        assertEquals(setOf("Paid" to "RELEASED", "Late" to "LOST"), reached(outcomes.replace("from: RELEASING, ", "") + chained + method, eachAnswer))
+        assertEquals(setOf("Paid" to "RELEASED", "Late" to "LOST"), reached(outcomes.replace("from: RELEASING, ", "") + chained + method, eachAnswer, steps))
         // and one with no `to` leaves the state where it happens
-        assertEquals(setOf("Paid" to "RELEASED", "Late" to "RELEASING"), reached(outcomes.replace("to: LOST, ", "") + chained + method, eachAnswer))
-        assertEquals(setOf("Paid" to "RELEASED", "Late" to "RESERVED"), reached(outcomes.replace("from: RELEASING, to: LOST, ", "from: RESERVED, ") + chained + method, eachAnswer))
+        assertEquals(setOf("Paid" to "RELEASED", "Late" to "RELEASING"), reached(outcomes.replace("to: LOST, ", "") + chained + method, eachAnswer, steps))
+        assertEquals(setOf("Paid" to "RELEASED", "Late" to "RESERVED"), reached(outcomes.replace("from: RELEASING, to: LOST, ", "from: RESERVED, ") + chained + method, eachAnswer, steps))
     }
 
     @Test

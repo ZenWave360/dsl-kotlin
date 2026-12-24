@@ -28,8 +28,8 @@ import io.zenwave360.language.zfl.semantic.ZflTimer
  * spec:dsl-kotlin/state-machines#fv-r5), with the ZDLs the caller supplies by system name, as [io.zenwave360.language.zfl.lint.ZflZdlLinter].
  *
  * A walk replays the commands of a variant (spec:flows/eventflow#ef-r25). Each member starts as `none`; a command applies
- * the `@transition` row of its method whose `from` holds the member's state (rows are alternatives, not a chain), a creating
- * row only when it is `none`. When several `to` could apply, the run's `@outcome` and the events it ends with pick
+ * the `@transition` row of its method whose `from` holds the member's state (rows are alternatives, not a chain: a call takes one, spec:dsl-kotlin/flow-explorer#fx-g9), a creating
+ * row only when it is `none`. What `@success` or `@failure` hold only for other states is not emitted, nor answered, there (spec:dsl-kotlin/command-outcomes#co-r9). When several `to` could apply, the run's `@outcome` and the events it ends with pick
  * the state whose name ends theirs (`PaymentVoidFailed` → `VOID_FAILED`); when none does, every `to` stays possible, and
  * the next command keeps those it leaves. A member with `[]` gets a new instance from each creating transition, and any
  * other transition applies to every instance. An event triggers every policy that lists it, while a variant follows only
@@ -40,6 +40,9 @@ import io.zenwave360.language.zfl.semantic.ZflTimer
  *
  * The paths that differ only in the turns of their cycles are one variant (spec:flows/eventflow#ef-r27), told by the id and the title the
  * diagrams give it. Each path is walked, up to its own bound, and the variant fails when any of them does.
+ *
+ * The events of an `emits A, B` line are a variant each, as the diagrams draw them, but the command emits them together: each of the
+ * variants does what the whole line does (spec:dsl-kotlin/flow-explorer#fx-s4).
  *
  * `noop` exits and state conditions are honoured (spec:dsl-kotlin/flow-explorer#fx-r15): a walk where a condition cannot be what
  * its commands did is not one, and is left out. So a timer that finds its `noop` condition holding changes and triggers nothing,
@@ -566,12 +569,12 @@ class ZflLifecycleWalker(
 
         /**
          * The ways [action] runs on the members of [world], each a state, as the explorer runs it ([CommandSteps]): none of them where the
-         * command answers something else than what its ZDL declares for the state it finds, or a failure not possible there, when the flow has a
+         * command answers something else than what its ZDL declares for the state it finds, or a failure or an event not possible there, when the flow has a
          * branch for that (spec:dsl-kotlin/command-outcomes#co-r9, spec:dsl-kotlin/command-outcomes#co-r10).
          */
         private fun waysIn(world: List<List<String>>, action: Action, kind: ZflWalkStepKind, rules: Map<String, Boolean>): List<Branch> {
             val start = Branch(world, emptyList(), rules = rules)
-            var own = commands.runThrough(start, action.plan, null)
+            var own = action.plan.lines.flatMap { commands.runThrough(start, it, null) }
             // the steps of the variant are given, but a command that does nothing answers nothing where its ZDL declares so, nor what the variant does not show
             if (kind == ZflWalkStepKind.VARIANT) own = own.filter { way ->
                 way.silent.none { run ->
@@ -582,7 +585,7 @@ class ZflLifecycleWalker(
             }
             if (own.all { way -> way.declared.isEmpty() && way.possible.values.all { it } }) return own
             val top = action.outcome.runs.first()
-            val others = answersOf(top.command, top.trigger).filter { it !== action }.flatMap { commands.runThrough(start, it.plan, null) }
+            val others = answersOf(top.command, top.trigger).filter { it !== action }.flatMap { it.plan.lines }.flatMap { commands.runThrough(start, it, null) }
             return commands.asDeclared(own.map { true to it } + others.map { false to it }).filter { it.first }.map { it.second }
         }
 
@@ -601,16 +604,19 @@ class ZflLifecycleWalker(
         /** Whether [outcome] says if the command of the run [index], which another called, did something. */
         private fun told(outcome: SequenceRunOutcome, index: Int) = outcome.marks.any { it is SequenceAnswer && it.callee == index }
 
-        /** The finding of [run] when it found an instance in no state it leaves, nor one its ZDL declares, in any of the ways it [ran]. */
+        /** The finding of [run] when it found an instance in no state it leaves, or emits its events from, nor one its ZDL declares, in any of the ways it [ran]. */
         private fun wrongState(run: SequenceRun, ran: List<CommandSteps.Ran>): ZflWalkFinding? {
             val instances = ran.flatMap { it.outside.keys }.distinct().sorted().filter { instance -> ran.none { instance in it.applied } }
             val wrong = instances.flatMap { instance -> ran.mapNotNull { it.outside[instance] ?: it.before.getOrNull(instance) } }.distinct().ifEmpty { return null }
             val (tracked, transitions) = lifecycles.transitions(run.command) ?: return null
             val name = tracked.member.aggregate
-            val leaves = transitions.flatMap { if (it.creating) listOf(NONE) else it.from }.distinct().joinToString(", ")
+            val leaves = transitions.flatMap { if (it.creating) listOf(NONE) else it.from }.distinct()
+            // several lines of the flow may emit the event of the variant, each refused for its own reason
+            val refused = ran.mapNotNull { it.refusal }.distinct().joinToString(" or ").ifEmpty { null }
+            val reasons = listOfNotNull(refused, "it leaves only ${leaves.joinToString(", ")}".takeIf { refused == null || wrong.any { it !in leaves } })
             return ZflWalkFinding(
                 ZflWalkCheck.COMMAND_IN_WRONG_STATE, Severity.WARNING,
-                "${run.command} runs on ${if (tracked.member.many) "a $name" else name} in ${wrong.joinToString(" or ")}; it leaves only $leaves",
+                "${run.command} runs on ${if (tracked.member.many) "a $name" else name} in ${wrong.joinToString(" or ")}; ${reasons.joinToString(" and ")}",
                 variantId = "", variantTitle = "", member = name, command = run.command, states = wrong, sourceRef = sourceOf(run),
             )
         }
@@ -621,7 +627,7 @@ class ZflLifecycleWalker(
         private fun asked(action: Action): Set<Int> = askedBy.getOrPut(action.id) {
             val top = action.outcome.runs.first()
             val own = listOf(action.outcome)
-            val rejects = own.first().runs.any { run -> lifecycles.transitions(run.command)?.second?.first()?.outcomes.orEmpty().any { !it.success && it.to == null } }
+            val rejects = own.first().runs.any { run -> lifecycles.transitions(run.command)?.second?.first()?.outcomes.orEmpty().any { !it.success || it.from != null || it.to != null } }
             (if (rejects) own + answersOf(top.command, top.trigger).map { it.outcome } else own).flatMap { outcome ->
                 outcome.runs.mapNotNull { run -> lifecycles.transitions(run.command)?.takeIf { (tracked, rows) -> !tracked.member.many || rows.any { !it.creating } }?.first?.member?.aggregate } +
                     outcome.marks.flatMap { mark ->

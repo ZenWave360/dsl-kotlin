@@ -66,6 +66,7 @@ class ZflNoopUndoTest {
 
     private fun other(command: String, body: String, on: String = "Go") = "when $on do $command {\nservice Stock.StockService\n$body\n}\n"
 
+    /** With `rowChaining=steps`, the way a command stops in the middle here: its rows run in steps of their own (spec:dsl-kotlin/flow-explorer#fx-g9). */
     private fun explore(lines: String, others: String = "", box: String = "SHUT", many: Boolean = false, semantics: Semantics = Semantics(), end: String = "", nested: String = ""): ZflStartExploration {
         val body = if (many) other("seed", "call add\nemits Seeded") + other("go", "$lines\nemits Done", "Seeded") + "do add { service Stock.StockService }\n" else other("go", "$lines\nemits Done")
         // an event is an end when some command emits it
@@ -94,7 +95,7 @@ class ZflNoopUndoTest {
                 }
             }
         """
-        val start = ZflFlowExplorer(semantics, enabled = setOf("E3")).explore(parse(zfl), mapOf("Stock" to ZdlParser().parseModel(stockZdl(box, many)), "Pay" to ZdlParser().parseModel(payZdl))).starts.single()
+        val start = ZflFlowExplorer(semantics.copy(rowChaining = RowChaining.STEPS), enabled = setOf("E3")).explore(parse(zfl), mapOf("Stock" to ZdlParser().parseModel(stockZdl(box, many)), "Pay" to ZdlParser().parseModel(payZdl))).starts.single()
         assertEquals(emptyList(), start.incomplete)
         val left = start.steps.map { it.from }.toSet()
         assertEquals(emptyList(), start.states.filter { !it.atRest && it.id !in left }.map { it.id })

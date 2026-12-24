@@ -48,6 +48,7 @@ class ZflInstanceUndoTest {
         }
     """
 
+    /** With `rowChaining=steps`, the way a command stops in the middle here: its rows run in steps of their own (spec:dsl-kotlin/flow-explorer#fx-g9). */
     private fun explore(blocks: String, many: Boolean = true, box: String = "FREE", semantics: Semantics = Semantics()): ZflStartExploration {
         val zfl = """
             systems { Shop { service ItemService service ShelfService service BoxService } }
@@ -64,7 +65,7 @@ class ZflInstanceUndoTest {
                 end { done: Added, Sent, Back, Slowed, Used, Waited${if ("emits Done" in blocks) ", Done" else ""} }
             }
         """
-        val start = ZflFlowExplorer(semantics, enabled = emptySet()).explore(parse(zfl), mapOf("Shop" to ZdlParser().parseModel(zdl(box)))).starts.single()
+        val start = ZflFlowExplorer(semantics.copy(rowChaining = RowChaining.STEPS), enabled = emptySet()).explore(parse(zfl), mapOf("Shop" to ZdlParser().parseModel(zdl(box)))).starts.single()
         assertEquals(emptyList(), start.incomplete)
         ZflStateGraphJsonTest.assertDistinct(start)
         return start

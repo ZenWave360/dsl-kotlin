@@ -305,7 +305,7 @@ class ZflNoopExplorerTest {
                 service Stock.StockService
             }
         """)
-        val start = ZflFlowExplorer(enabled = emptySet()).explore(parse(zfl), mapOf("Stock" to ZdlParser().parseModel(zdl), "Pay" to ZdlParser().parseModel(payZdl))).starts.single()
+        val start = ZflFlowExplorer(Semantics(rowChaining = RowChaining.STEPS), enabled = emptySet()).explore(parse(zfl), mapOf("Stock" to ZdlParser().parseModel(zdl), "Pay" to ZdlParser().parseModel(payZdl))).starts.single()
         hasNoDeadEnd(start)
         // the first row is saved in the step of pay; the next one, and then the condition, in a later step
         assertTrue(start.steps.any { it.command == "pay" && it.diff == mapOf("Reservation" to "RESERVED→RELEASING") && it.noop == null })
@@ -571,6 +571,7 @@ class ZflNoopExplorerTest {
         }
     """
 
+    /** With `rowChaining=steps`, the way a command stops in the middle here: its rows run in steps of their own (spec:dsl-kotlin/flow-explorer#fx-g9). */
     private fun slow(lines: String, semantics: Semantics = Semantics(), more: String = "", enabled: Set<String> = emptySet()): ZflStartExploration {
         val zfl = """
             systems {
@@ -606,7 +607,7 @@ class ZflNoopExplorerTest {
                 end { done: Done freed: Freed, Slowed, Used paid: Paid }
             }
         """
-        return ZflFlowExplorer(semantics, enabled = enabled).explore(parse(zfl), mapOf("Stock" to ZdlParser().parseModel(slowZdl), "Pay" to ZdlParser().parseModel(payZdl)))
+        return ZflFlowExplorer(semantics.copy(rowChaining = RowChaining.STEPS), enabled = enabled).explore(parse(zfl), mapOf("Stock" to ZdlParser().parseModel(slowZdl), "Pay" to ZdlParser().parseModel(payZdl)))
             .starts.single().also(::hasNoDeadEnd)
     }
 
