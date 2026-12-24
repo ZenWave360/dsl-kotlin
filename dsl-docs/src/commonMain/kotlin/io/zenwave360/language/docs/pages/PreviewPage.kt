@@ -4,6 +4,7 @@ import io.zenwave360.language.docs.DocsSource
 import io.zenwave360.language.docs.SourceKind
 import io.zenwave360.language.docs.internal.Anchors
 import io.zenwave360.language.docs.internal.Markdown
+import io.zenwave360.language.docs.internal.PageText
 import io.zenwave360.language.docs.internal.string
 import io.zenwave360.language.zdl.view.ZdlDomain
 
@@ -35,7 +36,7 @@ internal object PreviewPage {
 
         // Before the sections, so its heading is numbered in page order, as the client numbers it.
         val toc = anchors.toc()
-        val content = ModuleContent(domain, anchors, safe = true)
+        val content = ModuleContent(domain, anchors, page = PageText.PREVIEW)
         val sections = apis(document, anchors) + content.services() + content.aggregates() + content.rules() + content.domainEvents() + content.commands() + content.glossary()
         if (sections.isEmpty()) {
             append("This model has no services, entities or events to show yet.\n")

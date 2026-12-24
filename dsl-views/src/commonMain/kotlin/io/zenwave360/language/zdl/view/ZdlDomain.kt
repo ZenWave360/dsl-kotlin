@@ -7,7 +7,7 @@ enum class ZdlTypeKind { ENTITY, ENUM, INPUT, OUTPUT, EVENT }
 
 /**
  * A type declared in the ZDL. [embedded] is true for inline nested types (`items Item[] { ... }`).
- * [channel] and [topic] come from `@asyncapi` and are only set on events.
+ * [channel], [topic] and [key] (the field that gives the message key) come from `@asyncapi` and are only set on events.
  */
 data class ZdlType(
     val name: String,
@@ -16,6 +16,7 @@ data class ZdlType(
     val embedded: Boolean,
     val channel: String? = null,
     val topic: String? = null,
+    val key: String? = null,
 )
 
 /**
@@ -106,6 +107,8 @@ data class ZdlCommand(
     val adapters: List<CommandAdapter> = emptyList(),
     /** Names in the method's `@rules(...)`, in order. */
     val rules: List<String> = emptyList(),
+    /** The other types of the return, `Fail` and `Unknown` in `Order | Fail | Unknown`: how the command fails. */
+    val errors: List<String> = emptyList(),
 ) {
     /** Every event name, in order of appearance, without repeats. */
     val eventNames: List<String>
@@ -158,6 +161,8 @@ internal class ZdlRelationship(
     val toField: String?,
     val fromCardinality: String,
     val toCardinality: String,
+    val fromRequired: Boolean = false,
+    val toRequired: Boolean = false,
 )
 
 /**
@@ -200,7 +205,7 @@ class ZdlDomain(private val model: ZdlModel) {
                 all.getOrPut(name) {
                     ZdlType(
                         name, kind, d.text("javadoc"), options["embedded"] == true,
-                        asyncapi.text("channel"), asyncapi.text("topic"),
+                        asyncapi.text("channel"), asyncapi.text("topic"), asyncapi.text("key"),
                     )
                 }
             }
@@ -322,10 +327,19 @@ class ZdlDomain(private val model: ZdlModel) {
                 val r = relationship.asMap()
                 val from = r.text("from") ?: continue
                 val to = r.text("to") ?: continue
-                result += ZdlRelationship(from, to, r.text("injectedFieldInFrom"), r.text("injectedFieldInTo"), fromCardinality, toCardinality)
+                result += ZdlRelationship(from, to, r.text("injectedFieldInFrom"), r.text("injectedFieldInTo"), fromCardinality, toCardinality,
+                    r["isInjectedFieldInFromRequired"] == true, r["isInjectedFieldInToRequired"] == true)
             }
         }
         result
+    }
+
+    /** The fields that the relationships give [type], after its own: `items` of type `Item[]` in `OneToMany { Order{items} to Item }`. */
+    fun relationshipFieldsOf(type: String): List<ZdlField> = relationships.flatMap { r ->
+        listOfNotNull(
+            r.fromField?.takeIf { r.from == type }?.let { ZdlField(it, r.to, r.toCardinality == "*", r.fromRequired, null) },
+            r.toField?.takeIf { r.to == type }?.let { ZdlField(it, r.from, r.fromCardinality == "*", r.toRequired, null) },
+        )
     }
 
     /** `A{b} to B` reaches B from A, `A to B{a}` reaches A from B, both fields reach both ways. */
@@ -462,6 +476,7 @@ class ZdlDomain(private val model: ZdlModel) {
             m.text("returnType"), m["returnTypeIsArray"] == true, m["returnTypeIsOptional"] == true,
             events, query, parsed, m.text("javadoc"), adaptersOf(m, restBase),
             (m["rules"] as? List<*>).orEmpty().mapNotNull { it?.toString() },
+            (m["errors"] as? List<*>).orEmpty().mapNotNull { it.asMap().text("name") },
         )
     }
 

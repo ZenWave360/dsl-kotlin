@@ -1,0 +1,308 @@
+package io.zenwave360.language.docs.dossier
+
+import io.zenwave360.language.docs.DocsSource
+import io.zenwave360.language.docs.DossierProblem
+import io.zenwave360.language.docs.DossierProblemKind
+import io.zenwave360.language.docs.DossierSeverity
+import io.zenwave360.language.docs.SourceKind
+import io.zenwave360.language.docs.internal.asList
+import io.zenwave360.language.docs.internal.asMap
+import io.zenwave360.language.docs.internal.problemText
+import io.zenwave360.language.docs.internal.resolveRuleRef
+import io.zenwave360.language.docs.internal.ruleKey
+import io.zenwave360.language.docs.pages.FlowDocument
+import io.zenwave360.language.docs.pages.ZdlDocument
+import io.zenwave360.language.eventflow.view.zflFlowVariants
+import io.zenwave360.language.zdl.statemachine.ZdlStateMachines
+import io.zenwave360.language.zdl.view.ZdlAggregate
+import io.zenwave360.language.zdl.view.ZdlCommand
+import io.zenwave360.language.zdl.view.ZdlDomain
+import io.zenwave360.language.zdl.view.ZdlRule
+import io.zenwave360.language.zdl.view.ZdlType
+import io.zenwave360.language.zdl.view.ZdlTypeKind
+import io.zenwave360.language.zfl.ZflParser
+import io.zenwave360.language.zfl.semantic.ZflFlow
+import io.zenwave360.language.zfl.semantic.calls
+
+/** A bounded context: a ZDL with its elements by id. */
+internal class Context(val source: DocsSource) {
+    val document = ZdlDocument(source)
+    val domain = ZdlDomain(document.model)
+    val id: String get() = source.path
+    val title: String get() = document.title ?: source.path
+
+    /** The methods of the services, then the commands of the `aggregate` blocks. */
+    val commands: List<ZdlCommand> = domain.services.flatMap { it.methods } + domain.aggregates.flatMap { it.commands }
+    private val repeated: Set<String> = commands.groupBy { it.name }.filterValues { it.size > 1 }.keys
+    val aggregates: List<ZdlAggregate> = domain.aggregates.filter { domain.kindOf(it.root) == ZdlTypeKind.ENTITY }
+    val events: List<ZdlType> = domain.events
+    val rules: List<ZdlRule> = domain.rules
+
+    /** The name of a command, with its service when another service has one with the same name. */
+    fun name(c: ZdlCommand): String = if (c.name in repeated) "${c.owner}.${c.name}" else c.name
+
+    /** The annotations of a command as the parser gives them: `name` and `value`. */
+    fun annotations(c: ZdlCommand): List<Map<String, Any?>> = method(c)["optionsList"].asList().map { it.asMap() }
+
+    private fun method(c: ZdlCommand): Map<String, Any?> =
+        (document.model["services"].asMap()[c.owner].asMap()["methods"].asMap()[c.name] ?: document.model["aggregates"].asMap()[c.owner].asMap()["commands"].asMap()[c.name]).asMap()
+
+    /**
+     * The aggregates a command touches (spec:flows/dossier#dos-r7): the block it is in, or the ones it returns or takes and the one that
+     * it changes for the state machines of the ZDL. When the model does not say, all the ones of its service.
+     */
+    private fun aggregatesOf(c: ZdlCommand): List<ZdlAggregate> {
+        val service = domain.services.firstOrNull { it.name == c.owner } ?: return domain.aggregates.filter { it.name == c.owner }
+        val names = listOfNotNull(c.returnType, c.parameter, ZdlStateMachines.targetEntity(document.model, service.aggregates, method(c))) + c.errors
+        return domain.aggregates.filter { it.name in names || it.root in names }.ifEmpty { domain.aggregatesOf(service) }
+    }
+
+    fun commandId(c: ZdlCommand) = "$id#commands.${c.owner}.${c.name}"
+    fun aggregateId(a: ZdlAggregate) = "$id#aggregates.${a.name}"
+    fun eventId(event: String) = "$id#events.$event"
+    fun ruleId(r: ZdlRule) = "$id#rules.${ruleKey(r.aggregate, r.name)}"
+
+    val allIds: List<String> by lazy { commands.map(::commandId) + aggregates.map(::aggregateId) + events.map { eventId(it.name) } + rules.map(::ruleId) }
+
+    /** What a command brings: itself, the aggregates it touches, the events it emits and the rules on them. */
+    fun reach(command: ZdlCommand): List<String> {
+        val names = rules.map { it.aggregate to it.name }
+        val applied = command.rules.mapNotNull { resolveRuleRef(it, names) }.toSet()
+        val events = command.eventNames.filter { domain.kindOf(it) == ZdlTypeKind.EVENT }.map(::eventId)
+        return listOf(commandId(command)) + events + aggregatesOf(command).flatMap(::reach) +
+            rules.filter { it.aggregate == null || ruleKey(it.aggregate, it.name) in applied }.map(::ruleId)
+    }
+
+    fun reach(aggregate: ZdlAggregate): List<String> =
+        listOf(aggregateId(aggregate)) + rules.filter { it.aggregate == aggregate.name || it.aggregate == aggregate.root }.map(::ruleId)
+
+    /** The elements with a [name], and the types with it, which are no element of the outline. */
+    fun named(name: String): List<String> =
+        aggregates.filter { it.name == name || it.root == name }.map(::aggregateId) + events.filter { it.name == name }.map { eventId(name) } +
+            commands.filter { it.name == name }.map(::commandId) + listOfNotNull(domain.types[name]?.let { "$id#types.$name" })
+
+    /** What a short name (spec:flows/dossier#dos-r3) names, one entry per element that has it. */
+    fun find(name: String): List<List<String>> {
+        val owner = name.substringBefore('.')
+        val member = name.substringAfter('.', "")
+        val found = mutableListOf<List<String>>()
+        domain.services.filter { it.name == owner }.forEach { service ->
+            if (member.isEmpty()) found += service.methods.flatMap(::reach) else service.methods.filter { it.name == member }.forEach { found += reach(it) }
+        }
+        if (member.isEmpty() || domain.fieldsOf(owner).any { it.name == member }) {
+            when (domain.kindOf(owner)) {
+                ZdlTypeKind.EVENT -> found += listOf(eventId(owner))
+                ZdlTypeKind.ENTITY -> {
+                    val roots = aggregates.filter { it.root == owner }.ifEmpty { aggregates.filter { owner in domain.reachableFrom(it.root).entities } }
+                    if (roots.isNotEmpty()) found += roots.flatMap(::reach)
+                }
+                else -> {}
+            }
+            if (member.isEmpty()) aggregates.filter { it.name == owner && it.root != owner }.forEach { found += reach(it) + it.commands.flatMap(::reach) }
+        }
+        domain.aggregates.filter { it.name == owner }.flatMap { it.commands }.filter { it.name == member }.forEach { found += reach(it) }
+        return found
+    }
+}
+
+/**
+ * A command of a flow, with the one of the ZDL when its system has a ZDL among the sources. [candidates] are the ones with its name,
+ * of which the flow does not say which when there are several and no [command].
+ */
+internal class FlowCommand(val name: String, val system: String?, val context: Context?, val command: ZdlCommand?, val candidates: List<ZdlCommand>)
+
+/** A ZFL file with its first flow, and the contexts of its systems. */
+internal class Flow(val source: DocsSource, contexts: List<Context>) {
+    val document = FlowDocument(source)
+    val id: String get() = source.path
+    val flow: ZflFlow? = document.rendered?.flow
+    val name: String get() = flow?.name ?: source.path
+    val title: String get() = flow?.let { Names.flowTitle(it.name) } ?: source.path
+
+    /** The names of the flows of the file after the first, which are not shown. */
+    val others: List<String> = document.rendered?.semantic?.flows.orEmpty().drop(1).map { it.name }
+
+    /** The files that the `@zdl` of each system names. */
+    val files: Map<String, List<String>>
+
+    /** The context of each system: the file of its `@zdl`, or without one the only ZDL that has one of its services. */
+    val systems: Map<String, Context?>
+
+    /** The commands that the `systems` block lists, by system and service. */
+    private val listed: Map<String, Map<String, List<String>>>
+
+    val story: FlowStory?
+
+    /** The commands in the order of the happy path, then the others in the order of the file. */
+    val commands: List<FlowCommand>
+
+    init {
+        val raw = if (flow == null) emptyMap() else ZflParser().parseModel(source.content)["systems"].asMap()
+        val declared = document.rendered?.semantic?.systems.orEmpty().values
+        files = declared.associate { system -> system.name to strings(raw[system.name].asMap()["options"].asMap()["zdl"]).map { if ("://" in it) it else resolvePath(source.path, it) } }
+        listed = raw.mapValues { (_, system) -> system.asMap()["services"].asMap().mapValues { (_, service) -> strings(service.asMap()["commands"]) } }
+        systems = declared.associate { system ->
+            val named = files.getValue(system.name)
+            system.name to if (named.isNotEmpty()) contexts.firstOrNull { it.id in named } else contexts.filter { c -> c.domain.services.any { it.name in system.services } }.singleOrNull()
+        }
+        val happyTitle = document.rendered?.view?.sequences?.firstOrNull { it.happy }?.title
+        story = flow?.let { f -> FlowStory(f, zflFlowVariants(f).firstOrNull { it.variant.title == happyTitle }?.path) }
+        val others = flow?.commands.orEmpty().flatMap { c -> c.occurrences.ifEmpty { listOf(null) }.map { resolve(c.name, it?.system ?: c.system, (it?.service ?: c.service)?.substringAfterLast('.')) } }
+        val called = flow?.commands.orEmpty().flatMap { it.calls() }.mapNotNull { it.target }.map { resolve(it.command, it.system, it.service) }
+        commands = (story?.steps.orEmpty().map { resolve(it.name, it.system, it.service) } + others + called).distinctBy { Triple(it.name, it.system, it.command?.owner) }
+    }
+
+    fun command(command: StoryCommand): FlowCommand = resolve(command.name, command.system, command.service)
+
+    /** Whether another system of the flow has a command with the same name. */
+    fun ambiguous(command: FlowCommand): Boolean = commands.any { it.name == command.name && it.system != command.system }
+
+    private fun resolve(name: String, system: String?, service: String?): FlowCommand {
+        val context = systems[system]
+        val method = name.substringAfterLast('.')
+        val candidates = context?.commands.orEmpty().filter { it.name == method }
+        val command = candidates.firstOrNull { it.owner == service }
+            ?: candidates.filter { method in listed[system]?.get(it.owner).orEmpty() }.singleOrNull()
+            ?: candidates.singleOrNull()
+        return FlowCommand(method, system, context, command, candidates)
+    }
+
+    private fun strings(value: Any?): List<String> = when (value) {
+        is String -> listOf(value)
+        is Collection<*> -> value.flatMap(::strings)
+        is Map<*, *> -> value.values.flatMap(::strings)
+        else -> emptyList()
+    }
+}
+
+/**
+ * A word of the glossary: the one that [written] defines, or an aggregate it does not. It goes with its [elements], the ones of the
+ * models with that name, and is always there when no model has it, as a word of the business. Its [id] is the one of its element, or
+ * the word: its text and the place where it is defined can change (spec:flows/dossier#dos-r12).
+ */
+internal class Term(val id: String, val title: String, val elements: Set<String>, val written: GlossaryTerm?)
+
+/** The sources of a dossier read once, with what each use case reaches. */
+internal class DossierModel(sources: List<DocsSource>) {
+    val problems = mutableListOf<DossierProblem>()
+    private val unique = sources.map { it.copy(path = resolvePath("", it.path)) }.let { all ->
+        all.groupBy { it.path }.filter { it.value.size > 1 }.keys.forEach { problem(DossierProblemKind.SOURCE, it, "the file is given more than once, only the first one is read") }
+        all.distinctBy { it.path }
+    }
+    val useCases = read(SourceKind.USE_CASE, ::UseCase)
+    val contexts = read(SourceKind.ZDL, ::Context)
+    val flows = read(SourceKind.ZFL) { Flow(it, contexts) }
+    val adrs = of(SourceKind.ADR)
+    val glossary = of(SourceKind.GLOSSARY).flatMap { source -> glossaryTerms(source.content).map { source to it } }
+
+    /** What the titles of all contexts start with, see [Names.system]. */
+    val system: String? = Names.system(contexts.map { it.title })
+
+    /** Per use case, the ids of the flows and elements it reaches, in the order of the story. */
+    val reach: Map<String, Set<String>>
+
+    init {
+        for (useCase in useCases) useCase.problems.forEach { problem(DossierProblemKind.USE_CASE, useCase.source.path, it) }
+        for (flow in flows) {
+            flow.document.syntaxProblems.forEach { problem(DossierProblemKind.MODEL, flow.id, it, DossierSeverity.ERROR) }
+            flow.document.failure?.let { problem(DossierProblemKind.UNREADABLE, flow.id, it, DossierSeverity.ERROR) }
+            if (flow.others.isNotEmpty()) problem(DossierProblemKind.FLOW, flow.id, "only the first flow, ${flow.name}, is shown; the file also has ${flow.others.joinToString(", ")}")
+            flow.systems.filterValues { it == null }.keys.forEach { system ->
+                val files = flow.files.getValue(system)
+                val candidates = if (files.isEmpty()) "it has no @zdl, and not exactly one of the files has its services" else files.joinToString(", ")
+                problem(DossierProblemKind.FLOW, flow.id, "the ZDL of the system $system is not among the files: $candidates")
+            }
+            flow.commands.filter { it.context != null && it.command == null }.forEach { command ->
+                val which = command.candidates.joinToString(", ") { "${it.owner}.${it.name}" }
+                val message = if (which.isEmpty()) "has no command ${command.name}" else "has more than one command ${command.name}: $which, and the flow does not say which"
+                problem(DossierProblemKind.FLOW, flow.id, "${command.context!!.id} $message")
+            }
+        }
+        for (context in contexts) for (found in context.document.model.getProblems()) {
+            problem(DossierProblemKind.MODEL, context.id, problemText(found), if (found["severity"] == "WARNING") DossierSeverity.WARNING else DossierSeverity.ERROR)
+        }
+        unique.filter { it.kind !in KINDS }.forEach { problem(DossierProblemKind.SOURCE, it.path, "a dossier does not read ${it.kind} files") }
+        reach = useCases.associate { useCase -> useCase.source.path to useCase.links.flatMap { ids(useCase, it) }.toSet() }
+    }
+
+    private fun problem(kind: DossierProblemKind, source: String, message: String, severity: DossierSeverity = DossierSeverity.WARNING) {
+        problems += DossierProblem(severity, kind, message, source)
+    }
+
+    private fun of(kind: SourceKind) = unique.filter { it.kind == kind }
+
+    /** The sources of a [kind]; one that cannot be read at all is a problem and is left out. */
+    private fun <T : Any> read(kind: SourceKind, read: (DocsSource) -> T): List<T> = of(kind).mapNotNull {
+        try {
+            read(it)
+        } catch (e: Exception) {
+            problem(DossierProblemKind.UNREADABLE, it.path, "cannot read the file: ${reason(e)}", DossierSeverity.ERROR)
+            null
+        }
+    }
+
+    /** How the document names a context. */
+    fun title(context: Context): String = Names.contextTitle(context.title, system)
+
+    /** How the document names a file: without its folders, unless another source has the same name. */
+    fun fileName(path: String): String {
+        val name = path.substringAfterLast('/')
+        return if (unique.count { it.path.substringAfterLast('/') == name } > 1) path else name
+    }
+
+    /** The words that `GLOSSARY.md` defines first, then the aggregates it does not define, both sorted. */
+    fun terms(): List<Term> {
+        val repeated = mutableMapOf<String, Int>()
+        val written = glossary.map { (_, term) ->
+            val named = contexts.map { it to it.named(term.identifier) }.filter { it.second.isNotEmpty() }
+            val own = named.filter { (c, _) -> term.group == c.title || term.group == title(c) }.ifEmpty { named }
+            val id = TERM + (own.singleOrNull()?.second?.first() ?: "word:${term.name}")
+            val count = (repeated[id] ?: 0) + 1
+            repeated[id] = count
+            Term(if (count == 1) id else "$id~$count", term.name, own.flatMap { it.second }.toSet(), term)
+        }.sortedBy { it.title.lowercase() }
+        val ids = written.map { it.id }.toSet()
+        val others = contexts.flatMap { c -> c.aggregates.map { c to it } }.filter { (c, a) -> TERM + c.aggregateId(a) !in ids }
+            .sortedWith(compareBy({ it.second.name.lowercase() }, { it.first.title }))
+            .map { (c, a) -> c.aggregateId(a).let { Term(TERM + it, a.name, setOf(it), null) } }
+        return written + others
+    }
+
+    fun reach(flow: Flow): List<String> = listOf(flow.id) + flow.commands.flatMap { c -> c.command?.let { c.context!!.reach(it) }.orEmpty() }
+
+    /** The id of what a link names first: a flow, a context or an element. Null when it names nothing. */
+    fun target(link: ModelLink): String? {
+        flows.firstOrNull { it.id == link.path }?.let { flow -> return flow.id.takeIf { link.element == null || link.element == flow.name } }
+        val context = contexts.firstOrNull { it.id == link.path } ?: return null
+        return if (link.element == null) context.id else context.find(link.element).firstOrNull()?.firstOrNull()
+    }
+
+    fun contextOf(elementId: String): Context? = contexts.firstOrNull { elementId == it.id || elementId.startsWith(it.id + "#") }
+
+    private fun ids(useCase: UseCase, link: ModelLink): List<String> {
+        fun warn(message: String) = problem(DossierProblemKind.LINK, useCase.source.path, message)
+        val shown = link.path + link.element?.let { "#$it" }.orEmpty()
+        flows.firstOrNull { it.id == link.path }?.let { flow ->
+            if (link.element == null || link.element == flow.name) return reach(flow)
+            warn(if (link.element in flow.others) "the link $shown is to a flow that is not shown: only the first of a file is" else "the link $shown finds nothing")
+            return emptyList()
+        }
+        val context = contexts.firstOrNull { it.id == link.path }
+        if (context == null) {
+            warn("the file of the link $shown is not among the files")
+            return emptyList()
+        }
+        if (link.element == null) return context.allIds
+        val found = context.find(link.element)
+        if (found.isEmpty()) warn("the link $shown finds nothing")
+        if (found.size > 1) warn("the link $shown finds ${found.size} elements, all of them are taken")
+        return found.flatten()
+    }
+
+    companion object {
+        const val TERM = "term:"
+        private val KINDS = setOf(SourceKind.USE_CASE, SourceKind.ZFL, SourceKind.ZDL, SourceKind.ADR, SourceKind.GLOSSARY)
+    }
+}
+
+internal fun reason(e: Exception): String = e.message?.lineSequence()?.firstOrNull() ?: e::class.simpleName.orEmpty()

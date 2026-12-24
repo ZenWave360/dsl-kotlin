@@ -13,6 +13,8 @@ package io.zenwave360.language.docs.internal
 internal class Anchors private constructor(
     private val resolved: Map<String, String>?,
     private val entries: List<TocEntry> = emptyList(),
+    private val scopes: List<String> = listOf(""),
+    private val levels: Int = 0,
 ) {
 
     constructor() : this(null)
@@ -28,17 +30,32 @@ internal class Anchors private constructor(
      * `type:Order`); headings that nobody links to need none.
      */
     fun heading(level: Int, text: String, key: String? = null): String {
-        headings += Registered(level, key, text)
-        return "#".repeat(level) + " " + text + "\n\n"
+        val shown = level + levels
+        headings += Registered(shown, key?.let { scopes.first() + it }, text)
+        return "#".repeat(shown) + " " + text + "\n\n"
     }
 
     /** True when a heading was registered under [key] (only known in the second pass). */
-    fun has(key: String): Boolean = resolved?.containsKey(key) == true
+    fun has(key: String): Boolean = anchorOf(key) != null
 
-    /** `[label](#anchor)` when [key] has a heading, else [label]. */
+    /** `[label](#anchor)` when [key] has a heading, else [label]. A heading without letters of the anchor rule cannot be linked. */
     fun link(key: String, label: String): String {
-        val anchor = resolved?.get(key) ?: return label
+        val anchor = anchorOf(key)?.ifEmpty { null } ?: return label
         return "[$label](#$anchor)"
+    }
+
+    private fun anchorOf(key: String): String? = scopes.firstNotNullOfOrNull { resolved?.get(it + key) }
+
+    /**
+     * A part of a page made of several documents. [render] gets a registry whose headings are [levels] deeper and whose keys belong
+     * to the first of [scopes], so two documents can both have a `type:Order`; links look in every one of [scopes], in order.
+     * When [render] throws, none of its headings count.
+     */
+    fun section(scopes: List<String>, levels: Int, render: (Anchors) -> String): String {
+        val section = Anchors(resolved, entries, scopes, levels)
+        val text = render(section)
+        headings += section.headings
+        return text
     }
 
     /** The registry for the second pass. A key registered twice points to the first heading. */
@@ -53,12 +70,13 @@ internal class Anchors private constructor(
     /**
      * `## Contents` and, from the second pass on, a nested bullet list of the `##` and `###` headings of the
      * page (the Contents heading itself left out). Nothing in the second pass when the page has no such heading.
+     * [include] can leave out headings by their key.
      */
-    fun toc(): String {
+    fun toc(include: (level: Int, key: String?) -> Boolean = { _, _ -> true }): String {
         if (resolved == null) return heading(2, "Contents", CONTENTS_KEY)
-        val items = entries.filter { it.level in 2..3 && it.key != CONTENTS_KEY }
+        val items = entries.filter { it.level in 2..3 && it.key != CONTENTS_KEY && include(it.level, it.key) }
         if (items.isEmpty()) return ""
-        val list = items.joinToString("") { "${"  ".repeat(it.level - 2)}- [${it.text}](#${it.anchor})\n" }
+        val list = items.joinToString("") { "${"  ".repeat(it.level - 2)}- ${if (it.anchor.isEmpty()) it.text else "[${it.text}](#${it.anchor})"}\n" }
         return heading(2, "Contents", CONTENTS_KEY) + list + "\n"
     }
 

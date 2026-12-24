@@ -204,4 +204,44 @@ class ZdlDomainTest {
         assertEquals(listOf(CommandAdapter.Rest("POST", "/items")), d.services[1].methods[1].adapters)
         assertEquals(listOf(CommandAdapter.Rest("POST", "/u")), d.services[2].methods[0].adapters)
     }
+
+    /** spec:flows/dossier#dos-r21 */
+    @Test
+    fun anEventHasTheChannelTopicAndKeyOfItsAsyncApi() {
+        val domain = ZdlDomain(
+            ZdlParser().parseModel(
+                """
+                @asyncapi({ channel: "stock-unavailable", topic: "orders.stock-unavailable", key: orderId })
+                event StockUnavailable { orderId String }
+                @asyncapi({ channel: "order-created" })
+                event OrderCreated { orderId String }
+                """.trimIndent(),
+            ),
+        )
+
+        val event = domain.types.getValue("StockUnavailable")
+        assertEquals(listOf("stock-unavailable", "orders.stock-unavailable", "orderId"), listOf(event.channel, event.topic, event.key))
+        val other = domain.types.getValue("OrderCreated")
+        assertEquals(listOf("order-created", null, null), listOf(other.channel, other.topic, other.key))
+    }
+
+    @Test
+    fun aCommandHasTheErrorsOfItsReturn() {
+        val domain = ZdlDomain(ZdlParser().parseModel("entity Order { a String }\nservice S for (Order) { a(id) Order | Fail | Unknown b(id) Order }"))
+
+        assertEquals(listOf(listOf("Fail", "Unknown"), emptyList()), domain.services.single().methods.map { it.errors })
+    }
+
+    @Test
+    fun aRelationshipGivesFieldsToItsEntities() {
+        val domain = ZdlDomain(
+            ZdlParser().parseModel("entity Order { a String }\nentity Item { a String }\nentity Tag { a String }\nrelationship OneToMany { Order{items required} to Item{order} }\nrelationship ManyToMany { Item{tags} to Tag }"),
+        )
+
+        fun fields(type: String) = domain.relationshipFieldsOf(type).map { it.name to it.typeText }
+        assertEquals(listOf("items" to "Item[]"), fields("Order"))
+        assertEquals(listOf("order" to "Order", "tags" to "Tag[]"), fields("Item"))
+        assertEquals(emptyList(), fields("Tag"))
+        assertEquals(listOf(true), domain.relationshipFieldsOf("Order").map { it.required })
+    }
 }

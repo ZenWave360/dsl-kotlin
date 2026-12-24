@@ -1,5 +1,7 @@
 package io.zenwave360.language.docs
 
+import io.zenwave360.language.docs.dossier.DossierOutlines
+import io.zenwave360.language.docs.dossier.DossierPage
 import io.zenwave360.language.docs.pages.ArchitectureContext
 import io.zenwave360.language.docs.pages.ArchitecturePage
 import io.zenwave360.language.docs.pages.AsyncApiPage
@@ -29,7 +31,7 @@ import io.zenwave360.language.zdl.view.ZdlArchitectureToMermaidTransformer
 class DslDocs {
 
     fun generate(input: DocsInput): DocsOutput {
-        val sources = input.sources.map { it.copy(content = normalize(it.content)) }
+        val sources = input.sources.map { normalize(it) }
         val problems = mutableListOf<String>()
         val files = mutableListOf<DocsFile>()
         val pages = mutableListOf<PageEntry>()
@@ -112,6 +114,46 @@ class DslDocs {
      * extension does) with a `Problems` block. The output depends on the input only.
      */
     fun previewZw(text: String, catalogue: PluginCatalogue? = null): String = ZwPreviewPage.zw(normalize(text), catalogue)
+
+    /**
+     * Experimental, as [dossierCheck], [dossierFull], [dossierPreset] and [dossier]: they may change without notice.
+     *
+     * The tree of what a dossier can show, for a person to check and order: the selection of [input] over the present sources
+     * (spec:flows/dossier#dos-r16). Without saved items it is the one of the preset.
+     */
+    fun dossierOutline(input: DossierInput): DossierOutline = DossierOutlines(normalize(input)).outline
+
+    /**
+     * Experimental. The selection after checking or unchecking the element [id]. A use case brings, or takes away, what only it
+     * reaches; any other element also checks what is above it, and one with nothing checked inside checks all of it.
+     */
+    fun dossierCheck(input: DossierInput, id: String, checked: Boolean): DossierSelection = DossierOutlines(normalize(input)).check(id, checked)
+
+    /**
+     * Experimental. The selection after turning *Full blueprint* on, which checks the whole model, or off, for the blueprint [id]
+     * (spec:flows/dossier#dos-r7).
+     */
+    fun dossierFull(input: DossierInput, id: String, full: Boolean): DossierSelection = DossierOutlines(normalize(input)).full(id, full)
+
+    /**
+     * Experimental. The selection with another [preset]: its order and its checks, with the same use cases, the same full blueprints
+     * and every element that was not as the preset of [input] has it, which someone set by hand (spec:flows/dossier#dos-r8).
+     */
+    fun dossierPreset(input: DossierInput, preset: DossierPreset): DossierSelection = DossierOutlines(normalize(input)).withPreset(preset)
+
+    /**
+     * Experimental. The Markdown document of what is checked in [dossierOutline]: use cases, flows, blueprints, ADRs and glossary,
+     * each thing once and linked (spec:flows/dossier#dos-r5).
+     *
+     * What the user wrote is escaped as in [previewZdl], and only its `http(s)` and `mailto` links stay, because the others depend on
+     * where each source is. It never throws on a bad source or a bad selection: [Dossier.problems] tells them and the rest is written.
+     * Reads no file and gives the same text for the same input on every platform.
+     */
+    fun dossier(input: DossierInput): Dossier = DossierPage(normalize(input)).render()
+
+    private fun normalize(input: DossierInput): DossierInput = input.copy(sources = input.sources.map { normalize(it) })
+
+    private fun normalize(source: DocsSource): DocsSource = source.copy(content = normalize(source.content))
 
     private fun normalize(text: String): String = text.replace("\r\n", "\n").replace('\r', '\n')
 

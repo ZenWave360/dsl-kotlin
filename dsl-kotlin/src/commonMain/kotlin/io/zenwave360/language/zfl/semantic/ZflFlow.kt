@@ -21,7 +21,7 @@ data class ZflFlow(
 )
 
 /** Every `call` and `async call` of the command, with the ones of its `on` lines. */
-internal fun ZflCommand.calls(): List<ZflCallStep> {
+fun ZflCommand.calls(): List<ZflCallStep> {
     fun scan(call: ZflCallStep): List<ZflCallStep> = listOf(call) + call.handlers.flatMap { handler -> handler.chainedCall?.let(::scan).orEmpty() }
     return (steps + occurrences.flatMap { it.steps }).filterIsInstance<ZflCallStep>().flatMap(::scan).distinct()
 }
