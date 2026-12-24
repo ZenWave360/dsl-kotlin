@@ -17,6 +17,14 @@ class ZflToMermaidDiagramsTransformer(
     fun transform(
         semanticModel: ZflSemanticModel,
         sequenceRenderMode: MermaidSequenceRenderMode
+    ): MermaidDiagramsView =
+        transform(semanticModel, sequenceRenderMode, semanticModel.flows.firstOrNull()?.let { zflFlowVariants(it, maxCommandVisitsPerPath) }.orEmpty())
+
+    /** As above, with the [variants] of the first flow, for a caller that also needs them: a flow may have many paths. */
+    fun transform(
+        semanticModel: ZflSemanticModel,
+        sequenceRenderMode: MermaidSequenceRenderMode,
+        variants: List<ZflFlowVariant>
     ): MermaidDiagramsView {
         val flow = semanticModel.flows.firstOrNull()
             ?: return MermaidDiagramsView(
@@ -30,7 +38,6 @@ class ZflToMermaidDiagramsTransformer(
             .flatMap { policy -> policy.triggers.map { trigger -> trigger to policy } }
             .groupBy({ it.first }, { it.second })
 
-        val variants = zflFlowVariants(flow, maxCommandVisitsPerPath)
         val paths = variants.map { it.path }
         val happy = ZflSequencePaths(flow, maxCommandVisitsPerPath).happy(paths)
         val sequences = renderSequences(flow, paths, happy, sequenceRenderMode)
