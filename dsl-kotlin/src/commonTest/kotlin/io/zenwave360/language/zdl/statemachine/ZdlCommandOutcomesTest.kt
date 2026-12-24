@@ -141,13 +141,13 @@ $methods
     }
 
     @Test
-    fun everyPairOfTheTransitionNeedsAnOutcomeOnceTheMethodHasOne() {
+    fun everyStartOfTheTransitionNeedsAnOutcomeOnceTheMethodHasOne() {
         val found = messages("""
             @success(from: AUTHORIZED, to: VOIDED)
             @transition(from: [AUTHORIZED, CAPTURE_FAILED], to: [VOIDED])
             voidPayment(id) Payment
         """)
-        assertEquals(listOf("voidPayment: VOIDED from CAPTURE_FAILED has no outcome."), found)
+        assertEquals(listOf("voidPayment: no outcome from CAPTURE_FAILED."), found)
     }
 
     @Test
@@ -180,7 +180,7 @@ $methods
             @transition(from: VOIDED, to: VOID_FAILED)
             voidPayment(id) Payment
         """)
-        assertEquals(listOf("voidPayment: VOIDED from AUTHORIZED has no outcome."), found)
+        assertEquals(listOf("voidPayment: VOIDED has no outcome."), found)
     }
 
     @Test

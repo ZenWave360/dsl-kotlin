@@ -1,6 +1,8 @@
 package io.zenwave360.language.zdl.view
 
 import io.zenwave360.language.zdl.ZdlModel
+import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcomes
+import io.zenwave360.language.zdl.statemachine.ZdlTransition as ZdlStateMachineTransition
 
 /** The kind of a named type declared in a ZDL file. */
 enum class ZdlTypeKind { ENTITY, ENUM, INPUT, OUTPUT, EVENT }
@@ -39,8 +41,11 @@ data class ZdlField(
 
 data class ZdlEnumValue(val name: String, val value: String?, val javadoc: String?)
 
-/** `@transition(from?, to)` of a command, both sides normalized to lists. No `from` means creation. */
-data class ZdlTransition(val from: List<String>, val to: List<String>)
+/**
+ * `@transition(from?, to)` of a command, both sides normalized to lists. No `from` means creation. [leftOut] are the pairs of a `from` and
+ * a `to` that the outcomes of the command leave out (spec:dsl-kotlin/command-outcomes#co-r6).
+ */
+data class ZdlTransition(val from: List<String>, val to: List<String>, val leftOut: Set<Pair<String, String>> = emptySet())
 
 /** `@lifecycle(field, initial)` of an aggregate root. */
 data class ZdlLifecycle(val field: String, val initial: String?)
@@ -469,7 +474,9 @@ class ZdlDomain(private val model: ZdlModel) {
         val transition = m.sub("transition").ifEmpty { m.sub("options").sub("transition") }
         val parsed = transition.takeIf { it.isNotEmpty() }?.let {
             val to = names(it["to"])
-            if (to.isEmpty()) null else ZdlTransition(names(it["from"]), to)
+            val from = names(it["from"])
+            val row = ZdlStateMachineTransition(owner, name, from, to, "", outcomes = ZdlCommandOutcomes.outcomesOf(m, name))
+            if (to.isEmpty()) null else ZdlTransition(from, to, from.flatMap { start -> to.filter { row.leavesOut(start, it) }.map { start to it } }.toSet())
         }
         val optionNames = (m["optionsList"] as? List<*>).orEmpty().mapNotNull { it.asMap()["name"] as? String } + m.sub("options").keys
         val query = events.isEmpty() && transition.isEmpty() && optionNames.none { it in TRIGGERS }

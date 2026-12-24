@@ -146,4 +146,24 @@ $transitions
         val model = ZdlParser().parseModel(zdl(consistent).replace("@lifecycle(field: status, initial: SCHEDULED)", ""))
         assertEquals(emptyList(), ZdlStateMachines.of(model))
     }
+
+    @Test
+    fun aStateThatOnlyAPairLeftOutLeadsToCannotBeReached() {
+        fun machine(outcomes: String) = ZdlStateMachines.of(ZdlParser().parseModel("""
+            @aggregate
+            @lifecycle(field: status, initial: PLACED)
+            entity Order { status OrderStatus }
+            enum OrderStatus { PLACED, SHIPPED, CANCELLED, RETURN_REQUESTED }
+            service OrderService for (Order) {
+                $outcomes
+                @transition(from: [PLACED, SHIPPED], to: [CANCELLED, RETURN_REQUESTED])
+                cancelOrder(id) Order
+            }
+        """)).single()
+        // spec:dsl-kotlin/command-outcomes#co-r6: nothing leads to SHIPPED, the only state that RETURN_REQUESTED comes from
+        assertEquals(listOf("SHIPPED", "RETURN_REQUESTED"), machine("@success(from: PLACED, to: CANCELLED)\n@success(from: SHIPPED, to: RETURN_REQUESTED)").unreachable)
+        assertEquals(listOf("SHIPPED"), machine("").unreachable)
+        // a `to` with no outcome is a gap, not a pair left out
+        assertEquals(listOf("SHIPPED"), machine("@success(to: CANCELLED)").unreachable)
+    }
 }

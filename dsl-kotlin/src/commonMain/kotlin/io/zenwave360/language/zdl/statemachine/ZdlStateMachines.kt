@@ -43,6 +43,9 @@ data class ZdlTransition(
     val outcomes: List<ZdlCommandOutcome> = emptyList(),
 ) {
     val creating: Boolean get() = from.isEmpty()
+
+    /** Whether the [outcomes] leave out the pair [start], null for a creation, and [target] of this row, as each is in another (spec:dsl-kotlin/command-outcomes#co-r6). */
+    fun leavesOut(start: String?, target: String): Boolean = ZdlOutcomeCoverage(from, to, outcomes).leavesOut(start, target)
 }
 
 @Serializable
@@ -115,7 +118,7 @@ object ZdlStateMachines {
         while (queue.isNotEmpty()) {
             val state = queue.removeFirst()
             if (!reachable.add(state)) continue
-            transitions.filter { state in it.from }.forEach { transition -> queue += transition.to.filter { it in states } }
+            transitions.filter { state in it.from }.forEach { transition -> queue += transition.to.filter { it in states && !transition.leavesOut(state, it) } }
         }
         val unreachable = if (initial == null || initial !in states) emptyList() else states.filter { it !in reachable }
         unreachable.forEach { state ->
