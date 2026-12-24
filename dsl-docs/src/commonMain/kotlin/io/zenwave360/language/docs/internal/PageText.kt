@@ -32,7 +32,7 @@ internal enum class PageText {
     fun javadoc(text: String?): String = when (this) {
         GENERATED -> Markdown.javadoc(text)
         PREVIEW -> Markdown.safeJavadoc(text)
-        DOSSIER -> Markdown.safeJavadoc(text, Markdown::absoluteLink)
+        DOSSIER -> Markdown.safeJavadoc(text, hardBreaks = false, keepLink = Markdown::absoluteLink)
     }
 
     /** Text that is a paragraph of its own, on one line. In a dossier it cannot start a heading, a quote or a fence. */

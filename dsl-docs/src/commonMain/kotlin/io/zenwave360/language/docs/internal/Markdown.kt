@@ -55,14 +55,14 @@ internal object Markdown {
      * Javadoc as safe CommonMark. Each source line ends in a CommonMark hard break; empty lines remain paragraph breaks.
      * Markdown emphasis, lists, inline code and links are retained, while raw HTML and images are text. Headings, quotes,
      * rules, fences and tables are escaped so the Javadoc cannot alter the page structure or its generated fences.
-     * A link whose destination [keepLink] refuses shows its label only.
+     * A link whose destination [keepLink] refuses shows its label only. Without [hardBreaks] the lines of a paragraph flow together.
      */
-    fun safeJavadoc(text: String?, keepLink: (String) -> Boolean = { true }): String {
+    fun safeJavadoc(text: String?, hardBreaks: Boolean = true, keepLink: (String) -> Boolean = { true }): String {
         val lines = text.orEmpty().lines().map { it.trim().removePrefix("*").trimStart() }
         return buildString {
             lines.forEachIndexed { index, line ->
                 append(safeJavadocLine(line, keepLink))
-                if (line.isNotBlank() && index < lines.lastIndex) append("  ")
+                if (hardBreaks && line.isNotBlank() && index < lines.lastIndex) append("  ")
                 if (index < lines.lastIndex) append('\n')
             }
         }
@@ -142,6 +142,7 @@ internal object Markdown {
     }
 
     private val ABSOLUTE_LINK = Regex("(?:https?://|mailto:)[-A-Za-z0-9._~:!$&'*+,;=@%/?#()]+", RegexOption.IGNORE_CASE)
+    private val PIPE = Regex("(\\\\*)\\|")
     private val HEADING_START = Regex("^#{1,6}(?:\\s|$)")
     private val QUOTE_START = Regex("^>")
     private val SETEXT_START = Regex("^[-=]+\\s*$")
@@ -155,7 +156,8 @@ internal object Markdown {
     fun anchor(heading: String): String =
         heading.lowercase().replace(Regex("[^a-z0-9 _-]"), "").replace(' ', '-')
 
-    private fun cell(text: String?): String = inline(text).replace("|", "\\|")
+    /** A `|` that is already escaped stays: with two backslashes some viewers end the cell there. */
+    private fun cell(text: String?): String = inline(text).replace(PIPE) { if (it.groupValues[1].length % 2 == 0) it.groupValues[1] + "\\|" else it.value }
 
     // A path cannot close the HTML comment it is written in.
     private fun comment(text: String): String = text.replace("--", "-")
