@@ -13,6 +13,7 @@ import io.zenwave360.language.eventflow.view.MermaidDiagramsView
 import io.zenwave360.language.eventflow.view.MermaidSequenceDiagram
 import io.zenwave360.language.eventflow.view.MermaidSequenceRenderMode
 import io.zenwave360.language.eventflow.view.SequencePath
+import io.zenwave360.language.eventflow.view.ZflFlowVariant
 import io.zenwave360.language.eventflow.view.ZflSequencePaths
 import io.zenwave360.language.eventflow.view.ZflToMermaidDiagramsTransformer
 import io.zenwave360.language.eventflow.view.zflFlowVariants
@@ -23,16 +24,17 @@ import io.zenwave360.language.zfl.semantic.ZflSemanticModel
 
 /**
  * A flow of a ZFL file, the first one unless [index] says another, and its diagrams, read once. [rendered] is null when they cannot
- * be made, and [failure] says why.
+ * be made, and [failure] says why. A flow may have very many paths: with [later] their diagrams are made when someone asks for them.
  */
-internal class FlowDocument(val source: DocsSource, index: Int = 0) {
+internal class FlowDocument(val source: DocsSource, index: Int = 0, later: Boolean = false) {
 
-    /** [semantic] has only this flow, and [happy] is the path of its happy diagram. */
-    class Rendered(val view: MermaidDiagramsView, val semantic: ZflSemanticModel, val happy: SequencePath?) {
+    /** [semantic] has only this flow, [happy] is its happy path and [first] has only the diagram of that one. */
+    class Rendered(val semantic: ZflSemanticModel, val happy: SequencePath?, val first: MermaidDiagramsView, all: () -> MermaidDiagramsView) {
+        val view: MermaidDiagramsView by lazy(all)
         val flow: ZflFlow? = semantic.flows.firstOrNull()
 
         /** End outcomes in `end {}` order, then any outcome only the diagrams know. */
-        val outcomes: List<String> = ((flow?.end?.endOutcomes?.keys ?: emptySet()) + view.sequences.map { it.endOutcome }).distinct()
+        val outcomes: List<String> by lazy { ((flow?.end?.endOutcomes?.keys ?: emptySet()) + view.sequences.map { it.endOutcome }).distinct() }
     }
 
     val syntaxProblems: List<String> = ZflParser().parse(source.content).syntaxProblems.map { problemText(it) }
@@ -53,8 +55,10 @@ internal class FlowDocument(val source: DocsSource, index: Int = 0) {
             val flow = semantic.flows.firstOrNull()
             // Every path of the flow, which may be many: asked for once.
             val variants = flow?.let { zflFlowVariants(it) }.orEmpty()
-            val view = ZflToMermaidDiagramsTransformer().transform(semantic, MermaidSequenceRenderMode.SEPARATE_VARIANTS, variants)
-            result = Rendered(view, semantic, flow?.let { ZflSequencePaths(it).happy(variants.map { v -> v.path }) })
+            fun diagrams(of: List<ZflFlowVariant>) = ZflToMermaidDiagramsTransformer().transform(semantic, MermaidSequenceRenderMode.SEPARATE_VARIANTS, of)
+            val happy = flow?.let { ZflSequencePaths(it).happy(variants.map { v -> v.path }) }
+            result = Rendered(semantic, happy, diagrams(variants.filter { it.path === happy })) { diagrams(variants) }
+            if (!later) result.view
         } catch (e: Exception) {
             reason = "cannot render the flow: ${e.message?.lineSequence()?.firstOrNull() ?: e::class.simpleName}"
         }
@@ -74,14 +78,13 @@ internal class FlowContent(
     private val context: ArchitectureContext? = null,
     private val page: PageText = PageText.GENERATED,
 ) {
-    private val view = document.view
     private val flow = document.flow
-    private val happy = view.sequences.firstOrNull { it.happy }
-    private val others = view.sequences.filter { it !== happy }
+    private val happy = document.first.sequences.firstOrNull()
+    private val others by lazy { document.view.sequences.filter { !it.happy } }
     private val rules = flow?.rules.orEmpty()
     private val ruleList = rules.map { it.aggregate to it.name }
 
-    private fun key(d: MermaidSequenceDiagram) = if (d === happy) "happy" else "variant:${d.title}"
+    private fun key(d: MermaidSequenceDiagram) = if (d.happy) "happy" else "variant:${d.title}"
 
     private fun code(text: String) = page.code(text)
 
@@ -98,11 +101,11 @@ internal class FlowContent(
 
     /** `## Flowchart`. The page of a flow always has it; a dossier leaves out one without nodes. */
     fun flowchart(): String {
-        if (page == PageText.DOSSIER && view.flowchart.lines().count { it.isNotBlank() } <= 1) return ""
+        if (page == PageText.DOSSIER && document.first.flowchart.lines().count { it.isNotBlank() } <= 1) return ""
         return buildString {
             append(anchors.heading(2, "Flowchart"))
             append("Every command and event of the flow, whichever path they belong to.\n\n")
-            append(Markdown.mermaid(view.flowchart)).append('\n')
+            append(Markdown.mermaid(document.first.flowchart)).append('\n')
         }
     }
 
@@ -114,8 +117,8 @@ internal class FlowContent(
             append(anchors.heading(2, "Outcomes"))
             append("How the flow can end, the events that end it and the paths that lead there.\n\n")
             val rows = outcomes.map { outcome ->
-                val paths = view.sequences.filter { it.endOutcome == outcome }.joinToString("<br>") { d ->
-                    if (d === happy) anchors.link("happy", "Happy path") else anchors.link(key(d), page.heading(d.title))
+                val paths = document.view.sequences.filter { it.endOutcome == outcome }.joinToString("<br>") { d ->
+                    if (d.happy) anchors.link("happy", "Happy path") else anchors.link(key(d), page.heading(d.title))
                 }
                 listOf(code(outcome), flow?.end?.endOutcomes?.get(outcome)?.joinToString(", ") { code(it) }, paths)
             }

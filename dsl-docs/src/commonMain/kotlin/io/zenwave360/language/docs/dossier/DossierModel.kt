@@ -193,13 +193,13 @@ internal class Flow(val document: FlowDocument, val id: String, contexts: List<C
     companion object {
         /** The flows of a file, in its order. */
         fun all(source: DocsSource, contexts: List<Context>): List<Flow> {
-            val first = FlowDocument(source)
+            val first = FlowDocument(source, later = true)
             val used = mutableMapOf<String, Int>()
             return (0 until maxOf(1, first.flows.size)).map { i ->
                 val id = first.flows.getOrNull(i)?.name?.takeIf { it.isNotBlank() }?.let { "${source.path}#$it" } ?: source.path
                 val times = (used[id] ?: 0) + 1
                 used[id] = times
-                Flow(if (i == 0) first else FlowDocument(source, i), if (times == 1) id else "$id~$times", contexts)
+                Flow(if (i == 0) first else FlowDocument(source, i, later = true), if (times == 1) id else "$id~$times", contexts)
             }
         }
     }
