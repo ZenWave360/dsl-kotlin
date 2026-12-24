@@ -698,6 +698,31 @@ class DossierReviewTest {
         assertFalse(nodes(architects(alpha)).any { it.id.endsWith("#entities") })
     }
 
+    @Test
+    fun aRelationshipHasItsDescription() {
+        val model = zdl(
+            "m.zdl",
+            """
+            @aggregate entity Order { code String }
+            entity Item { sku String }
+            entity Note { text String }
+            relationship OneToMany {
+                /** What was
+                 * bought. */
+                Order{items required} to
+                /** Where it is. */
+                Item{order}
+                /** Of the client. */
+                Order to Note{of}
+            }
+            """,
+        )
+        val page = docs.dossier(architects(model)).content
+        assertContains(page, "| `items` | `Item[]` | yes | What was bought. |")
+        assertContains(page, "| `order` | [`Order`](#aggregate-order) |  | Where it is. |")
+        assertContains(page, "| `of` | [`Order`](#aggregate-order) |  | Of the client. |")
+    }
+
     // ---- use cases, dos-r2 -------------------------------------------------------------------
 
     @Test
