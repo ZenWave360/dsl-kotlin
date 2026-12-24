@@ -154,7 +154,7 @@ enum class DossierProblemKind {
     /** A link of a use case that finds nothing, or several elements. */
     LINK,
 
-    /** A system or a command of a flow without its ZDL, or a flow that is not shown. */
+    /** A system or a command of a flow without its ZDL. */
     FLOW,
 
     /** A checked element that no longer exists. */

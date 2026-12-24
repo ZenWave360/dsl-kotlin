@@ -9,19 +9,26 @@ import io.zenwave360.language.docs.internal.resolveRuleRef
 import io.zenwave360.language.docs.internal.ruleAnchor
 import io.zenwave360.language.docs.internal.ruleKey
 import io.zenwave360.language.docs.internal.ruleTags
-import io.zenwave360.language.eventflow.application.GenerateMermaidFromZfl
 import io.zenwave360.language.eventflow.view.MermaidDiagramsView
 import io.zenwave360.language.eventflow.view.MermaidSequenceDiagram
 import io.zenwave360.language.eventflow.view.MermaidSequenceRenderMode
+import io.zenwave360.language.eventflow.view.SequencePath
+import io.zenwave360.language.eventflow.view.ZflSequencePaths
+import io.zenwave360.language.eventflow.view.ZflToMermaidDiagramsTransformer
+import io.zenwave360.language.eventflow.view.zflFlowVariants
 import io.zenwave360.language.zfl.ZflParser
 import io.zenwave360.language.zfl.semantic.ZflFlow
 import io.zenwave360.language.zfl.semantic.ZflSemanticAnalyzer
 import io.zenwave360.language.zfl.semantic.ZflSemanticModel
 
-/** A ZFL file with its first flow and diagrams, read once. [rendered] is null when they cannot be made, and [failure] says why. */
-internal class FlowDocument(val source: DocsSource) {
+/**
+ * A flow of a ZFL file, the first one unless [index] says another, and its diagrams, read once. [rendered] is null when they cannot
+ * be made, and [failure] says why.
+ */
+internal class FlowDocument(val source: DocsSource, index: Int = 0) {
 
-    class Rendered(val view: MermaidDiagramsView, val semantic: ZflSemanticModel) {
+    /** [semantic] has only this flow, and [happy] is the path of its happy diagram. */
+    class Rendered(val view: MermaidDiagramsView, val semantic: ZflSemanticModel, val happy: SequencePath?) {
         val flow: ZflFlow? = semantic.flows.firstOrNull()
 
         /** End outcomes in `end {}` order, then any outcome only the diagrams know. */
@@ -29,18 +36,29 @@ internal class FlowDocument(val source: DocsSource) {
     }
 
     val syntaxProblems: List<String> = ZflParser().parse(source.content).syntaxProblems.map { problemText(it) }
+
+    /** All the flows of the file. */
+    val flows: List<ZflFlow>
     val rendered: Rendered?
     val failure: String?
 
     init {
         var result: Rendered? = null
         var reason: String? = null
+        var found = emptyList<ZflFlow>()
         try {
-            val view = GenerateMermaidFromZfl().execute(source.content, MermaidSequenceRenderMode.SEPARATE_VARIANTS)
-            result = Rendered(view, ZflSemanticAnalyzer().analyze(ZflParser().parseModel(source.content)))
+            val all = ZflSemanticAnalyzer().analyze(ZflParser().parseModel(source.content))
+            found = all.flows
+            val semantic = all.copy(flows = all.flows.drop(index).take(1))
+            val flow = semantic.flows.firstOrNull()
+            // Every path of the flow, which may be many: asked for once.
+            val variants = flow?.let { zflFlowVariants(it) }.orEmpty()
+            val view = ZflToMermaidDiagramsTransformer().transform(semantic, MermaidSequenceRenderMode.SEPARATE_VARIANTS, variants)
+            result = Rendered(view, semantic, flow?.let { ZflSequencePaths(it).happy(variants.map { v -> v.path }) })
         } catch (e: Exception) {
             reason = "cannot render the flow: ${e.message?.lineSequence()?.firstOrNull() ?: e::class.simpleName}"
         }
+        flows = found
         rendered = result
         failure = reason
     }

@@ -71,7 +71,7 @@ class DossierReviewTest {
         val input = architects(
             zdl("m.zdl", steps),
             zfl("f.zfl", "systems { @zdl(\"m.zdl\") M { service S { commands: a, b, c, d, t, z } } }\nflow F {\n${body.trimIndent()}\n}"),
-        ).check("f.zfl#steps", true)
+        ).check("f.zfl#F#steps", true)
         val page = docs.dossier(input).content.replace(Regex("\\[([^\\]]*)\\]\\(#[^)]*\\)"), "$1").replace("`", "")
         val happy = if ("### Happy path, step by step" in page) section(page, "### Happy path, step by step") else section(page, "### Happy path")
         val paths = if ("### Alternative paths" in page) section(page, "### Alternative paths").lines().filter { it.startsWith("| ") }.drop(2) else emptyList()
@@ -339,6 +339,45 @@ class DossierReviewTest {
         assertFalse("No path" in ends)
     }
 
+    private val two = """
+        systems { @zdl("a.zdl") Alpha { service S { commands: run } } @zdl("b.zdl") Beta { service S { commands: notify } } }
+        flow FirstFlow { start Go { a String } when Go do run { service Alpha.S emits Done } end { ok: Done } }
+        flow SecondFlow { start Come { a String } when Come do notify { service Beta.S emits Told } end { told: Told } rules { one "Only one" } }
+    """
+
+    @Test
+    fun everyFlowOfAFileIsAFlowOfTheDossier() {
+        val input = architects(useCase("u.md", "[a](f.zfl#FirstFlow)"), useCase("v.md", "[b](f.zfl#SecondFlow)"), zfl("f.zfl", two), alpha, beta)
+        val flows = nodes(input).filter { it.kind == DossierNodeKind.FLOW }
+        assertEquals(listOf("FirstFlow", "SecondFlow"), flows.map { it.title })
+        assertEquals(listOf(listOf("u.md"), listOf("v.md")), flows.map { it.usedBy })
+        assertFalse(node(input.check("v.md", false), "f.zfl#SecondFlow").checked)
+        assertFalse(node(input.check("v.md", false), "b.zdl#commands.S.notify").checked)
+        val dossier = docs.dossier(input)
+        assertEquals(emptyList(), messages(dossier))
+        assertContains(section(dossier.content, "### v.md"), "- **Model:** [Second flow](#second-flow). Contexts: [Beta](#beta)")
+        val second = section(dossier.content, "## Second flow")
+        for (text in listOf("ends with the outcome `told`", "- `one`: Only one", "| `Beta` | [`notify`]")) assertContains(second, text)
+        // A system of the other flow is not one of this one.
+        assertFalse("`Alpha`" in second)
+        // A link to the file is to all its flows.
+        assertContains(docs.dossier(input.with("u.md", useCase("u.md", "[a](f.zfl)").content)).content, "- **Model:** [First flow](#first-flow), [Second flow](#second-flow). Contexts: ")
+    }
+
+    @Test
+    fun aFlowKeepsItsIdWhenAnotherIsAdded() {
+        val one = two.trimIndent().lines().filterNot { "SecondFlow" in it }.joinToString("\n")
+        val saved = architects(zfl("f.zfl", one), alpha, beta).saved().check("f.zfl#FirstFlow#flowchart", true)
+        // Also before it.
+        val lines = two.trimIndent().lines()
+        for (more in listOf(two.trimIndent(), listOf(lines[0], lines[2], lines[1]).joinToString("\n"))) {
+            val input = saved.with("f.zfl", more)
+            assertEquals(listOf("SecondFlow"), nodes(input).filter { it.new && it.kind == DossierNodeKind.FLOW }.map { it.title })
+            assertTrue(node(input, "f.zfl#FirstFlow#flowchart").checked)
+            assertEquals(emptyList(), messages(docs.dossier(input)))
+        }
+    }
+
     // ---- systems and equal names, dos-r3, dos-r7 ---------------------------------------------
 
     private val alpha = zdl(
@@ -403,7 +442,7 @@ class DossierReviewTest {
                 """,
             ),
             alpha, beta,
-        ).check("f.zfl#steps", true)
+        ).check("f.zfl#F#steps", true)
         assertTrue(node(input, "b.zdl#commands.S.run").checked)
         val page = docs.dossier(input).content
         assertContains(page, "1. [`run`](#run) (Alpha). alpha runs\n2. [`run`](#run-1) (Beta). beta runs\n")
@@ -445,7 +484,7 @@ class DossierReviewTest {
                 """,
             ),
             alpha, beta,
-        ).check("f.zfl#steps", true)
+        ).check("f.zfl#F#steps", true)
         assertContains(docs.dossier(input).content, "1. [`run`](#run) (Alpha).\n2. [`run`](#run-1) (Beta).\n")
     }
 
@@ -689,8 +728,10 @@ class DossierReviewTest {
             flow G { start Go { a String } when Go do nope { service Alpha.S emits Done } end { ok: Done } }
         """
         val found = messages(docs.dossier(architects(useCase("u.md", "[g](f.zfl#G)"), zfl("f.zfl", flow), alpha, alpha)))
-        for (text in listOf("more than once", "only the first flow, F, is shown", "Gamma", "has no command nope", "f.zfl#G")) assertTrue(found.any { text in it }, "$text in $found")
+        for (text in listOf("more than once", "Gamma", "has no command nope")) assertTrue(found.any { text in it }, "$text in $found")
         assertFalse(found.any { "finds nothing" in it }, "the second flow exists")
+        // What is wrong in the file is told once, not once per flow.
+        assertEquals(found.distinct(), found)
     }
 
     // ---- the aggregates of a command, dos-r7 -------------------------------------------------

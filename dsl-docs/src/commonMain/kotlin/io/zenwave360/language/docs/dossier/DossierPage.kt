@@ -105,7 +105,7 @@ internal class DossierPage(private val input: DossierInput) {
             if (useCase.ends.isNotEmpty()) append("- **Ends:**\n").append(useCase.ends.joinToString("") { "  - ${page.paragraph(it)}\n" })
             if (useCase.links.isNotEmpty()) {
                 append("- **Model:** ").append(useCase.links.joinToString(", ") { modelLink(it, anchors) })
-                val contexts = useCase.links.mapNotNull { link -> model.flows.firstOrNull { it.id == model.target(link) } }
+                val contexts = useCase.links.flatMap(model::flows)
                     .flatMap { flow -> flow.commands.mapNotNull { it.context } }.distinct()
                 if (architects && contexts.isNotEmpty()) append(". Contexts: ").append(contexts.joinToString(", ") { contextLink(it, anchors) })
                 append('\n')
@@ -116,8 +116,8 @@ internal class DossierPage(private val input: DossierInput) {
 
     /** The exact name of what a use case links to, and its context, linked when they are in the document. */
     private fun modelLink(link: ModelLink, anchors: Anchors): String {
+        model.flows(link).let { flows -> if (flows.isNotEmpty()) return flows.joinToString(", ") { anchors.link(it.id, page.heading(it.title)) } }
         val target = model.target(link) ?: return page.heading(link.label)
-        model.flows.firstOrNull { it.id == target }?.let { return anchors.link(target, page.heading(it.title)) }
         val context = model.contextOf(target)!!
         if (context.id == target) return contextLink(context, anchors)
         if (context.domain.services.any { it.name == link.element }) return page.code(link.element!!) + ", in " + contextLink(context, anchors)
@@ -135,7 +135,7 @@ internal class DossierPage(private val input: DossierInput) {
         return buildString {
             append(anchors.heading(2, page.heading(flow.title), flow.id))
             append(FlowContent.description(flow.flow, flow.flow?.name.orEmpty(), page))
-            if (architects) append("Source: ").append(page.code(model.fileName(flow.id))).append(".\n\n")
+            if (architects) append("Source: ").append(page.code(model.fileName(flow.source.path))).append(".\n\n")
             if (content == null || flow.flow == null) return@buildString
             val both = node.children.map { it.id }.containsAll(listOf("${flow.id}#steps", "${flow.id}#happyPath"))
             for (block in node.children) {
