@@ -1,10 +1,11 @@
 package io.zenwave360.language.docs
 
+import io.zenwave360.language.docs.dossier.DossierOutlines
+import io.zenwave360.language.docs.dossier.DossierPage
 import io.zenwave360.language.docs.pages.ArchitectureContext
 import io.zenwave360.language.docs.pages.ArchitecturePage
 import io.zenwave360.language.docs.pages.AsyncApiPage
 import io.zenwave360.language.docs.pages.DomainPage
-import io.zenwave360.language.docs.pages.DossierPage
 import io.zenwave360.language.docs.pages.FlowsPage
 import io.zenwave360.language.docs.pages.IndexPage
 import io.zenwave360.language.docs.pages.ModulePage
@@ -115,32 +116,31 @@ class DslDocs {
     fun previewZw(text: String, catalogue: PluginCatalogue? = null): String = ZwPreviewPage.zw(normalize(text), catalogue)
 
     /**
-     * One Markdown document with the chosen blocks of several ZDL and ZFL files, in the order of [entries]: a heading per entry,
-     * its description and its blocks, under one table of contents. [title] is the title of the document.
-     *
-     * **Experimental**: the first step of the dossier, whose design is still open, so this API may change or go without notice.
-     * See `work/dossier-brief.md` in zenwave-specs.
-     *
-     * A block is a whole section: a ZDL has the ones of [previewZdl], a ZFL the ones of its page in [generate]; [dossierBlocks]
-     * lists them. A link goes to the entry it is in, or to another entry of the same source; when the document does not have the
-     * heading it is plain text, so two models can both have an `Order`. What the user wrote in the models is escaped as in
-     * [previewZdl], and only its `http(s)` and `mailto` links stay, because the others depend on where each source is. The document has no
-     * generated-file header.
-     *
-     * It never throws on a bad model or a bad choice: an unknown, repeated or empty block and the errors of a model are told in
-     * [Dossier.problems], and the rest is written. Blocks nobody chose by id are left out in silence when they are empty. Line
-     * endings are normalized as in [generate]. Reads no file and gives the same text for the same input on every platform.
+     * The tree of what a dossier can show, for a person to check and order: the selection of [input] over the present sources
+     * (spec:flows/dossier#dos-r16). Without saved items it is the one of the preset.
      */
-    fun dossier(entries: List<DossierEntry>, title: String? = null): Dossier =
-        DossierPage.render(title, entries.map { it.copy(source = normalize(it.source)) })
+    fun dossierOutline(input: DossierInput): DossierOutline = DossierOutlines(normalize(input)).outline
 
     /**
-     * The blocks that [source] can bring to a [dossier], in the usual order, with whether the model has content for each one. Empty
-     * for a source that is not a ZDL or a ZFL.
-     *
-     * **Experimental**, as [dossier].
+     * The selection after checking or unchecking the element [id]. A use case brings, or takes away, what only it reaches; any other
+     * element also checks what is above it, and one with nothing checked inside checks all of it.
      */
-    fun dossierBlocks(source: DocsSource): List<DossierBlock> = DossierPage.blocks(normalize(source))
+    fun dossierCheck(input: DossierInput, id: String, checked: Boolean): DossierSelection = DossierOutlines(normalize(input)).check(id, checked)
+
+    /** The selection after turning *Full blueprint* on, which checks the whole model, or off, for the blueprint [id]. */
+    fun dossierFull(input: DossierInput, id: String, full: Boolean): DossierSelection = DossierOutlines(normalize(input)).full(id, full)
+
+    /**
+     * The Markdown document of what is checked in [dossierOutline]: use cases, flows, blueprints, ADRs and glossary, each thing once
+     * and linked (spec:flows/dossier#dos-r5).
+     *
+     * What the user wrote is escaped as in [previewZdl], and only its `http(s)` and `mailto` links stay, because the others depend on
+     * where each source is. It never throws on a bad source or a bad selection: [Dossier.problems] tells them and the rest is written.
+     * Reads no file and gives the same text for the same input on every platform.
+     */
+    fun dossier(input: DossierInput): Dossier = DossierPage(normalize(input)).render()
+
+    private fun normalize(input: DossierInput): DossierInput = input.copy(sources = input.sources.map { normalize(it) })
 
     private fun normalize(source: DocsSource): DocsSource = source.copy(content = normalize(source.content))
 

@@ -61,5 +61,8 @@ internal object IndexPage {
             SourceKind.ZFL -> "ZFL"
             SourceKind.OPENAPI -> "OpenAPI"
             SourceKind.ASYNCAPI -> "AsyncAPI"
+            SourceKind.USE_CASE -> "Use case"
+            SourceKind.ADR -> "ADR"
+            SourceKind.GLOSSARY -> "Glossary"
         }
 }

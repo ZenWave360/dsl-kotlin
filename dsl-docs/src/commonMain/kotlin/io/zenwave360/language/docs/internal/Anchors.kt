@@ -70,10 +70,11 @@ internal class Anchors private constructor(
     /**
      * `## Contents` and, from the second pass on, a nested bullet list of the `##` and `###` headings of the
      * page (the Contents heading itself left out). Nothing in the second pass when the page has no such heading.
+     * [include] can leave out headings by their key.
      */
-    fun toc(): String {
+    fun toc(include: (level: Int, key: String?) -> Boolean = { _, _ -> true }): String {
         if (resolved == null) return heading(2, "Contents", CONTENTS_KEY)
-        val items = entries.filter { it.level in 2..3 && it.key != CONTENTS_KEY }
+        val items = entries.filter { it.level in 2..3 && it.key != CONTENTS_KEY && include(it.level, it.key) }
         if (items.isEmpty()) return ""
         val list = items.joinToString("") { "${"  ".repeat(it.level - 2)}- [${it.text}](#${it.anchor})\n" }
         return heading(2, "Contents", CONTENTS_KEY) + list + "\n"

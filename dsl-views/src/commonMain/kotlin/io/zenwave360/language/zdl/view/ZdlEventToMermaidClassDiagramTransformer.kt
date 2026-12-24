@@ -21,6 +21,10 @@ class ZdlEventToMermaidClassDiagramTransformer {
     fun transform(domain: ZdlDomain): String? =
         domain.events.map { it.name }.takeIf { it.isNotEmpty() }?.let { render(domain, it) }
 
+    /** The diagram of one event with its nested types. Null when the ZDL does not declare it. */
+    fun transform(domain: ZdlDomain, event: String): String? =
+        domain.events.firstOrNull { it.name == event }?.let { render(domain, listOf(it.name)) }
+
     private fun render(domain: ZdlDomain, events: List<String>): String {
         val classes = StringBuilder()
         val styles = StringBuilder()

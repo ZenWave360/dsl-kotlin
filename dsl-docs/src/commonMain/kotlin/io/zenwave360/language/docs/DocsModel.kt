@@ -2,12 +2,15 @@ package io.zenwave360.language.docs
 
 import io.zenwave360.language.docs.internal.Yaml
 
-/** The kinds of model and specification files dsl-docs reads. */
+/** The kinds of files dsl-docs reads. The last three are Markdown files that only a dossier uses. */
 enum class SourceKind {
     ZDL,
     ZFL,
     OPENAPI,
     ASYNCAPI,
+    USE_CASE,
+    ADR,
+    GLOSSARY,
     ;
 
     companion object {
