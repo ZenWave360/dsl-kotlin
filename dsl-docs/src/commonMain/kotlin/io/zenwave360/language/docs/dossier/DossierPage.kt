@@ -1,6 +1,7 @@
 package io.zenwave360.language.docs.dossier
 
 import io.zenwave360.language.docs.Dossier
+import io.zenwave360.language.docs.DossierChange
 import io.zenwave360.language.docs.DossierInput
 import io.zenwave360.language.docs.DossierNode
 import io.zenwave360.language.docs.DossierNodeKind
@@ -60,6 +61,7 @@ internal class DossierPage(private val input: DossierInput, private val outlines
         append(versions())
         // Before the parts, so its heading is numbered in page order, as Markdown viewers number it.
         append(anchors.toc { level, key -> level == 2 || key != null && key.startsWith(CONTEXT) })
+        append(changes(anchors))
         for (part in parts) {
             append(
                 when (part.id) {
@@ -95,13 +97,76 @@ internal class DossierPage(private val input: DossierInput, private val outlines
     /** A table and an empty line, or nothing without rows. */
     private fun table(headers: List<String>, rows: List<List<String?>>): String = Markdown.table(headers, rows).let { if (it.isEmpty()) "" else it + "\n" }
 
+    // ---- changes -----------------------------------------------------------------------------
+
+    /** What changed since the other version, also what the document does not show (spec:flows/dossier#dos-r14). */
+    private fun changes(anchors: Anchors): String {
+        val changes = model.changes ?: return ""
+        val shown = mutableSetOf<String>()
+        fun visit(node: DossierNode) { shown += node.id; node.children.forEach(::visit) }
+        parts.forEach(::visit)
+        val contexts = (model.contexts.map { it.id } + changes.all.filter { it.element.context != null }.map { it.element.source }).distinct()
+
+        fun context(element: Element) = page.heading(Names.contextTitle(element.context.orEmpty(), model.system))
+        // Two elements of a kind that read the same are told apart by their service or aggregate, or by their file.
+        val alike = changes.all.groupBy { Triple(it.element.kind, it.element.name, it.element.context) }.filterValues { it.size > 1 }
+        fun line(change: Change): String {
+            val element = change.element
+            val others = alike[Triple(element.kind, element.name, element.context)].orEmpty().map { it.element }
+            val name = if (others.isEmpty()) element.name else element.fullName
+            val label = if (element.context == null && element.id in shown) page.heading(name) else page.code(name)
+            val key = when (element.kind) {
+                DossierNodeKind.USE_CASE -> USE_CASE + element.id
+                DossierNodeKind.RULE -> element.source + "#rules"
+                else -> element.id
+            }
+            return buildString {
+                append("- ").append(change.change.word()).append(": ").append(if (element.id in shown) anchors.link(key, label) else label)
+                if (contexts.size > 1 && element.context != null) append(", in ").append(anchors.link(CONTEXT + element.source, context(element)))
+                if (others.any { it.source != element.source }) append(", in ").append(page.code(element.source))
+                val more = listOf(if (change.change != DossierChange.REMOVED && element.id !in shown) "left out" else "", differences(change)).filter { it.isNotEmpty() }
+                if (more.isNotEmpty()) append(" (").append(more.joinToString("; ")).append(")")
+                append('\n')
+            }
+        }
+        return buildString {
+            append(anchors.heading(2, if (changes.label.isBlank()) "Changes" else "Changes since " + label(changes.label)))
+            for ((kind, title) in CHANGED_KINDS) {
+                val group = changes.all.filter { it.element.kind == kind }.sortedBy { it.change }
+                if (group.isNotEmpty()) append("**").append(title).append("**\n\n").append(group.joinToString("") { line(it) }).append('\n')
+            }
+            val files = changes.notCompared.joinToString(", ") { page.code(it) }
+            if (changes.all.isEmpty()) append(if (files.isEmpty()) "No changes in the use cases, the flows and the models.\n\n" else "No changes in the other files.\n\n")
+            // Not a warning for who makes the document: who approves it must not take silence for no change.
+            if (files.isNotEmpty()) append("Not compared, one of the two versions cannot be read: ").append(files).append(".\n\n")
+        }
+    }
+
+    /** A tag or a commit as code; one with markup is escaped text, and none can close the heading. */
+    private fun label(text: String): String = page.code(text).takeIf { it.startsWith("`") } ?: page.heading(text)
+
+    private fun DossierChange.word(): String = name.lowercase().replaceFirstChar { it.uppercase() }
+
+    /** `fields: +a, -b, c`: what came, what went and what is not the same. */
+    private fun differences(change: Change): String = change.differences.joinToString("; ") { d ->
+        val names = d.added.map { "+" + page.code(it) } + d.removed.map { "-" + page.code(it) } + d.changed.map(page::code)
+        val told = names.take(MAX_NAMES) + if (names.size > MAX_NAMES) listOf("${names.size - MAX_NAMES} more") else emptyList()
+        d.label + if (told.isEmpty()) "" else ": " + told.joinToString(", ")
+    }
+
+    /** The mark of an element that is new or changed. It is never in the heading, whose anchor stays. */
+    private fun mark(id: String): String = model.changes?.get(id)?.let { "**${it.change.word()}**" }.orEmpty()
+
+    /** [mark] as a paragraph under the heading of the element. */
+    private fun marked(id: String): String = mark(id).let { if (it.isEmpty()) "" else it + "\n\n" }
+
     // ---- use cases ---------------------------------------------------------------------------
 
     private fun useCases(part: DossierNode, anchors: Anchors): String = buildString {
         append(anchors.heading(2, "Use cases"))
         for (node in part.children) {
             val useCase = model.useCases.first { it.source.path == node.id }
-            append(anchors.heading(3, page.heading(useCase.title), USE_CASE + node.id))
+            append(anchors.heading(3, page.heading(useCase.title), USE_CASE + node.id)).append(marked(node.id))
             useCase.actor?.let { append("- **Actor:** ").append(page.paragraph(it)).append('\n') }
             useCase.goal?.let { append("- **Goal:** ").append(page.paragraph(it)).append('\n') }
             if (useCase.ends.isNotEmpty()) append("- **Ends:**\n").append(useCase.ends.joinToString("") { "  - ${page.paragraph(it)}\n" })
@@ -135,7 +200,7 @@ internal class DossierPage(private val input: DossierInput, private val outlines
         val flow = model.flows.first { it.id == node.id }
         val content = flow.document.rendered
         return buildString {
-            append(anchors.heading(2, page.heading(flow.title), flow.id))
+            append(anchors.heading(2, page.heading(flow.title), flow.id)).append(marked(flow.id))
             append(FlowContent.description(flow.flow, flow.flow?.name.orEmpty(), page))
             if (architects) append("Source: ").append(page.code(model.fileName(flow.source.path))).append(".\n\n")
             if (content == null || flow.flow == null) return@buildString
@@ -255,8 +320,8 @@ internal class DossierPage(private val input: DossierInput, private val outlines
             list("Always true:\n\n", always.map { rule(it.name, it.value, it.javadoc) })
     }
 
-    private fun rule(name: String, text: String, javadoc: String?): String =
-        "- ${page.code(name)}: " + listOf(page.paragraph(text), oneLine(javadoc)).filter { it.isNotEmpty() }.joinToString(". ") + "\n"
+    private fun rule(name: String, text: String, javadoc: String?, mark: String = ""): String =
+        "- ${page.code(name)}${if (mark.isEmpty()) "" else " ($mark)"}: " + listOf(page.paragraph(text), oneLine(javadoc)).filter { it.isNotEmpty() }.joinToString(". ") + "\n"
 
     // ---- blueprints --------------------------------------------------------------------------
 
@@ -292,8 +357,8 @@ internal class DossierPage(private val input: DossierInput, private val outlines
                     "rules" -> {
                         val byId = context.rules.associateBy(context::ruleId)
                         val repeated = context.rules.groupBy { it.name }.filterValues { it.size > 1 }.keys
-                        append(anchors.heading(4, "Rules"))
-                        for (r in ids.map(byId::getValue)) append(rule(if (r.name in repeated) ruleKey(r.aggregate, r.name) else r.name, r.value, r.javadoc))
+                        append(anchors.heading(4, "Rules", group.id))
+                        for (r in ids.map(byId::getValue)) append(rule(if (r.name in repeated) ruleKey(r.aggregate, r.name) else r.name, r.value, r.javadoc, mark(context.ruleId(r))))
                         append('\n')
                     }
                 }
@@ -320,7 +385,7 @@ internal class DossierPage(private val input: DossierInput, private val outlines
     /** Its lifecycle in view and its fields folded (spec:flows/dossier#dos-r20). */
     private fun aggregate(context: Context, aggregate: ZdlAggregate, id: String, anchors: Anchors): String = buildString {
         val domain = context.domain
-        append(anchors.heading(4, "Aggregate " + page.code(aggregate.name), id))
+        append(anchors.heading(4, "Aggregate " + page.code(aggregate.name), id)).append(marked(id))
         aggregate.javadoc?.let { append(page.javadoc(it)).append("\n\n") }
         append(diagram(id) { ZdlLifecycleToMermaidStateDiagramTransformer().transform(domain, aggregate)?.mermaid })
         append(fields(context, "Fields of", aggregate.root, id, anchors))
@@ -329,14 +394,14 @@ internal class DossierPage(private val input: DossierInput, private val outlines
     private fun diagram(id: String, make: () -> String?): String = diagrams.getOrPut(id) { make()?.let { Markdown.mermaid(it) + "\n" }.orEmpty() }
 
     private fun entity(context: Context, entity: ZdlType, id: String, anchors: Anchors): String = buildString {
-        append(anchors.heading(4, "Entity " + page.code(entity.name), id))
+        append(anchors.heading(4, "Entity " + page.code(entity.name), id)).append(marked(id))
         entity.javadoc?.let { append(page.javadoc(it)).append("\n\n") }
         append(fields(context, "Fields of", entity.name, id, anchors))
     }
 
     /** What triggers a command, what it calls and emits, and its input and output folded (spec:flows/dossier#dos-r22). */
     private fun command(context: Context, command: ZdlCommand, id: String, anchors: Anchors): String = buildString {
-        append(anchors.heading(5, page.code(context.name(command)), id))
+        append(anchors.heading(5, page.code(context.name(command)), id)).append(marked(id))
         command.javadoc?.let { append(page.javadoc(it)).append("\n\n") }
         val folded = StringBuilder()
 
@@ -405,7 +470,7 @@ internal class DossierPage(private val input: DossierInput, private val outlines
 
     /** Where an event goes, its diagram and its fields folded (spec:flows/dossier#dos-r21). */
     private fun event(context: Context, event: ZdlType, id: String, anchors: Anchors): String = buildString {
-        append(anchors.heading(5, page.code(event.name), id))
+        append(anchors.heading(5, page.code(event.name), id)).append(marked(id))
         event.javadoc?.let { append(page.javadoc(it)).append("\n\n") }
         append(
             lines(
@@ -525,6 +590,13 @@ internal class DossierPage(private val input: DossierInput, private val outlines
 
     private companion object {
         const val TITLE = "Dossier"
+
+        /** The names that a line of the changes tells, of each thing. */
+        const val MAX_NAMES = 8
+        val CHANGED_KINDS = listOf(
+            DossierNodeKind.USE_CASE to "Use cases", DossierNodeKind.FLOW to "Flows", DossierNodeKind.COMMAND to "Commands", DossierNodeKind.AGGREGATE to "Aggregates",
+            DossierNodeKind.ENTITY to "Entities", DossierNodeKind.EVENT to "Events", DossierNodeKind.RULE to "Rules",
+        )
         val LIST_ITEM = Regex("^(?:[-*+]|\\d+[.)])[ \\t]")
 
         /** The key prefixes of the headings of a context and of a use case, whose ids are the paths of their files. */

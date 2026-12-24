@@ -148,6 +148,7 @@ class DslDocs {
      *
      * What the user wrote is escaped as in [previewZdl], and only its `http(s)` and `mailto` links stay, because the others depend on
      * where each source is. It never throws on a bad source or a bad selection: [Dossier.problems] tells them and the rest is written.
+     * With [DossierInput.since] it starts with what changed since then, and marks it (spec:flows/dossier#dos-r14).
      * Reads no file and gives the same text for the same input on every platform.
      */
     fun dossier(input: DossierInput): Dossier = DossierPage(normalize(input)).render()
@@ -170,7 +171,10 @@ class DslDocs {
         return DossierResult(selection, after.outline, if (document) DossierPage(now, after).render() else null)
     }
 
-    private fun normalize(input: DossierInput): DossierInput = input.copy(sources = input.sources.map { normalize(it) })
+    private fun normalize(input: DossierInput): DossierInput = input.copy(
+        sources = input.sources.map { normalize(it) },
+        since = input.since?.let { since -> since.copy(sources = since.sources.map { normalize(it) }) },
+    )
 
     private fun normalize(source: DocsSource): DocsSource = source.copy(content = normalize(source.content))
 

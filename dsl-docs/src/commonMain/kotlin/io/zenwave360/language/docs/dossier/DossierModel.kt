@@ -4,6 +4,7 @@ import io.zenwave360.language.docs.DocsSource
 import io.zenwave360.language.docs.DossierProblem
 import io.zenwave360.language.docs.DossierProblemKind
 import io.zenwave360.language.docs.DossierSeverity
+import io.zenwave360.language.docs.DossierSince
 import io.zenwave360.language.docs.SourceKind
 import io.zenwave360.language.docs.internal.asList
 import io.zenwave360.language.docs.internal.asMap
@@ -48,7 +49,8 @@ internal class Context(val source: DocsSource) {
     /** The annotations of a command as the parser gives them: `name` and `value`. */
     fun annotations(c: ZdlCommand): List<Map<String, Any?>> = method(c)["optionsList"].asList().map { it.asMap() }
 
-    private fun method(c: ZdlCommand): Map<String, Any?> =
+    /** A command as the parser gives it. */
+    fun method(c: ZdlCommand): Map<String, Any?> =
         (document.model["services"].asMap()[c.owner].asMap()["methods"].asMap()[c.name] ?: document.model["aggregates"].asMap()[c.owner].asMap()["commands"].asMap()[c.name]).asMap()
 
     /**
@@ -193,12 +195,17 @@ internal class Flow(val document: FlowDocument, val id: String, contexts: List<C
         /** The flows of a file, in its order. */
         fun all(source: DocsSource, contexts: List<Context>, paths: Paths): List<Flow> {
             val first = FlowDocument(source, later = true)
+            return ids(source.path, first.flows.map { it.name }.ifEmpty { listOf("") }).mapIndexed { i, id -> Flow(if (i == 0) first else FlowDocument(source, i, later = true), id, contexts, paths) }
+        }
+
+        /** The ids of the flows of the file [path] with these [names]. */
+        fun ids(path: String, names: List<String>): List<String> {
             val used = mutableMapOf<String, Int>()
-            return (0 until maxOf(1, first.flows.size)).map { i ->
-                val id = first.flows.getOrNull(i)?.name?.takeIf { it.isNotBlank() }?.let { "${source.path}#$it" } ?: source.path
+            return names.map { name ->
+                val id = if (name.isBlank()) path else "$path#$name"
                 val times = (used[id] ?: 0) + 1
                 used[id] = times
-                Flow(if (i == 0) first else FlowDocument(source, i, later = true), if (times == 1) id else "$id~$times", contexts, paths)
+                if (times == 1) id else "$id~$times"
             }
         }
     }
@@ -219,7 +226,7 @@ internal class Flow(val document: FlowDocument, val id: String, contexts: List<C
 internal class Term(val id: String, val title: String, val elements: Set<String>, val written: GlossaryTerm?, /** Its id before the models had it. */ val word: String? = null)
 
 /** The sources of a dossier read once, with what each use case reaches. */
-internal class DossierModel(sources: List<DocsSource>, base: String? = null) {
+internal class DossierModel(sources: List<DocsSource>, base: String? = null, since: DossierSince? = null) {
     val paths = Paths(base)
     val problems = mutableListOf<DossierProblem>()
     private val unique = sources.map { it.copy(path = paths.of(it.path)) }.let { all ->
@@ -234,6 +241,9 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null) {
 
     /** What the titles of all contexts start with, see [Names.system]. */
     val system: String? = Names.system(contexts.map { it.title })
+
+    /** What is different since another version, when there is one to compare with. */
+    val changes: Changes?
 
     /** Per use case, the ids of the flows and elements it reaches, in the order of the story. */
     val reach: Map<String, Set<String>>
@@ -259,6 +269,7 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null) {
         }
         unique.filter { it.kind !in KINDS }.forEach { problem(DossierProblemKind.SOURCE, it.path, "a dossier does not read ${it.kind} files") }
         reach = useCases.associate { useCase -> useCase.source.path to useCase.links.flatMap { ids(useCase, it) }.toSet() }
+        changes = since?.let { Changes.of(this, unique, it) { path, message -> problem(DossierProblemKind.UNREADABLE, path, message) } }
     }
 
     private fun problem(kind: DossierProblemKind, source: String, message: String, severity: DossierSeverity = DossierSeverity.WARNING) {

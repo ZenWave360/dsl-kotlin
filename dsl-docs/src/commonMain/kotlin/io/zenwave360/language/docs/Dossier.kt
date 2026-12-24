@@ -31,6 +31,14 @@ data class DossierVersion(
 )
 
 /**
+ * An older version of the sources, to tell what changed since then (spec:flows/dossier#dos-r14). [label] is the tag or the commit, and
+ * is printed as written. [sources] have the same paths as the present ones: a file that did not exist then is not here, and one deleted
+ * since then is only here. Of them only the use cases, the flows and the models are read.
+ */
+@Serializable
+data class DossierSince(val label: String, val sources: List<DocsSource>)
+
+/**
  * Everything a dossier needs: nothing is read from the filesystem or git.
  *
  * [sources] are the use cases, flows, models, ADRs and `GLOSSARY.md`, in the order to offer them. Their paths are relative to one
@@ -38,7 +46,8 @@ data class DossierVersion(
  * the elements in a saved selection, so that folder must be the same every time a dossier file is opened: fix one per file, such as
  * its own folder, whatever the workspace is. They are as on disk, not encoded, or the address of a file that is not there, such as
  * `https://…`. [base] is where that folder is, as a path from the root of the disk or of the workspace: with it a link that leaves the
- * folder and comes back, `../flows/buy.zfl` inside `flows`, finds `buy.zfl`. [title] defaults to what the titles of the models share. [date] is printed only when given, so the output never depends on the clock.
+ * folder and comes back, `../flows/buy.zfl` inside `flows`, finds `buy.zfl`. [title] defaults to what the titles of the models share. [date] is printed only when given, so the output never depends on the clock. With [since] the document says what changed.
+ * It is not part of the selection, and has nothing to do with [base].
  */
 @Serializable
 data class DossierInput(
@@ -48,6 +57,7 @@ data class DossierInput(
     val date: String? = null,
     val versions: List<DossierVersion> = emptyList(),
     val base: String? = null,
+    val since: DossierSince? = null,
 )
 
 /** One change of a selection, what [DslDocs.dossierCheck], [DslDocs.dossierFull] and [DslDocs.dossierPreset] do. */
@@ -145,10 +155,15 @@ enum class DossierNodeKind {
     MISSING,
 }
 
+/** How an element is compared with [DossierInput.since] (spec:flows/dossier#dos-r15). No element of an outline is [REMOVED]. */
+@Serializable
+enum class DossierChange { NEW, CHANGED, REMOVED }
+
 /**
  * An element of the outline, with its [children] in the order of the document. [id] is stable, and starts with the path of the source
  * of the element, see [DossierInput]. [title] is the exact name in the model. It is shown when it and everything above it are [checked]. [usedBy] are the ids of the use cases that reach it. [new],
- * [byHand] and [stale] are the marks of its [DossierItem].
+ * [byHand] and [stale] are the marks of its [DossierItem]. [change] is what it is since [DossierInput.since], null when it is the same,
+ * when it is not a use case, a flow or an element of a model, or when nothing is compared.
  */
 @Serializable
 data class DossierNode(
@@ -162,6 +177,7 @@ data class DossierNode(
     val children: List<DossierNode> = emptyList(),
     val byHand: Boolean = false,
     val stale: Boolean = false,
+    val change: DossierChange? = null,
 )
 
 @Serializable

@@ -41,7 +41,7 @@ internal object Ids {
 }
 
 /** The outline of a dossier: the tree of the preset, with the saved selection on top (spec:flows/dossier#dos-r6 to dos-r8, dos-r18). */
-internal class DossierOutlines(private val input: DossierInput, val model: DossierModel = DossierModel(input.sources, input.base)) {
+internal class DossierOutlines(private val input: DossierInput, val model: DossierModel = DossierModel(input.sources, input.base, input.since)) {
     private val selection = input.selection
     private val problems = mutableListOf<DossierProblem>()
     private val usedBy: Map<String, List<String>> =
@@ -64,7 +64,7 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
             val settled = if (back) merged.asPreset() else merged
             settled.follow(settled.elements { !it.new })
         } ?: preset
-        outline = DossierOutline(parts, model.problems + problems)
+        outline = DossierOutline(model.changes?.let { changes -> parts.map { part -> part.updateFound { it.copy(change = changes[it.id]?.change) } } } ?: parts, model.problems + problems)
     }
 
     fun check(id: String, checked: Boolean): DossierSelection {
