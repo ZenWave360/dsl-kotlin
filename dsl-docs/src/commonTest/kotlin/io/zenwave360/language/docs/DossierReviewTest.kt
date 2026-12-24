@@ -213,6 +213,132 @@ class DossierReviewTest {
         assertEquals(emptyList(), paths)
     }
 
+    @Test
+    fun aJoinWithAnEventFromOutsideRuns() {
+        val (steps, paths, ends) = flow(
+            """
+            start Go { a String }
+            when Go do a { service M.S emits E1 }
+            when E1 and Ext do z { service M.S emits Fin }
+            end { ok: Fin }
+            """,
+        )
+        assertEquals(listOf("1. a.", "2. z.", "Ends with ok."), steps)
+        assertEquals(emptyList(), paths)
+        assertFalse("No path" in ends)
+    }
+
+    @Test
+    fun aJoinOfEventsFromOutsideIsOneAlternative() {
+        val (steps, paths, ends) = flow(
+            """
+            start Go { a String }
+            when Go do a { service M.S emits Fin }
+            when Ext and Ext2 do z { service M.S emits E3 }
+            end { ok: Fin other: E3 }
+            """,
+        )
+        assertEquals(listOf("1. a.", "Ends with ok."), steps)
+        assertEquals(listOf("| z, on Ext and Ext2 | E3 | other |"), paths)
+        assertFalse("No path" in ends)
+    }
+
+    @Test
+    fun aJoinOfTwoStartsRuns() {
+        val (steps, paths, ends) = flow(
+            """
+            start Go { a String }
+            start Come { a String }
+            when Go do a { service M.S emits E1 }
+            when Come do b { service M.S emits E2 }
+            when E1 and E2 do z { service M.S emits Fin }
+            end { ok: Fin }
+            """,
+        )
+        assertEquals(listOf("1. a.", "2. z.", "Ends with ok.", "It can also start with b."), steps)
+        assertEquals(listOf("| b | E2 | back to z |"), paths)
+        assertFalse("No path" in ends)
+    }
+
+    @Test
+    fun aJoinOfOutcomesThatExcludeEachOtherNeverRuns() {
+        val (steps, paths, ends) = flow(
+            """
+            start Go { a String }
+            start Come { a String }
+            when Go, Come do a { service M.S emits E1 emits E2 }
+            when E1 and E2 do z { service M.S emits Fin }
+            end { ok: Fin one: E1 two: E2 }
+            """,
+        )
+        assertFalse((steps + paths).any { "z" in it })
+        assertContains(ends, "No path of the flow gets to ok.")
+    }
+
+    @Test
+    fun aJoinOfAlternativesOfTwoCommandsIsTold() {
+        val (steps, paths, ends) = flow(
+            """
+            start Go { a String }
+            when Go do a { service M.S emits E1 }
+            when E1 do b { service M.S emits Fin emits E2 }
+            when E1 do c { service M.S emits E3 emits E4 }
+            when E2 and E4 do d { service M.S emits E5 }
+            end { ok: Fin both: E5 }
+            """,
+        )
+        assertEquals(listOf("1. a.", "2. b.", "3. c.", "Ends with ok."), steps)
+        assertContains(paths, "| d, on E2 and E4 | E5 | both |")
+        assertFalse("No path" in ends)
+    }
+
+    @Test
+    fun aJoinIsToldWithTheAlternativeThatItWaitsFor() {
+        val (steps, paths, ends) = flow(
+            """
+            start Go { a String }
+            when Go do a { service M.S emits E1 }
+            when E1 do b { service M.S emits Fin emits E2 }
+            when E1 do c { service M.S emits E3 }
+            when E2 and E3 do d { service M.S emits E5 }
+            end { ok: Fin late: E5 }
+            """,
+        )
+        assertContains(paths, "| b | E2 → d | late |")
+        assertFalse("No path" in ends)
+        assertEquals(listOf("1. a.", "2. b.", "3. c.", "Ends with ok."), steps)
+    }
+
+    @Test
+    fun anEventOfTwoEndsGetsToBoth() {
+        val (steps, paths, ends) = flow(
+            """
+            start Go { a String }
+            when Go do a { service M.S emits E1 emits E2 }
+            when E1 do z { service M.S emits Fin }
+            end { ok: Fin other: Fin bad: E2 worse: E2 }
+            """,
+        )
+        assertEquals(listOf("1. a.", "2. z.", "Ends with ok and other."), steps)
+        assertEquals(listOf("| a | E2 | bad and worse |"), paths)
+        assertFalse("No path" in ends)
+    }
+
+    @Test
+    fun twoEndEventsOfOneLineGetToBothEnds() {
+        val (steps, paths, ends) = flow(
+            """
+            start Go { a String }
+            when Go do a { service M.S emits E1 }
+            when E1 do z { service M.S emits Fin, E5 }
+            end { ok: Fin bad: E5 }
+            """,
+        )
+        assertEquals(listOf("1. a.", "2. z.", "Ends with ok and bad."), steps)
+        assertEquals(emptyList(), paths)
+        assertFalse("No path" in ends)
+    }
+
     // ---- systems and equal names, dos-r3, dos-r7 ---------------------------------------------
 
     private val alpha = zdl(
@@ -283,6 +409,29 @@ class DossierReviewTest {
         assertContains(page, "1. [`run`](#run) (Alpha). alpha runs\n2. [`run`](#run-1) (Beta). beta runs\n")
         assertContains(page, "| `Alpha` | [`run`](#run) (Alpha) | [Alpha](#alpha) |")
         assertContains(page, "| `Beta` | [`run`](#run-1) (Beta) | [Beta](#beta) |")
+    }
+
+    @Test
+    fun aBlockCommandAndAMethodWithOneNameAreToldApart() {
+        val model = zdl(
+            "m.zdl",
+            """
+            aggregate Box (O) { a() withEvents Done }
+            entity O { a String }
+            service S for (Box) { a(id) withEvents Done }
+            event Done {}
+            """,
+        )
+        fun input(systems: String, service: String) = architects(
+            zfl("f.zfl", "systems { @zdl(\"m.zdl\") M { $systems } }\nflow F { start Go { a String } when Go do a { service $service emits Done } end { ok: Done } }"), model,
+        )
+        // The `systems` block says the service, when the command does not.
+        for (known in listOf(input("service S { commands: a }", "M"), input("service S { commands: a }", "M.S"))) {
+            assertEquals(emptyList(), messages(docs.dossier(known)))
+            assertTrue(node(known, "m.zdl#commands.S.a").checked)
+        }
+        val unknown = input("service T { commands: a }", "M")
+        assertEquals(listOf("f.zfl: m.zdl has more than one command a: S.a, Box.a, and the flow does not say which"), messages(docs.dossier(unknown)))
     }
 
     @Test

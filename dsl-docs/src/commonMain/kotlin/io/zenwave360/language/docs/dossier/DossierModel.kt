@@ -105,8 +105,11 @@ internal class Context(val source: DocsSource) {
     }
 }
 
-/** A command of a flow, with the one of the ZDL when its system has a ZDL among the sources. */
-internal class FlowCommand(val name: String, val system: String?, val context: Context?, val command: ZdlCommand?)
+/**
+ * A command of a flow, with the one of the ZDL when its system has a ZDL among the sources. [candidates] are the ones with its name,
+ * of which the flow does not say which when there are several and no [command].
+ */
+internal class FlowCommand(val name: String, val system: String?, val context: Context?, val command: ZdlCommand?, val candidates: List<ZdlCommand>)
 
 /** A ZFL file with its first flow, and the contexts of its systems. */
 internal class Flow(val source: DocsSource, contexts: List<Context>) {
@@ -125,6 +128,9 @@ internal class Flow(val source: DocsSource, contexts: List<Context>) {
     /** The context of each system: the file of its `@zdl`, or without one the only ZDL that has one of its services. */
     val systems: Map<String, Context?>
 
+    /** The commands that the `systems` block lists, by system and service. */
+    private val listed: Map<String, Map<String, List<String>>>
+
     val story: FlowStory?
 
     /** The commands in the order of the happy path, then the others in the order of the file. */
@@ -134,6 +140,7 @@ internal class Flow(val source: DocsSource, contexts: List<Context>) {
         val raw = if (flow == null) emptyMap() else ZflParser().parseModel(source.content)["systems"].asMap()
         val declared = document.rendered?.semantic?.systems.orEmpty().values
         files = declared.associate { system -> system.name to strings(raw[system.name].asMap()["options"].asMap()["zdl"]).map { if ("://" in it) it else resolvePath(source.path, it) } }
+        listed = raw.mapValues { (_, system) -> system.asMap()["services"].asMap().mapValues { (_, service) -> strings(service.asMap()["commands"]) } }
         systems = declared.associate { system ->
             val named = files.getValue(system.name)
             system.name to if (named.isNotEmpty()) contexts.firstOrNull { it.id in named } else contexts.filter { c -> c.domain.services.any { it.name in system.services } }.singleOrNull()
@@ -154,12 +161,15 @@ internal class Flow(val source: DocsSource, contexts: List<Context>) {
         val context = systems[system]
         val method = name.substringAfterLast('.')
         val candidates = context?.commands.orEmpty().filter { it.name == method }
-        return FlowCommand(method, system, context, candidates.firstOrNull { it.owner == service } ?: candidates.singleOrNull())
+        val command = candidates.firstOrNull { it.owner == service }
+            ?: candidates.filter { method in listed[system]?.get(it.owner).orEmpty() }.singleOrNull()
+            ?: candidates.singleOrNull()
+        return FlowCommand(method, system, context, command, candidates)
     }
 
     private fun strings(value: Any?): List<String> = when (value) {
         is String -> listOf(value)
-        is List<*> -> value.flatMap(::strings)
+        is Collection<*> -> value.flatMap(::strings)
         is Map<*, *> -> value.values.flatMap(::strings)
         else -> emptyList()
     }
@@ -202,7 +212,11 @@ internal class DossierModel(sources: List<DocsSource>) {
                 val candidates = if (files.isEmpty()) "it has no @zdl, and not exactly one of the files has its services" else files.joinToString(", ")
                 problem(DossierProblemKind.FLOW, flow.id, "the ZDL of the system $system is not among the files: $candidates")
             }
-            flow.commands.filter { it.context != null && it.command == null }.forEach { problem(DossierProblemKind.FLOW, flow.id, "${it.context!!.id} has no command ${it.name}") }
+            flow.commands.filter { it.context != null && it.command == null }.forEach { command ->
+                val which = command.candidates.joinToString(", ") { "${it.owner}.${it.name}" }
+                val message = if (which.isEmpty()) "has no command ${command.name}" else "has more than one command ${command.name}: $which, and the flow does not say which"
+                problem(DossierProblemKind.FLOW, flow.id, "${command.context!!.id} $message")
+            }
         }
         for (context in contexts) for (found in context.document.model.getProblems()) {
             problem(DossierProblemKind.MODEL, context.id, problemText(found), if (found["severity"] == "WARNING") DossierSeverity.WARNING else DossierSeverity.ERROR)

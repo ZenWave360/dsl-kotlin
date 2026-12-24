@@ -203,8 +203,8 @@ internal class DossierPage(private val input: DossierInput) {
 
     private fun alternativePaths(flow: Flow, story: FlowStory, anchors: Anchors): String {
         val rows = story.branches.sortedBy { b -> flow.commands.indexOfFirst { it.name == b.command.name && it.system == b.command.system } }.map { b ->
-            val from = actor(b.start?.actor) + run(flow, b.command, anchors) + b.on?.let { ", on " + page.code(it) }.orEmpty()
-            val end = b.end?.let(page::code) ?: b.back?.let { "back to " + page.code(it.name) }
+            val from = actor(b.start?.actor) + run(flow, b.command, anchors) + (if (b.on.isEmpty()) "" else ", on " + b.on.joinToString(" and ") { page.code(it) })
+            val end = b.ends.takeIf { it.isNotEmpty() }?.joinToString(" and ") { page.code(it) } ?: b.back?.let { "back to " + page.code(it.name) }
             listOf(from, b.steps.joinToString(" → ") { page.code(it) }, end)
         }
         return if (rows.isEmpty()) "" else anchors.heading(2, "Alternative paths") + table(listOf("Starts at", "Path", "End"), rows)
