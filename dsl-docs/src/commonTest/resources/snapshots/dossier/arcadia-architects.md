@@ -741,6 +741,8 @@ stateDiagram-v2
 
 ##### `confirmStockReservation`
 
+Returns CONFIRMED with no change when every line is already CONFIRMED (redelivery).
+
 - Emits: [`StockReservationConfirmed`](#stockreservationconfirmed)
 
 <details>
