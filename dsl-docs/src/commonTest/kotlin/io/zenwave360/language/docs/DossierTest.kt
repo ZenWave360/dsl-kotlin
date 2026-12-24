@@ -524,7 +524,7 @@ class DossierTest {
     @Test
     fun brokenSourcesAreWarningsAndTheRestIsWritten() {
         for (source in shop("[f](../flows/buy.zfl)").sources) {
-            for (length in 0..source.content.length step 7) {
+            for (length in 0..source.content.length step cutStep) {
                 val input = shop("[f](../flows/buy.zfl)")
                 val dossier = docs.dossier(input.copy(sources = input.sources.map { if (it.path == source.path) it.copy(content = source.content.take(length)) else it }))
                 assertTrue(dossier.content.startsWith("# "), "${source.path} cut at $length")

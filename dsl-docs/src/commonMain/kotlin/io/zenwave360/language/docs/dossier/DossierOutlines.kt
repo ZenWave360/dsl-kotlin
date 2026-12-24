@@ -80,6 +80,8 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
                         node.id == id -> node.copy(checked = checked, new = false, stale = node.kind == MISSING)
                         node.kind == MISSING -> node.copy(stale = true)
                         node.kind == TERM || old[node.id] == new[node.id] -> node
+                        // One that someone had checked before stays set by hand.
+                        node.checked == (new[node.id] == true) -> node
                         else -> node.copy(checked = new[node.id] == true, byHand = false)
                     }
                 }
@@ -91,14 +93,16 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
     }
 
     fun full(id: String, full: Boolean): DossierSelection {
+        val preset = checks(preset(outline.parts.chosen()))
         val parts = outline.parts.map { part ->
             val target = part.children.firstOrNull { it.id == id && part.id == Ids.BLUEPRINTS } ?: return@map part
             val changed = target.update { node ->
                 when {
-                    !full -> node
+                    // What stays checked only because the blueprint was full is a choice from now on. Of an absent one the preset is not known.
+                    !full -> if (if (node.kind == MISSING) target.full && node.checked else node.checked != preset[node.id]) node.copy(byHand = true) else node
                     // The whole blueprint may be absent, or only an element of one that is there.
-                    node.kind == MISSING && target.kind != MISSING -> node.copy(stale = true)
-                    else -> node.setByHand(true)
+                    node.kind == MISSING && target.kind != MISSING -> node.copy(stale = true, byHand = false)
+                    else -> node.setByHand(true).copy(stale = node.kind == MISSING)
                 }.copy(new = false)
             }.copy(full = full)
             part.copy(checked = part.checked || full, children = part.children.map { if (it.id == id) changed else it })
@@ -254,7 +258,7 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
                 return@mapNotNull missing(item)
             }
             if (item.stale) back = true
-            node.copy(checked = item.checked || full && item.stale, full = item.full && node.kind == BLUEPRINT, new = item.new, byHand = item.byHand, children = merge(node.children, item.items, full || item.full, shown && item.checked))
+            node.copy(checked = item.checked || full && item.stale && !item.byHand, full = item.full && node.kind == BLUEPRINT, new = item.new, byHand = item.byHand, children = merge(node.children, item.items, full || item.full, shown && item.checked))
         }
         val ids = known.map { it.id }.toSet()
         // Inside a new flow or blueprint the checks of the preset stay: they wait for someone to check it.
@@ -278,7 +282,7 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
     private fun DossierNode.check(id: String, value: Boolean): DossierNode {
         if (this.id == id) {
             val fill = value && children.isNotEmpty() && children.none { it.anyLeafChecked() }
-            return (if (fill) updateFound { it.setByHand(true) } else this).update { it.copy(new = false) }.copy(checked = value, byHand = true)
+            return (if (fill) updateFound { it.setByHand(true) } else this).update { it.copy(new = false) }.copy(checked = value, byHand = true, stale = stale || kind == MISSING)
         }
         val changed = children.map { it.check(id, value) }
         if (children.none { it.contains(id) }) return this

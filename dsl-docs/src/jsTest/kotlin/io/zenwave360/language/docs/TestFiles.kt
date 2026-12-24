@@ -10,6 +10,8 @@ private val nodeFs: dynamic by lazy {
     process.getBuiltinModule("node:fs")
 }
 
+actual val cutStep: Int = 29
+
 actual fun readTestFile(path: String): String =
     (nodeFs.readFileSync("../../../../dsl-docs/src/commonTest/resources/$path", "utf8") as String).replace("\r\n", "\n")
 

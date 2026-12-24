@@ -180,6 +180,45 @@ class DossierSelectionTest {
     }
 
     @Test
+    fun whatStaysOfAFullBlueprintIsSetByHandAlsoWithAnAbsentFile() {
+        // A client that does not send the marks.
+        val full = all.full("a.zdl", true).let { it.copy(selection = it.selection.copy(items = it.selection.items!!.map(::plain))) }
+        val off = full.full("a.zdl", false)
+        assertTrue(node(off, "a.zdl#events.Told").byHand)
+        assertFalse(node(off, "a.zdl#events.Done").byHand)
+        assertTrue(node(off.without("b.zdl") { stakeholders() }.backToArchitects(), "a.zdl#events.Told").checked)
+        assertTrue(node(full.without("a.zdl") { full("a.zdl", false) }.stakeholders().backToArchitects(), "a.zdl#events.Told").checked)
+    }
+
+    @Test
+    fun aUseCaseKeepsWhatWasSetByHandWhenItIsAlreadySo() {
+        val byHand = all.check("v.md", false).check("a.zdl#commands.S.stop", true)
+        assertTrue(node(byHand.check("v.md", true), "a.zdl#commands.S.stop").byHand)
+    }
+
+    @Test
+    fun theTermsFollowWhatWasDoneWhileTheirAggregateWasAbsent() {
+        val term = "term:a.zdl#aggregates.Order"
+        val off = all.without("a.zdl") { check("a.zdl#aggregates.Order", false) }
+        assertFalse(node(off, "a.zdl#aggregates.Order").checked)
+        assertFalse(node(off, term).checked)
+        for (none in listOf(all.check("a.zdl#aggregates.Order", false), all.check("a.zdl", false))) {
+            assertFalse(node(none, term).checked)
+            assertTrue(node(none.without("a.zdl") { full("a.zdl", true) }, term).checked)
+        }
+        assertFalse(node(all.without("a.zdl") { check("a.zdl", false) }, term).checked)
+        // Only the aggregate is absent.
+        val none = all.check("a.zdl#aggregates.Order", false)
+        val cut = none.copy(sources = none.sources.map { if (it.path == "a.zdl") it.copy(content = it.content.replace("@aggregate entity Order", "entity Older")) else it })
+        val on = none.copy(selection = cut.full("a.zdl", true).selection)
+        assertTrue(node(on, "a.zdl#aggregates.Order").checked)
+        assertTrue(node(on, term).checked)
+        // One that is unchecked by hand inside a full blueprint stays so.
+        val inside = all.full("a.zdl", true).without("a.zdl") { check("a.zdl#aggregates.Order", false) }
+        assertFalse(node(inside, "a.zdl#aggregates.Order").checked)
+    }
+
+    @Test
     fun aUseCaseChangedWhileAFileIsAbsentHolds() {
         val byHand = all.check("a.zdl#events.Told", true).check("b.zdl#events.Paid", false)
         for (absent in listOf("u.md", "f.zfl", "a.zdl", "b.zdl")) {
