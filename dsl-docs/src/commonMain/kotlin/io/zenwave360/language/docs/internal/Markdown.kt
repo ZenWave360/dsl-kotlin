@@ -122,18 +122,23 @@ internal object Markdown {
                 searchFrom = start + 1
                 continue
             }
-            append(safeInline(text.substring(copied, start)))
+            append(between(text.substring(copied, start)))
             val label = safeInline(text.substring(start + 1, labelEnd))
             val destination = text.substring(labelEnd + 2, destinationEnd)
             if (keepLink(destination)) append('[').append(label).append("](").append(destination).append(')') else append(label)
             copied = destinationEnd + 1
             searchFrom = copied
         }
-        append(safeInline(text.substring(copied)))
+        append(between(text.substring(copied)))
     }
+
+    /** [safeInline] for the text beside a link, with the spaces that separate them. */
+    private fun between(text: String): String =
+        if (text.isBlank()) text.take(1) else (if (text.first().isWhitespace()) " " else "") + safeInline(text) + if (text.last().isWhitespace()) " " else ""
 
     /** A list item is a container: block markers in its first content line must be neutralized too. */
     private fun safeJavadocContainer(text: String): String = when {
+        LIST_ITEM_START.matches(text) -> LIST_ITEM_START.matchEntire(text)!!.let { it.groupValues[1] + safeJavadocContainer(it.groupValues[2]) }
         // A backslash before a space is visible in markdown-it. An entity keeps the intended leading space without
         // leaving the list item's content indented enough to become a code block.
         text.startsWith("   ") -> "&nbsp;$text"
