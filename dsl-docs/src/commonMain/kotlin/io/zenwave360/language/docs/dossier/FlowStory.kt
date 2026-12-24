@@ -20,13 +20,16 @@ internal class StoryCommand(
     val timer: StoryTimer? = null,
 )
 
+/** A step of the happy path, with the events its [command] waits for that come from outside or from another start, the ones that serve the same together. */
+internal class StoryStep(val command: StoryCommand, val waits: List<List<String>>)
+
 /** When a timer runs: [duration] after the event [after], or [at] a date of the view, or the free [text] of a `@time`. */
 internal class StoryTimer(val after: String? = null, val duration: String? = null, val at: String? = null, val text: String? = null)
 
 /**
  * A way out of the happy path: [command] ends with other events, or a timer, another [start], or the events [on], runs it: one from
  * outside, or all the ones of a join. [steps] are its events, the command they run, its events and so on, until the [ends] of the
- * flow, or until the path is again at a command of the happy one, [back]. With neither, nothing more happens.
+ * flow, or until the path is again at a command of the happy one or at one it already has, [back]. With neither, it has no end.
  */
 internal class StoryBranch(val command: StoryCommand, val start: ZflStart?, val on: List<String>, val steps: List<String>, val ends: List<String>, val back: StoryCommand?)
 
@@ -68,6 +71,8 @@ internal class FlowStory(private val flow: ZflFlow, private val path: SequencePa
     private val live: Set<Int> = reachable(startNames + outside)
     private val pathRuns: List<SequenceRun> = path?.runs.orEmpty().filter { it.trigger != null }
 
+    private val reached = mutableSetOf<String>()
+
     private val happy = run(Scenario(path?.start?.name ?: flow.starts.firstOrNull()?.name))
     private val happyKeys = happy.runs.map { it.key }.toSet()
 
@@ -76,7 +81,8 @@ internal class FlowStory(private val flow: ZflFlow, private val path: SequencePa
         flow.starts.filter { it !== start }.map { start -> start to paths.consumersOf(start.name).mapNotNull { commands.getOrNull(it.id) } }
 
     /** The commands of the happy path in order, a call after the command that makes it. */
-    val steps: List<StoryCommand> = happy.runs.flatMap { listOf(it.command) + it.calls }.distinctBy { Triple(it.name, it.system, it.service) }
+    val steps: List<StoryStep> = happy.runs.flatMap { run -> listOf(StoryStep(run.command, run.waits)) + run.calls.map { StoryStep(it, emptyList()) } }
+        .distinctBy { Triple(it.command.name, it.command.system, it.command.service) }
 
     /** How the happy path ends: first the end of the [path], then the others that its events also reach. */
     val ends: List<String> = (listOfNotNull(path?.endOutcome) + happy.runs.flatMap { it.ends }).distinct().filter { end -> happy.runs.any { end in it.ends } }
@@ -87,7 +93,7 @@ internal class FlowStory(private val flow: ZflFlow, private val path: SequencePa
     val branches: List<StoryBranch> = branches()
 
     /** The ends that nothing in the flow gets to. */
-    val unreached: List<String> = (flow.end.endOutcomes.keys - ends.toSet() - branches.flatMap { it.ends }.toSet()).toList()
+    val unreached: List<String> = (flow.end.endOutcomes.keys - reached).toList()
 
     // ---- running the flow --------------------------------------------------------------------
 
@@ -95,7 +101,7 @@ internal class FlowStory(private val flow: ZflFlow, private val path: SequencePa
     private data class Scenario(val start: String?, val instead: Map<Int, List<String>> = emptyMap(), val timers: Set<Int> = emptySet())
 
     /** A command that ran, with the run whose event made it run, the last one for a join. */
-    private inner class Run(val id: Int, val parent: Run?, val outcome: SequenceRunOutcome) {
+    private inner class Run(val id: Int, val parent: Run?, val waits: List<List<String>>, val outcome: SequenceRunOutcome) {
         val command = commands[id]
         val key = id to outcome.events
         val calls = outcome.runs.drop(1).mapNotNull { called(it.command) }
@@ -110,7 +116,7 @@ internal class FlowStory(private val flow: ZflFlow, private val path: SequencePa
 
     private class Result(val runs: List<Run>, val events: Set<String>)
 
-    private class Waiting(val id: Int, val parent: Run?, val others: List<Run> = emptyList())
+    private class Waiting(val id: Int, val parent: Run?, val others: List<Run> = emptyList(), val waits: List<List<String>> = emptyList())
 
     private fun reachable(events: Set<String>): Set<Int> {
         val found = commands.indices.filter { commands[it].timer?.at != null }.toMutableSet()
@@ -145,7 +151,8 @@ internal class FlowStory(private val flow: ZflFlow, private val path: SequencePa
                 if (id !in commands.indices || commands[id].timer != null && id !in scenario.timers && pathIndex(id) == pathRuns.size) continue
                 val groups = consumer.policy?.joinGroups.orEmpty()
                 if (groups.all { group -> group.any { it in events || arrived(it, scenario.start) } }) {
-                    waiting += Waiting(id, by, groups.flatten().mapNotNull { events[it] }.distinct() - setOfNotNull(by))
+                    waiting += Waiting(id, by, groups.flatten().mapNotNull { events[it] }.distinct() - setOfNotNull(by),
+                        groups.filter { group -> group.none { it in events } }.map { group -> group.filter { arrived(it, scenario.start) } })
                 }
             }
         }
@@ -158,9 +165,10 @@ internal class FlowStory(private val flow: ZflFlow, private val path: SequencePa
             if (visit == MAX_VISITS) continue
             visits[next.id] = visit + 1
             val outcome = scenario.instead[next.id]?.takeIf { visit == 0 }?.let { events -> outcomesOf(next.id).first { it.events == events } } ?: usual(next.id, visit) ?: continue
-            val run = Run(next.id, next.parent, outcome)
+            val run = Run(next.id, next.parent, next.waits, outcome)
             (listOfNotNull(next.parent) + next.others).forEach { it.children += run }
             runs += run
+            reached += run.ends
             outcome.events.forEach { emit(it, run) }
             asyncCalls(next.id).forEach { waiting += Waiting(it, run) }
         }
@@ -289,17 +297,17 @@ internal class FlowStory(private val flow: ZflFlow, private val path: SequencePa
         val found = mutableListOf<Triple<List<String>, List<String>, StoryCommand?>>()
         val visited = mutableSetOf(first)
         var last = first.outcome.events
-        val waiting = ArrayDeque(listOf(first to first.outcome.events))
+        val waiting = ArrayDeque(listOf(Triple(first, first.outcome.events, setOf(first.id))))
         if (first.ends.isNotEmpty()) found += Triple(first.outcome.events, first.ends, null)
         while (waiting.isNotEmpty()) {
-            val (run, steps) = waiting.removeFirst()
+            val (run, steps, passed) = waiting.removeFirst()
             for (child in run.children) {
                 if (!visited.add(child)) continue
-                if (child.key in happyKeys) { found += Triple(steps, emptyList(), child.command); continue }
+                if (child.key in happyKeys || child.id in passed) { found += Triple(steps, emptyList(), child.command); continue }
                 val way = steps + child.command.name
                 if (child.ends.isNotEmpty()) found += Triple(way, child.ends, null)
                 last = way
-                waiting += child to way + child.outcome.events
+                waiting += Triple(child, way + child.outcome.events, passed + child.id)
             }
         }
         if (found.isEmpty() && last.isNotEmpty()) found += Triple(last, emptyList(), null)

@@ -223,7 +223,7 @@ class DossierReviewTest {
             end { ok: Fin }
             """,
         )
-        assertEquals(listOf("1. a.", "2. z.", "Ends with ok."), steps)
+        assertEquals(listOf("1. a.", "2. z, which also waits for Ext.", "Ends with ok."), steps)
         assertEquals(emptyList(), paths)
         assertFalse("No path" in ends)
     }
@@ -255,7 +255,7 @@ class DossierReviewTest {
             end { ok: Fin }
             """,
         )
-        assertEquals(listOf("1. a.", "2. z.", "Ends with ok.", "It can also start with b."), steps)
+        assertEquals(listOf("1. a.", "2. z, which also waits for E2.", "Ends with ok.", "It can also start with b."), steps)
         assertEquals(listOf("| b | E2 | back to z |"), paths)
         assertFalse("No path" in ends)
     }
@@ -337,6 +337,51 @@ class DossierReviewTest {
         assertEquals(listOf("1. a.", "2. z.", "Ends with ok and bad."), steps)
         assertEquals(emptyList(), paths)
         assertFalse("No path" in ends)
+    }
+
+    @Test
+    fun anAlternativeThatComesBackSaysWhere() {
+        val (_, paths, ends) = flow(
+            """
+            start Go { a String }
+            when Go do a { service M.S emits E1 emits E2 }
+            when E1, E3 do z { service M.S emits Fin }
+            when E2 do b { service M.S emits E3 emits E4 }
+            when E4 do c { service M.S emits E2 }
+            end { ok: Fin }
+            """,
+        )
+        assertEquals(listOf("| a | E2 → b → E3 | back to z |", "| b | E4 → c → E2 | back to b |"), paths)
+        assertFalse("No path" in ends)
+    }
+
+    @Test
+    fun aLoopWithoutAWayOutIsTold() {
+        val (_, paths, _) = flow(
+            """
+            start Go { a String }
+            when Go do a { service M.S emits Fin emits E2 }
+            when E2 do b { service M.S emits E3 }
+            when E3 do c { service M.S emits E2 }
+            end { ok: Fin }
+            """,
+        )
+        assertEquals(listOf("| a | E2 → b → E3 → c → E2 | back to b |"), paths)
+    }
+
+    @Test
+    fun anAlternativeWithoutAnEndSaysSoAndIsNotRepeated() {
+        val (_, paths, _) = flow(
+            """
+            start Go { a String }
+            when Go do a { service M.S emits E1 emits E2 }
+            when E1 do z { service M.S emits Fin emits E4 }
+            when E2 do z { service M.S emits Fin emits E4 }
+            end { ok: Fin }
+            """,
+        )
+        assertEquals(1, paths.count { it == "| z | E4 | no end |" }, "$paths")
+        assertEquals(paths.distinct(), paths)
     }
 
     private val two = """

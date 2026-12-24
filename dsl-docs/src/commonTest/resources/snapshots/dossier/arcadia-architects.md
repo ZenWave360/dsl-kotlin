@@ -116,7 +116,7 @@ sequenceDiagram
 | [`sendOrderConfirmation`](#sendorderconfirmation) | `NotificationDeliveryFailed` | `notificationFailed` |
 | [`retryPayment`](#retrypayment) | `PaymentRetryExhausted` → `releaseStock` → `StockReleased` → `cancelOrder` → `OrderCancelled` → `sendOrderCancelledNotification` | `orderCancelled` |
 | [`reauthorizePayment`](#reauthorizepayment) | `PaymentDeclined` → `releaseStock` → `StockReleased` → `cancelOrder` → `OrderCancelled` → `sendOrderCancelledNotification` | `orderCancelled` |
-| [`reauthorizePayment`](#reauthorizepayment) | `PaymentFailed` → `retryPayment` → `PaymentRetried` → `reauthorizePayment` → `PaymentAuthorized` | back to `confirmOrder` |
+| [`reauthorizePayment`](#reauthorizepayment) | `PaymentFailed` → `retryPayment` → `PaymentRetried` | back to `reauthorizePayment` |
 | [`sendStockUnavailableNotification`](#sendstockunavailablenotification) | `NotificationDeliveryFailed` | `notificationFailed` |
 | [`voidPayment`](#voidpayment) | `PaymentVoidFailed` → `releaseStock` → `StockReleased` → `cancelOrder` → `OrderCancelled` → `sendOrderCancelledNotification` | `orderCancelled` |
 | [`expireReservation`](#expirereservation), 10 minutes after `OrderCreated` | `StockReleased` → `cancelOrder` → `OrderCancelled` → `sendOrderCancelledNotification` | `orderCancelled` |

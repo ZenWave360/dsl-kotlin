@@ -162,10 +162,12 @@ internal class DossierPage(private val input: DossierInput) {
         if (story.steps.isEmpty()) return ""
         return buildString {
             append(anchors.heading(2, title))
-            story.steps.forEachIndexed { i, command ->
+            story.steps.forEachIndexed { i, step ->
+                val command = step.command
                 val start = story.start.takeIf { i == 0 }
-                append(i + 1).append(". ").append(actor(command.actor ?: start?.actor)).append(run(flow, command, anchors)).append('.')
-                append(sentences(start?.description, command.description)).append('\n')
+                append(i + 1).append(". ").append(actor(command.actor ?: start?.actor)).append(run(flow, command, anchors))
+                if (step.waits.isNotEmpty()) append(", which also waits for ").append(step.waits.joinToString(" and ") { events -> events.joinToString(" or ") { page.code(it) } })
+                append('.').append(sentences(start?.description, command.description)).append('\n')
             }
             if (story.ends.isNotEmpty()) append("\nEnds with ").append(story.ends.joinToString(" and ") { page.code(it) }).append(".\n")
             for ((start, commands) in story.otherStarts.filter { it.second.isNotEmpty() }) {
@@ -204,9 +206,9 @@ internal class DossierPage(private val input: DossierInput) {
     private fun alternativePaths(flow: Flow, story: FlowStory, anchors: Anchors): String {
         val rows = story.branches.sortedBy { b -> flow.commands.indexOfFirst { it.name == b.command.name && it.system == b.command.system } }.map { b ->
             val from = actor(b.start?.actor) + run(flow, b.command, anchors) + (if (b.on.isEmpty()) "" else ", on " + b.on.joinToString(" and ") { page.code(it) })
-            val end = b.ends.takeIf { it.isNotEmpty() }?.joinToString(" and ") { page.code(it) } ?: b.back?.let { "back to " + page.code(it.name) }
+            val end = b.ends.takeIf { it.isNotEmpty() }?.joinToString(" and ") { page.code(it) } ?: b.back?.let { "back to " + page.code(it.name) } ?: "no end"
             listOf(from, b.steps.joinToString(" → ") { page.code(it) }, end)
-        }
+        }.distinct()
         return if (rows.isEmpty()) "" else anchors.heading(2, "Alternative paths") + table(listOf("Starts at", "Path", "End"), rows)
     }
 

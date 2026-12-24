@@ -150,7 +150,7 @@ internal class Flow(val document: FlowDocument, val id: String, contexts: List<C
         story = flow?.let { FlowStory(it, document.rendered!!.happy) }
         val others = flow?.commands.orEmpty().flatMap { c -> c.occurrences.ifEmpty { listOf(null) }.map { resolve(c.name, it?.system ?: c.system, (it?.service ?: c.service)?.substringAfterLast('.')) } }
         val called = flow?.commands.orEmpty().flatMap { it.calls() }.mapNotNull { it.target }.map { resolve(it.command, it.system, it.service) }
-        commands = (story?.steps.orEmpty().map { resolve(it.name, it.system, it.service) } + others + called).distinctBy { Triple(it.name, it.system, it.command?.owner) }
+        commands = (story?.steps.orEmpty().map { command(it.command) } + others + called).distinctBy { Triple(it.name, it.system, it.command?.owner) }
     }
 
     fun command(command: StoryCommand): FlowCommand = resolve(command.name, command.system, command.service)
