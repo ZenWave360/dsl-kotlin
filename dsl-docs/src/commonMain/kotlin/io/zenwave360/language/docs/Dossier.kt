@@ -51,8 +51,10 @@ data class DossierInput(
  * What a `*.dossier.json` file holds (spec:flows/dossier#dos-r17): the [preset], the [files] added by hand, and in [items] every
  * element with its check, in order. Null [items] take the ones of the preset. An element that is not in [items] is new.
  *
- * The [items] are the tree of [DossierOutline.parts], each node with only its `id`, `checked`, `full` and, as `items`, its `children`:
- * a client that has the outline as JSON can write them, in another order too.
+ * The [items] are the tree of [DossierOutline.parts], each node with only its `id`, `checked`, `full`, `new`, `byHand`, `stale` and, as
+ * `items`, its `children`: a client that has the outline as JSON can write them, in another order too. Without `new` they are the items
+ * to save in the file, where nothing is new any more, see [saved]. [ordered] says that the parts are in an order made by hand, which
+ * another preset keeps; a client only passes it on.
  */
 @Serializable
 @OptIn(ExperimentalSerializationApi::class)
@@ -61,7 +63,14 @@ data class DossierSelection(
     val files: List<String> = emptyList(),
     val items: List<DossierItem>? = null,
     @EncodeDefault val version: Int = VERSION,
+    val ordered: Boolean = false,
 ) {
+    /** The selection to save in the file: the user has seen what is new. */
+    fun saved(): DossierSelection {
+        fun seen(item: DossierItem): DossierItem = item.copy(new = false, items = item.items.map(::seen))
+        return copy(items = items?.map(::seen))
+    }
+
     fun toJson(): String = JSON.encodeToString(serializer(), this) + "\n"
 
     companion object {
@@ -80,13 +89,22 @@ data class DossierSelection(
     }
 }
 
-/** One saved element. [full] is only for a blueprint: elements added to its model later are included. */
+/**
+ * One element of a selection. [full] is only for a blueprint: elements added to its model later are included.
+ *
+ * The others are marks that the operations of [DslDocs] write and a client passes on. [new]: nobody has acted on it, nor on something
+ * above it, nor saved the selection since its model has it. [byHand]: someone set its check, so another preset keeps it. [stale]: the
+ * use cases or the preset changed while its source was absent, so when it is back what is not [byHand] is as the preset has it.
+ */
 @Serializable
 data class DossierItem(
     val id: String,
     val checked: Boolean,
     val full: Boolean = false,
     val items: List<DossierItem> = emptyList(),
+    val new: Boolean = false,
+    val byHand: Boolean = false,
+    val stale: Boolean = false,
 )
 
 @Serializable
@@ -99,8 +117,8 @@ enum class DossierNodeKind {
 
 /**
  * An element of the outline, with its [children] in the order of the document. [id] is stable, and starts with the path of the source
- * of the element, see [DossierInput]. [title] is the exact name in the model. It is shown when it and everything above it are [checked]. [usedBy] are the ids of the use cases that reach it. [new] is
- * true when the saved selection does not know it.
+ * of the element, see [DossierInput]. [title] is the exact name in the model. It is shown when it and everything above it are [checked]. [usedBy] are the ids of the use cases that reach it. [new],
+ * [byHand] and [stale] are the marks of its [DossierItem].
  */
 @Serializable
 data class DossierNode(
@@ -112,6 +130,8 @@ data class DossierNode(
     val full: Boolean = false,
     val usedBy: List<String> = emptyList(),
     val children: List<DossierNode> = emptyList(),
+    val byHand: Boolean = false,
+    val stale: Boolean = false,
 )
 
 @Serializable
@@ -158,8 +178,11 @@ data class DossierOutline(
     val problems: List<DossierProblem>,
 ) {
     /** The items to save for this outline: the elements that are new now are known from then on. */
-    fun items(): List<DossierItem> {
-        fun item(node: DossierNode): DossierItem = DossierItem(node.id, node.checked, node.full, node.children.map(::item))
+    fun items(): List<DossierItem> = DossierSelection(items = marked()).saved().items!!
+
+    /** The items with what is still new. */
+    internal fun marked(): List<DossierItem> {
+        fun item(node: DossierNode): DossierItem = DossierItem(node.id, node.checked, node.full, node.children.map(::item), node.new, node.byHand, node.stale)
         return parts.map(::item)
     }
 }

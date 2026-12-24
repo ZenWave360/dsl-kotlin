@@ -180,7 +180,7 @@ internal class Flow(val source: DocsSource, contexts: List<Context>) {
  * models with that name, and is always there when no model has it, as a word of the business. Its [id] is the one of its element, or
  * the word: its text and the place where it is defined can change (spec:flows/dossier#dos-r12).
  */
-internal class Term(val id: String, val title: String, val elements: Set<String>, val written: GlossaryTerm?)
+internal class Term(val id: String, val title: String, val elements: Set<String>, val written: GlossaryTerm?, /** Its id before the models had it. */ val word: String? = null)
 
 /** The sources of a dossier read once, with what each use case reaches. */
 internal class DossierModel(sources: List<DocsSource>) {
@@ -253,13 +253,17 @@ internal class DossierModel(sources: List<DocsSource>) {
     /** The words that `GLOSSARY.md` defines first, then the aggregates it does not define, both sorted. */
     fun terms(): List<Term> {
         val repeated = mutableMapOf<String, Int>()
+        val words = mutableMapOf<String, Int>()
         val written = glossary.map { (_, term) ->
             val named = contexts.map { it to it.named(term.identifier) }.filter { it.second.isNotEmpty() }
             val own = named.filter { (c, _) -> term.group == c.title || term.group == title(c) }.ifEmpty { named }
             val id = TERM + (own.singleOrNull()?.second?.first() ?: "word:${term.name}")
             val count = (repeated[id] ?: 0) + 1
             repeated[id] = count
-            Term(if (count == 1) id else "$id~$count", term.name, own.flatMap { it.second }.toSet(), term)
+            val word = "${TERM}word:${term.name}"
+            val times = (words[word] ?: 0) + 1
+            words[word] = times
+            Term(if (count == 1) id else "$id~$count", term.name, own.flatMap { it.second }.toSet(), term, if (times == 1) word else "$word~$times")
         }.sortedBy { it.title.lowercase() }
         val ids = written.map { it.id }.toSet()
         val others = contexts.flatMap { c -> c.aggregates.map { c to it } }.filter { (c, a) -> TERM + c.aggregateId(a) !in ids }

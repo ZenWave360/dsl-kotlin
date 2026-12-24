@@ -54,23 +54,36 @@ internal class DossierOutlines(private val input: DossierInput) {
 
     val outline: DossierOutline
 
+    /** Whether something is back whose source was absent when the use cases or the preset changed. */
+    private var back = false
+
     init {
         val preset = preset(null)
         val parts = selection.items?.let { items ->
-            val merged = merge(preset, items, full = false, shown = true)
-            merged.follow(merged.elements { !it.new })
+            val merged = merge(preset, items.map { if (it.id == Ids.GLOSSARY) it.copy(items = nowInTheModels(it.items)) else it }, full = false, shown = true)
+            val settled = if (back) merged.asPreset() else merged
+            settled.follow(settled.elements { !it.new })
         } ?: preset
         outline = DossierOutline(parts, model.problems + problems)
     }
 
     fun check(id: String, checked: Boolean): DossierSelection {
         val before = outline.parts
-        val now = chosen()
-        val after = if (before.any { part -> part.children.any { it.kind == USE_CASE && it.id == id } }) {
+        val after = if (before.any { part -> part.id == Ids.USE_CASES && part.children.any { it.id == id } }) {
             // Only what the preset changes with this use case: what was checked or unchecked by hand elsewhere stays.
+            val now = before.chosen()
             val old = checks(preset(now))
             val new = checks(preset(if (checked) now + id else now - id))
-            before.map { it.updateNotFull { node -> if (node.kind != TERM && old[node.id] != new[node.id]) node.copy(checked = new[node.id] == true) else node } }
+            before.map {
+                it.updateNotFull { node ->
+                    when {
+                        node.id == id -> node.copy(checked = checked, new = false, stale = node.kind == MISSING)
+                        node.kind == MISSING -> node.copy(stale = true)
+                        node.kind == TERM || old[node.id] == new[node.id] -> node
+                        else -> node.copy(checked = new[node.id] == true, byHand = false)
+                    }
+                }
+            }
         } else {
             before.map { it.check(id, checked) }
         }
@@ -79,33 +92,63 @@ internal class DossierOutlines(private val input: DossierInput) {
 
     fun full(id: String, full: Boolean): DossierSelection {
         val parts = outline.parts.map { part ->
-            val target = part.children.firstOrNull { it.id == id && it.kind == BLUEPRINT } ?: return@map part
-            val changed = if (full) target.updateFound { it.copy(checked = true) }.copy(full = true) else target.copy(full = false)
+            val target = part.children.firstOrNull { it.id == id && part.id == Ids.BLUEPRINTS } ?: return@map part
+            val changed = target.update { node ->
+                when {
+                    !full -> node
+                    // The whole blueprint may be absent, or only an element of one that is there.
+                    node.kind == MISSING && target.kind != MISSING -> node.copy(stale = true)
+                    else -> node.setByHand(true)
+                }.copy(new = false)
+            }.copy(full = full)
             part.copy(checked = part.checked || full, children = part.children.map { if (it.id == id) changed else it })
         }
         return selected(parts.follow(outline.parts.elements()))
     }
 
-    /** The order and the checks of [preset], with what is not as the present preset has it: that was set by hand. */
+    /**
+     * The checks of [preset] for what nobody set by hand, and its order unless someone made another. Of a client that does not say what
+     * was set by hand, it is what differs from the present preset; that is not known while a source is absent.
+     */
     fun withPreset(preset: DossierPreset): DossierSelection {
         if (selection.items == null) return selection.copy(preset = preset)
-        val old = checks(preset(chosen()))
-        fun change(nodes: List<DossierNode>, current: List<DossierNode>, full: Boolean): List<DossierNode> {
-            val byId = current.associateBy { it.id }
-            return nodes.map { node ->
-                val now = byId[node.id] ?: return@map node
-                val byHand = full || now.full || node.kind == TERM || now.checked != old[node.id]
-                node.copy(checked = if (byHand) now.checked else node.checked, full = now.full, children = change(node.children, now.children, full || now.full))
-            } + current.filter { it.kind == MISSING }
+        val before = outline.parts
+        val now = preset(before.chosen())
+        val old = checks(now)
+        val next = preset(before.chosen(), preset)
+        val new = checks(next)
+        val complete = before.none { it.hasMissing() }
+        val parts = before.map {
+            it.updateNotFull { node ->
+                when {
+                    node.kind == MISSING -> node.copy(stale = true)
+                    node.new || node.kind == TERM || node.kind == USE_CASE -> node
+                    node.byHand || complete && node.checked != old[node.id] -> node.copy(byHand = true)
+                    else -> node.copy(checked = new[node.id] == true)
+                }
+            }
         }
-        val parts = change(preset(chosen(), preset), outline.parts, full = false)
-        return selected(parts.follow(outline.parts.elements(), preset)).copy(preset = preset)
+        val known = before.filter { !it.new && it.kind != MISSING }.map { it.id }
+        val ordered = selection.ordered || known != now.map { it.id }.filter { it in known }
+        val order = next.map { it.id }
+        val sorted = if (ordered) parts else parts.sortedBy { part -> order.indexOf(part.id).let { if (it < 0) order.size else it } }
+        return selected(sorted.follow(before.elements(), preset)).copy(preset = preset, ordered = ordered)
     }
 
-    private fun selected(parts: List<DossierNode>): DossierSelection = selection.copy(items = DossierOutline(parts, emptyList()).items())
+    private fun selected(parts: List<DossierNode>): DossierSelection = selection.copy(items = DossierOutline(parts, emptyList()).marked())
+
+    /** With the checks of the preset wherever nobody set one by hand. */
+    private fun List<DossierNode>.asPreset(): List<DossierNode> {
+        val checks = checks(preset(chosen()))
+        val parts = map {
+            it.updateNotFull { node -> if (node.byHand || node.new || node.kind == TERM || node.kind == USE_CASE || node.kind == MISSING) node else node.copy(checked = checks[node.id] == true) }
+        }
+        val elements = parts.elements()
+        return parts.map { part -> part.update { node -> if (node.kind != TERM || node.byHand || node.new) node else node.copy(checked = terms.getValue(node.id).isIn(elements)) } }
+    }
 
     /** The use cases that are checked. */
-    private fun chosen(): Set<String> = outline.parts.flatMap { it.children }.filter { it.kind == USE_CASE && it.checked }.map { it.id }.toSet()
+    private fun List<DossierNode>.chosen(): Set<String> = flatMap { it.children }.filter { it.kind == USE_CASE && it.checked }.map { it.id }.toSet()
 
     // ---- the preset --------------------------------------------------------------------------
 
@@ -167,12 +210,24 @@ internal class DossierOutlines(private val input: DossierInput) {
         flatMap { it.children }.filter { it.kind == BLUEPRINT && (it.checked || preset == DossierPreset.STAKEHOLDERS) }
             .flatMap { it.children }.filter { it.checked }.flatMap { it.children }.filter { it.checked && include(it) }.map { it.id }.toSet()
 
+    /**
+     * The saved [items] of the glossary by the ids of now: a word that the models have since then is the term of its element. It stays
+     * as it was, whatever that element is.
+     */
+    private fun nowInTheModels(items: List<DossierItem>): List<DossierItem> {
+        val ids = items.map { it.id }.toSet()
+        return items.mapNotNull { item ->
+            val term = if (item.id in terms) null else terms.values.firstOrNull { it.word == item.id }
+            if (term == null) item else item.copy(id = term.id, byHand = true).takeIf { term.id !in ids }
+        }
+    }
+
     /** The glossary for these parts: a term that was as its elements [before] is as they are now, and one that was not was set by hand. */
     private fun List<DossierNode>.follow(before: Set<String>, preset: DossierPreset = selection.preset): List<DossierNode> {
         val now = elements(preset)
         fun change(node: DossierNode): DossierNode {
             val term = terms[node.id].takeIf { node.kind == TERM } ?: return node.copy(children = node.children.map(::change))
-            return if (node.new || node.checked == term.isIn(before)) node.copy(checked = term.isIn(now)) else node
+            return if (!node.byHand && (node.new || node.checked == term.isIn(before))) node.copy(checked = term.isIn(now)) else node
         }
         return map { if (it.id == Ids.GLOSSARY) change(it) else it }
     }
@@ -189,21 +244,23 @@ internal class DossierOutlines(private val input: DossierInput) {
     private fun merge(nodes: List<DossierNode>, saved: List<DossierItem>, full: Boolean, shown: Boolean): List<DossierNode> {
         val byId = nodes.associateBy { it.id }
         val known = saved.distinctBy { it.id }
-        val kept = known.map { item ->
+        val kept = known.mapNotNull { item ->
             val node = byId[item.id]
             if (node == null) {
+                if (item.new) return@mapNotNull null
                 if (item.checked && shown) problems += DossierProblem(DossierSeverity.WARNING, DossierProblemKind.VANISHED, "it was in the dossier and no longer exists", item = item.id)
-                return@map missing(item)
+                return@mapNotNull missing(item)
             }
-            node.copy(checked = item.checked, full = item.full && node.kind == BLUEPRINT, children = merge(node.children, item.items, full || item.full, shown && item.checked))
+            if (item.stale) back = true
+            node.copy(checked = item.checked || full && item.stale, full = item.full && node.kind == BLUEPRINT, new = item.new, byHand = item.byHand, children = merge(node.children, item.items, full || item.full, shown && item.checked))
         }
         val ids = known.map { it.id }.toSet()
         // Inside a new flow or blueprint the checks of the preset stay: they wait for someone to check it.
-        return kept + nodes.filter { it.id !in ids }.map { node -> if (full) node.update { it.copy(checked = true, new = true) } else node.copy(checked = false, new = true) }
+        return kept + nodes.filter { it.id !in ids }.map { node -> if (full) node.update { it.copy(checked = true, new = true, byHand = true) } else node.copy(checked = false, new = true) }
     }
 
     private fun missing(item: DossierItem): DossierNode =
-        DossierNode(item.id, MISSING, item.id.substringAfterLast('/'), item.checked, full = item.full, children = item.items.map(::missing))
+        DossierNode(item.id, MISSING, item.id.substringAfterLast('/'), item.checked, full = item.full, children = item.items.map(::missing), byHand = item.byHand, stale = item.stale)
 
     private fun DossierNode.update(change: (DossierNode) -> DossierNode): DossierNode = change(this).let { it.copy(children = it.children.map { c -> c.update(change) }) }
 
@@ -213,17 +270,22 @@ internal class DossierOutlines(private val input: DossierInput) {
     private fun DossierNode.updateNotFull(change: (DossierNode) -> DossierNode): DossierNode =
         if (full) this else change(this).let { it.copy(children = it.children.map { c -> c.updateNotFull(change) }) }
 
+    private fun DossierNode.setByHand(value: Boolean): DossierNode = copy(checked = value, byHand = byHand || checked != value)
+
     /** Sets the node [id]; checking it also checks what is above it, and everything inside when nothing there is checked. */
     private fun DossierNode.check(id: String, value: Boolean): DossierNode {
         if (this.id == id) {
             val fill = value && children.isNotEmpty() && children.none { it.anyLeafChecked() }
-            return (if (fill) updateFound { it.copy(checked = true) } else this).copy(checked = value)
+            return (if (fill) updateFound { it.setByHand(true) } else this).update { it.copy(new = false) }.copy(checked = value, byHand = true)
         }
         val changed = children.map { it.check(id, value) }
-        return if (changed == children && children.none { it.contains(id) }) this else copy(checked = checked || value, children = changed)
+        if (children.none { it.contains(id) }) return this
+        return (if (value) setByHand(true).copy(new = false) else this).copy(children = changed)
     }
 
     private fun DossierNode.contains(id: String): Boolean = this.id == id || children.any { it.contains(id) }
+
+    private fun DossierNode.hasMissing(): Boolean = kind == MISSING || children.any { it.hasMissing() }
 
     private fun DossierNode.anyLeafChecked(): Boolean = if (children.isEmpty()) checked && kind != MISSING && !id.endsWith("#apis") else children.any { it.anyLeafChecked() }
 

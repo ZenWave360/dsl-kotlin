@@ -749,7 +749,7 @@ class DossierReviewTest {
         val outline = Json.encodeToJsonElement(DossierOutline.serializer(), docs.dossierOutline(input)).jsonObject
         fun items(nodes: JsonElement?): JsonElement = JsonArray(
             nodes?.jsonArray.orEmpty().map { it.jsonObject }.map { node ->
-                JsonObject(listOfNotNull("id" to node.getValue("id"), "checked" to node.getValue("checked"), node["full"]?.let { "full" to it }, "items" to items(node["children"])).toMap())
+                JsonObject(listOf("id", "checked", "full", "new", "byHand", "stale").mapNotNull { name -> node[name]?.let { name to it } }.toMap() + ("items" to items(node["children"])))
             },
         )
         val file = JsonObject(mapOf("version" to JsonPrimitive(1), "preset" to JsonPrimitive("architects"), "items" to items(outline["parts"])))
