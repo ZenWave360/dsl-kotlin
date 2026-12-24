@@ -111,7 +111,7 @@ internal object FlowsPage {
         append("Back to the [event flows](../$PATH).\n\n")
         append(anchors.toc())
         val content = FlowContent(r.content, anchors, context)
-        for (block in FlowContent.BLOCKS) append(block.render(content))
+        append(content.happyPath() + content.flowchart() + content.outcomes() + content.systems() + content.rules() + content.alternativePaths())
     }
 
     /** `PlaceOrderFlow` becomes `place-order-flow`. */

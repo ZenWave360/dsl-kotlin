@@ -174,16 +174,6 @@ internal class FlowContent(
     }
 
     companion object {
-        /** The blocks of a flow, in the order of its page. */
-        val BLOCKS: List<Block<FlowContent>> = listOf(
-            Block("happyPath", "Happy path") { it.happyPath() },
-            Block("flowchart", "Flowchart") { it.flowchart() },
-            Block("outcomes", "Outcomes") { it.outcomes() },
-            Block("systems", "Systems") { it.systems() },
-            Block("rules", "Rules") { it.rules() },
-            Block("alternativePaths", "Alternative paths") { it.alternativePaths() },
-        )
-
         /**
          * The Javadoc of the flow without its first words when they are the name of the flow ("Place Order Flow"), which the
          * heading already shows.

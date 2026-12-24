@@ -31,7 +31,6 @@ import io.zenwave360.language.zdl.view.ZdlTypeKind
  * use the unresolved ones). [modulePage] is the page of a module, relative to this page.
  *
  * [page] says how the text the user wrote (descriptions, names) is written; in a safe page it cannot add HTML, images or links.
- * [apis] is the `apis` block of the model, for [apis].
  */
 internal class ModuleContent(
     private val domain: ZdlDomain,
@@ -40,7 +39,6 @@ internal class ModuleContent(
     private val resolvedAdapters: (service: String, method: String) -> List<CommandAdapter>? = { _, _ -> null },
     private val modulePage: (moduleId: String) -> String? = { null },
     private val page: PageText = PageText.GENERATED,
-    private val apis: Map<String, Any?> = emptyMap(),
 ) {
 
     private fun inline(text: String?): String = page.heading(text)
@@ -62,35 +60,6 @@ internal class ModuleContent(
             append(ZdlArchitectureToMermaidTransformer.MODULE_LEGEND).append("\n\n")
         }
     }
-
-    /** `## APIs`: the APIs the model provides or uses. The generated folder has pages of its own for them. */
-    @Suppress("UNCHECKED_CAST")
-    fun apis(): String {
-        val rows = apis.mapNotNull { (key, raw) ->
-            val api = raw as? Map<String, Any?> ?: return@mapNotNull null
-            val name = (api["name"] as? String) ?: key
-            val type = api["type"] as? String ?: ""
-            val role = api["role"] as? String ?: ""
-            val location = api["uri"] as? String ?: ""
-            listOf(text(name), text(type), text(role), location(location))
-        }
-        if (rows.isEmpty()) return ""
-        return buildString {
-            append(anchors.heading(2, "APIs"))
-            append("The APIs this model provides or uses.\n\n")
-            append(Markdown.table(listOf("API", "Kind", "Role", "Location"), rows)).append('\n')
-        }
-    }
-
-    /** Only paths the preview host can follow are links, and in a dossier only absolute ones. Everything else remains escaped text. */
-    private fun location(uri: String): String {
-        val href = uri.takeIf { linkableLocation(it) && (page != PageText.DOSSIER || Markdown.absoluteLink(it)) }?.replace("(", "%28")?.replace(")", "%29")
-        return if (href == null) Markdown.safeLiteral(uri) else "[${Markdown.safeLiteral(uri)}]($href)"
-    }
-
-    private fun linkableLocation(uri: String): Boolean =
-        (uri.startsWith("http://", ignoreCase = true) || uri.startsWith("https://", ignoreCase = true) || !uri.contains(':') && !uri.startsWith('/')) &&
-            uri.matches(Regex("[-A-Za-z0-9._~:!$&'*+,;=@%/?#()]+"))
 
     /** `## Services`: one EventStorming diagram per service. */
     fun services(): String {
@@ -302,17 +271,4 @@ internal class ModuleContent(
         Markdown.table(listOf("Field", "Type", "Description"), domain.fieldsOf(type).map { f -> listOf(text(f.name), fieldType(f), javadoc(f.javadoc)) })
 
     private fun fieldType(f: ZdlField): String = (if (f.json) "@json " else "") + typeLink(f.type, f.isArray)
-
-    companion object {
-        /** The blocks of a ZDL that come from the document alone, in the order of its preview. */
-        val BLOCKS: List<Block<ModuleContent>> = listOf(
-            Block("apis", "APIs") { it.apis() },
-            Block("services", "Services") { it.services() },
-            Block("aggregates", "Aggregates") { it.aggregates() },
-            Block("rules", "Rules") { it.rules() },
-            Block("domainEvents", "Domain events") { it.domainEvents() },
-            Block("commands", "Commands") { it.commands() },
-            Block("glossary", "Glossary") { it.glossary() },
-        )
-    }
 }
