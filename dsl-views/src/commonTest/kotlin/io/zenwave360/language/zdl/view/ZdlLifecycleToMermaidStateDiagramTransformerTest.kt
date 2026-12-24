@@ -259,7 +259,7 @@ class ZdlLifecycleToMermaidStateDiagramTransformerTest {
         assertEquals(true, styled.contains("    OPEN --> [*]\n"), styled)
     }
 
-    /** spec:dsl-kotlin/command-outcomes#co-r11: edges labelled by outcome, an uncovered pair faulty, the outcome warnings listed. */
+    /** spec:dsl-kotlin/command-outcomes#co-r11: edges labelled by outcome, a pair left out not drawn, the outcome warnings listed. */
     @Test
     fun styledDiagramLabelsEdgesByOutcome() {
         val zdl = """
@@ -281,8 +281,10 @@ class ZdlLifecycleToMermaidStateDiagramTransformerTest {
         val styled = lifecycle.styledMermaid
         assertEquals(true, styled.contains("    AUTHORIZED --> VOIDED : voidPayment ✓\n"), styled)
         assertEquals(true, styled.contains("    AUTHORIZED --> VOID_FAILED : voidPayment ✗ VoidFailed\n"), styled)
-        assertEquals(true, styled.contains("    CAPTURE_FAILED --> VOID_FAILED : voidPayment ⚠\n"), styled)
+        // spec:dsl-kotlin/command-outcomes#co-r6: CAPTURE_FAILED has its outcome and so has VOID_FAILED: the pair is left out
+        assertEquals(false, styled.contains("CAPTURE_FAILED --> VOID_FAILED"), styled)
+        assertEquals(true, styled.contains("    CAPTURE_FAILED --> VOIDED : voidPayment ✓\n"), styled)
         assertEquals(true, styled.contains("    AUTHORIZED --> CAPTURE_FAILED : capture\n"), styled)
-        assertEquals(listOf("voidPayment: VOID_FAILED from CAPTURE_FAILED has no outcome."), lifecycle.problems.filter { it.check == "OUTCOME" }.map { it.message })
+        assertEquals(emptyList(), lifecycle.problems.map { it.message })
     }
 }
