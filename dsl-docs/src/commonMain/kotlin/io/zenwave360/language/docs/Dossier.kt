@@ -111,6 +111,9 @@ data class DossierItem(
 enum class DossierNodeKind {
     PART, USE_CASE, FLOW, BLUEPRINT, GROUP, BLOCK, COMMAND, AGGREGATE, EVENT, RULE, ADR, TERM,
 
+    /** An entity that no aggregate has. */
+    ENTITY,
+
     /** A saved element that the sources do not have now. It keeps its place and its check, for when its source is back. */
     MISSING,
 }

@@ -662,6 +662,42 @@ class DossierReviewTest {
         assertContains(page(" * Runs it."), "- last\n\n* Emitted by: ")
     }
 
+    @Test
+    fun anEntityInNoAggregateIsAnElement() {
+        val model = zdl(
+            "m.zdl",
+            """
+            @aggregate entity Order { line Line }
+            entity Line { a String }
+            /** On its own. */
+            entity Thing { a String part Part }
+            entity Part { b String }
+            rules (Thing) { ofThing "x" }
+            service T for (Thing) { save(Thing) Thing  touch(id)  find(id) Order }
+            """,
+        )
+        fun input(link: String) = architects(useCase("u.md", "[x](m.zdl#$link)"), model)
+        fun chosen(link: String) = nodes(input(link)).filter { it.checked && it.kind in setOf(DossierNodeKind.ENTITY, DossierNodeKind.AGGREGATE, DossierNodeKind.RULE) }.map { it.title }
+        assertEquals(listOf("Thing", "Part"), nodes(input("Thing")).filter { it.kind == DossierNodeKind.ENTITY }.map { it.title })
+        for (link in listOf("Thing", "Thing.a", "T.save", "T.touch")) assertEquals(listOf("Thing", "Thing.ofThing"), chosen(link), link)
+        assertEquals(listOf("Order"), chosen("T.find"))
+
+        val dossier = docs.dossier(input("Thing"))
+        // The validator wants the rules on an aggregate; the link is right.
+        assertEquals(listOf("m.zdl: line 7:15: Thing is not an aggregate"), messages(dossier))
+        assertContains(dossier.content, "- **Model:** [`Thing`](#entity-thing), in [m.zdl](#mzdl)")
+        assertContains(dossier.content, "Left out: `save`, `touch`, `find`, `Order`, `Part`.")
+        val thing = section(dossier.content, "#### Entity `Thing`")
+        assertContains(thing, "On its own.\n\n<details>\n<summary>Fields of Thing (2)</summary>")
+        assertContains(thing, "`Part`\n\n| Field |")
+        // With its own entry it is a link.
+        val both = docs.dossier(input("T").full("m.zdl", true)).content
+        assertContains(section(both, "#### Entity `Thing`"), "| `part` | [`Part`](#entity-part) |  |  |")
+        assertEquals(1, both.lines().count { it.startsWith("| `b` ") })
+        assertContains(section(both, "##### `save`"), "- Output: [`Thing`](#entity-thing)")
+        assertFalse(nodes(architects(alpha)).any { it.id.endsWith("#entities") })
+    }
+
     // ---- use cases, dos-r2 -------------------------------------------------------------------
 
     @Test

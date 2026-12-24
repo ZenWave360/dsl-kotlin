@@ -8,6 +8,7 @@ import io.zenwave360.language.docs.DossierNodeKind.AGGREGATE
 import io.zenwave360.language.docs.DossierNodeKind.BLOCK
 import io.zenwave360.language.docs.DossierNodeKind.BLUEPRINT
 import io.zenwave360.language.docs.DossierNodeKind.COMMAND
+import io.zenwave360.language.docs.DossierNodeKind.ENTITY
 import io.zenwave360.language.docs.DossierNodeKind.EVENT
 import io.zenwave360.language.docs.DossierNodeKind.FLOW
 import io.zenwave360.language.docs.DossierNodeKind.GROUP
@@ -179,9 +180,11 @@ internal class DossierOutlines(private val input: DossierInput) {
             val aggregates = context.aggregates.associateBy(context::aggregateId)
             val events = context.events.associateBy { context.eventId(it.name) }
             val rules = context.rules.associateBy(context::ruleId)
-            val children = listOf(
+            val entities = context.entities.associateBy { context.entityId(it.name) }
+            val children = listOfNotNull(
                 DossierNode("${context.id}#apis", BLOCK, "APIs", true),
                 group("aggregates", "Aggregates", inStory(aggregates.keys).map { node(it, AGGREGATE, aggregates.getValue(it).name) }),
+                if (entities.isEmpty()) null else group("entities", "Entities", inStory(entities.keys).map { node(it, ENTITY, entities.getValue(it).name) }),
                 group("commands", "Commands", inStory(commands.keys).map { id -> commands.getValue(id).let { node(id, COMMAND, "${it.owner}.${it.name}") } }),
                 group("events", "Events", inStory(events.keys).map { node(it, EVENT, events.getValue(it).name) }),
                 // The order of the rules is the one their author gave.

@@ -281,6 +281,10 @@ internal class DossierPage(private val input: DossierInput) {
                         val byId = context.aggregates.associateBy(context::aggregateId)
                         for (id in ids) append(guarded(anchors, id, listOf(""), 0) { aggregate(context, byId.getValue(id), id, it) })
                     }
+                    "entities" -> {
+                        val byId = context.entities.associateBy { context.entityId(it.name) }
+                        for (id in ids) append(guarded(anchors, id, listOf(""), 0) { entity(context, byId.getValue(id), id, it) })
+                    }
                     "commands" -> context.commands.associateBy(context::commandId).let { byId -> entries("Commands") { id, a -> command(context, byId.getValue(id), id, a) } }
                     "events" -> context.events.associateBy { context.eventId(it.name) }.let { byId -> entries("Events") { id, a -> event(context, byId.getValue(id), id, a) } }
                     "rules" -> {
@@ -298,7 +302,7 @@ internal class DossierPage(private val input: DossierInput) {
     /** One line with what the context has and the document does not (spec:flows/dossier#dos-r7). */
     private fun leftOut(context: Context, shown: Set<String>): String {
         val names = (context.commands.map { context.commandId(it) to context.name(it) } + context.aggregates.map { context.aggregateId(it) to it.name } +
-            context.events.map { context.eventId(it.name) to it.name }).filter { it.first !in shown }.map { page.code(it.second) }
+            context.entities.map { context.entityId(it.name) to it.name } + context.events.map { context.eventId(it.name) to it.name }).filter { it.first !in shown }.map { page.code(it.second) }
         val rules = context.rules.count { context.ruleId(it) !in shown }
         val all = names + if (rules == 0) emptyList() else listOf(if (rules == 1) "1 rule" else "$rules rules")
         return if (all.isEmpty()) "" else "Left out: ${all.joinToString(", ")}.\n\n"
@@ -318,6 +322,12 @@ internal class DossierPage(private val input: DossierInput) {
         aggregate.javadoc?.let { append(page.javadoc(it)).append("\n\n") }
         ZdlLifecycleToMermaidStateDiagramTransformer().transform(domain, aggregate)?.let { append(Markdown.mermaid(it.mermaid)).append('\n') }
         append(fields(context, "Fields of", aggregate.root, id, anchors))
+    }
+
+    private fun entity(context: Context, entity: ZdlType, id: String, anchors: Anchors): String = buildString {
+        append(anchors.heading(4, "Entity " + page.code(entity.name), id))
+        entity.javadoc?.let { append(page.javadoc(it)).append("\n\n") }
+        append(fields(context, "Fields of", entity.name, id, anchors))
     }
 
     /** What triggers a command, what it calls and emits, and its input and output folded (spec:flows/dossier#dos-r22). */
@@ -421,24 +431,24 @@ internal class DossierPage(private val input: DossierInput) {
 
     // ---- fields ------------------------------------------------------------------------------
 
-    /** The link to the aggregate whose root is [type], when the document has it. */
+    /** The link to the aggregate whose root is [type], or to the entity without one, when the document has it. */
     private fun aggregateLink(context: Context, type: String, anchors: Anchors): String? {
-        val aggregate = context.aggregates.firstOrNull { it.root == type } ?: return null
-        return context.aggregateId(aggregate).takeIf(anchors::has)?.let { anchors.link(it, page.code(type)) }
+        val aggregate = context.aggregates.firstOrNull { it.root == type } 
+        return (aggregate?.let(context::aggregateId) ?: context.entityId(type)).takeIf(anchors::has)?.let { anchors.link(it, page.code(type)) }
     }
 
     private fun fieldsOf(domain: ZdlDomain, type: String) = domain.fieldsOf(type) + domain.relationshipFieldsOf(type)
 
     /**
      * The types that the fields of [type] reach, each once and in order of appearance; the enums go last for an aggregate. An aggregate
-     * root is not one of them, and an entity that is [opened] in another entry is not followed.
+     * root, or an entity with its own entry, is not one of them, and an entity that is [opened] in another entry is not followed.
      */
-    private fun typesInside(context: Context, type: String): List<String> {
+    private fun typesInside(context: Context, type: String, anchors: Anchors): List<String> {
         val domain = context.domain
         val found = linkedSetOf<String>()
         fun visit(name: String) {
             for (t in fieldsOf(domain, name).map { it.type }) {
-                if (t != type && domain.kindOf(t) != null && t !in domain.aggregateRoots && found.add(t) && "${context.id}#$t" !in opened) visit(t)
+                if (t != type && domain.kindOf(t) != null && t !in domain.aggregateRoots && !anchors.has(context.entityId(t)) && found.add(t) && "${context.id}#$t" !in opened) visit(t)
             }
         }
         visit(type)
@@ -453,7 +463,7 @@ internal class DossierPage(private val input: DossierInput) {
         val domain = context.domain
         val own = fieldTable(context, type, anchors)
         if (own.isEmpty()) return ""
-        val (elsewhere, inside) = typesInside(context, type).partition { "${context.id}#$it" in opened }
+        val (elsewhere, inside) = typesInside(context, type, anchors).partition { "${context.id}#$it" in opened }
         (inside + type).filter { domain.kindOf(it) == ZdlTypeKind.ENTITY }.forEach { opened["${context.id}#$it"] = entry }
         return buildString {
             val count = if (domain.kindOf(type) == ZdlTypeKind.ENUM) domain.enumValues(type).size else fieldsOf(domain, type).size

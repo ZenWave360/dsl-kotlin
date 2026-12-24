@@ -34,6 +34,12 @@ internal class Context(val source: DocsSource) {
     val commands: List<ZdlCommand> = domain.services.flatMap { it.methods } + domain.aggregates.flatMap { it.commands }
     private val repeated: Set<String> = commands.groupBy { it.name }.filterValues { it.size > 1 }.keys
     val aggregates: List<ZdlAggregate> = domain.aggregates.filter { domain.kindOf(it.root) == ZdlTypeKind.ENTITY }
+
+    /** The entities that no aggregate reaches. */
+    val entities: List<ZdlType> = domain.aggregates.flatMap { a -> domain.reachableFrom(a.root).entities + a.root }.toSet().let { inside ->
+        domain.types.values.filter { it.kind == ZdlTypeKind.ENTITY && !it.embedded && it.name !in inside }
+    }
+    private val entityNames: Set<String> = entities.map { it.name }.toSet()
     val events: List<ZdlType> = domain.events
     val rules: List<ZdlRule> = domain.rules
 
@@ -52,33 +58,46 @@ internal class Context(val source: DocsSource) {
      */
     private fun aggregatesOf(c: ZdlCommand): List<ZdlAggregate> {
         val service = domain.services.firstOrNull { it.name == c.owner } ?: return domain.aggregates.filter { it.name == c.owner }
-        val names = listOfNotNull(c.returnType, c.parameter, ZdlStateMachines.targetEntity(document.model, service.aggregates, method(c))) + c.errors
-        return domain.aggregates.filter { it.name in names || it.root in names }.ifEmpty { domain.aggregatesOf(service) }
+        val names = typesOf(c) + listOfNotNull(ZdlStateMachines.targetEntity(document.model, service.aggregates, method(c)))
+        return domain.aggregates.filter { it.name in names || it.root in names }.ifEmpty { if (names.any { it in entityNames }) emptyList() else domain.aggregatesOf(service) }
     }
+
+    /** As [aggregatesOf], the entities without an aggregate that a command touches. */
+    private fun entitiesOf(c: ZdlCommand): List<String> {
+        val touched = typesOf(c).filter { it in entityNames }.distinct()
+        val service = domain.services.firstOrNull { it.name == c.owner }
+        if (touched.isNotEmpty() || service == null) return touched
+        return if (aggregatesOf(c) == domain.aggregatesOf(service)) service.aggregates.filter { it in entityNames } else emptyList()
+    }
+
+    private fun typesOf(c: ZdlCommand): List<String> = listOfNotNull(c.returnType, c.parameter) + c.errors
 
     fun commandId(c: ZdlCommand) = "$id#commands.${c.owner}.${c.name}"
     fun aggregateId(a: ZdlAggregate) = "$id#aggregates.${a.name}"
+    fun entityId(entity: String) = "$id#entities.$entity"
     fun eventId(event: String) = "$id#events.$event"
     fun ruleId(r: ZdlRule) = "$id#rules.${ruleKey(r.aggregate, r.name)}"
 
-    val allIds: List<String> by lazy { commands.map(::commandId) + aggregates.map(::aggregateId) + events.map { eventId(it.name) } + rules.map(::ruleId) }
+    val allIds: List<String> by lazy { commands.map(::commandId) + aggregates.map(::aggregateId) + entities.map { entityId(it.name) } + events.map { eventId(it.name) } + rules.map(::ruleId) }
 
     /** What a command brings: itself, the aggregates it touches, the events it emits and the rules on them. */
     fun reach(command: ZdlCommand): List<String> {
         val names = rules.map { it.aggregate to it.name }
         val applied = command.rules.mapNotNull { resolveRuleRef(it, names) }.toSet()
         val events = command.eventNames.filter { domain.kindOf(it) == ZdlTypeKind.EVENT }.map(::eventId)
-        return listOf(commandId(command)) + events + aggregatesOf(command).flatMap(::reach) +
+        return listOf(commandId(command)) + events + aggregatesOf(command).flatMap(::reach) + entitiesOf(command).flatMap(::reachEntity) +
             rules.filter { it.aggregate == null || ruleKey(it.aggregate, it.name) in applied }.map(::ruleId)
     }
 
     fun reach(aggregate: ZdlAggregate): List<String> =
         listOf(aggregateId(aggregate)) + rules.filter { it.aggregate == aggregate.name || it.aggregate == aggregate.root }.map(::ruleId)
 
+    private fun reachEntity(entity: String): List<String> = listOf(entityId(entity)) + rules.filter { it.aggregate == entity }.map(::ruleId)
+
     /** The elements with a [name], and the types with it, which are no element of the outline. */
     fun named(name: String): List<String> =
         aggregates.filter { it.name == name || it.root == name }.map(::aggregateId) + events.filter { it.name == name }.map { eventId(name) } +
-            commands.filter { it.name == name }.map(::commandId) + listOfNotNull(domain.types[name]?.let { "$id#types.$name" })
+            commands.filter { it.name == name }.map(::commandId) + listOfNotNull(domain.types[name]?.let { if (name in entityNames) entityId(name) else "$id#types.$name" })
 
     /** What a short name (spec:flows/dossier#dos-r3) names, one entry per element that has it. */
     fun find(name: String): List<List<String>> {
@@ -93,7 +112,7 @@ internal class Context(val source: DocsSource) {
                 ZdlTypeKind.EVENT -> found += listOf(eventId(owner))
                 ZdlTypeKind.ENTITY -> {
                     val roots = aggregates.filter { it.root == owner }.ifEmpty { aggregates.filter { owner in domain.reachableFrom(it.root).entities } }
-                    if (roots.isNotEmpty()) found += roots.flatMap(::reach)
+                    if (roots.isNotEmpty()) found += roots.flatMap(::reach) else if (owner in entityNames) found += reachEntity(owner)
                 }
                 else -> {}
             }
