@@ -455,6 +455,47 @@ class DossierChangesTest {
     }
 
     @Test
+    fun aFileWithoutABaseIsNotCompared() {
+        val other = listOf("../api/a.zdl", "../api/b.zdl").map { DocsSource(SourceKind.ZDL, it, "event E { a String }") }
+        val all = listOf(md, zfl, zdl) + other
+        fun told(input: DossierInput): Pair<List<String>, List<String>> {
+            val dossier = docs.dossier(input)
+            assertLinks(dossier.content)
+            val warnings = dossier.problems.filter { "v1" in it.message }
+            assertTrue(warnings.all { it.severity == DossierSeverity.WARNING && it.kind == DossierProblemKind.SOURCE })
+            return section(dossier.content).withoutLinks() to warnings.map { it.message }
+        }
+        fun since(before: List<DocsSource>, missing: List<String>, now: List<DocsSource> = all) = DossierInput(now, DossierSelection(DossierPreset.ARCHITECTS), since = DossierSince("v1", before, missing))
+
+        // A whole repository without the tag.
+        val paths = other.map { it.path }
+        val repository = since(listOf(md, zfl, zdl), paths)
+        assertEquals(
+            listOf("No changes in the other files.", "Not compared, there is no `v1` for: `../api/` (2 files).") to listOf("there is no v1, so the changes are not known, for: ../api/ (2 files)"),
+            told(repository),
+        )
+        assertTrue(nodes(docs.dossierOutline(repository)).all { it.change == null })
+        // Only a part of the folder, beside a change, and what is not a file of the dossier is not told.
+        val changed = listOf(md, zfl, zdl.copy(content = shop.with("At most ten", "At most five")), other[1])
+        assertEquals(
+            listOf("**Rules**", "- Changed: `limit`, in Shop - Orders (text)", "Not compared, there is no `v1` for: `../api/a.zdl`."),
+            told(since(changed, listOf("../api/./a.zdl", "../api/none.zdl"))).first,
+        )
+        // In both, also when it is gone now: nothing is told of it.
+        val both = other.map { it.copy(content = "event F { a String }") }
+        assertEquals(told(repository), told(since(listOf(md, zfl, zdl) + both, paths)))
+        assertEquals(told(repository), told(since(listOf(md, zfl, zdl) + both, paths, now = listOf(md, zfl, zdl))))
+        // Without any base there is nothing to say of the others.
+        assertEquals(listOf("Not compared, there is no `v1` for: `buy.md`, `buy.zfl`, `orders.zdl`, `../api/` (2 files)."), told(since(emptyList(), all.map { it.path })).first)
+        // It goes to JSON, and is not there when it is empty.
+        assertEquals(repository, Json.decodeFromString(DossierInput.serializer(), Json.encodeToString(DossierInput.serializer(), repository)))
+        assertFalse("missing" in Json.encodeToString(DossierInput.serializer(), input(all, all)))
+        // A file that cannot be read is not one of the others either.
+        val broken = docs.dossier(input(listOf(zdl), listOf(zdl.copy(content = shop.take(400))))).content
+        assertEquals(listOf("Not compared, one of the two versions cannot be read: `orders.zdl`."), section(broken))
+    }
+
+    @Test
     fun noCutOfTheBaseBreaksTheDocument() {
         val sources = listOf(md, zfl, zdl)
         for (source in sources) for (length in 0..source.content.length step 41) {

@@ -136,9 +136,15 @@ internal class DossierPage(private val input: DossierInput, private val outlines
                 if (group.isNotEmpty()) append("**").append(title).append("**\n\n").append(group.joinToString("") { line(it) }).append('\n')
             }
             val files = changes.notCompared.joinToString(", ") { page.code(it) }
-            if (changes.all.isEmpty()) append(if (files.isEmpty()) "No changes in the use cases, the flows and the models.\n\n" else "No changes in the other files.\n\n")
+            val whole = changes.notCompared.isEmpty() && changes.missing.isEmpty()
+            if (changes.all.isEmpty() && whole) append("No changes in the use cases, the flows and the models.\n\n")
+            else if (changes.all.isEmpty() && changes.compared) append("No changes in the other files.\n\n")
             // Not a warning for who makes the document: who approves it must not take silence for no change.
             if (files.isNotEmpty()) append("Not compared, one of the two versions cannot be read: ").append(files).append(".\n\n")
+            if (changes.missing.isNotEmpty()) {
+                append("Not compared, there is no ").append(if (changes.label.isBlank()) "older version" else label(changes.label)).append(" for: ")
+                append(changes.missing.joinToString(", ") { page.code(it.path) + if (it.files > 1) " (${it.files} files)" else "" }).append(".\n\n")
+            }
         }
     }
 

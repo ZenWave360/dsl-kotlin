@@ -41,30 +41,43 @@ internal class Change(val element: Element, val change: DossierChange, val diffe
 
 /**
  * What is different from the version [label] of the sources, by element (spec:flows/dossier#dos-r14, dos-r15). The files whose text is
- * the same are not read again. [notCompared] are the ones that one of the versions cannot read: nothing is known of their elements.
+ * the same are not read again. [notCompared] are the ones that one of the versions cannot read, and [missing] the ones without that
+ * version, or their folder: nothing is known of their elements. [compared] says whether there is any other file.
  */
-internal class Changes(val label: String, val all: List<Change>, val notCompared: List<String>) {
+internal class Changes(val label: String, val all: List<Change>, val notCompared: List<String>, val missing: List<Missing>, val compared: Boolean) {
     private val byId = all.filter { it.change != DossierChange.REMOVED }.associateBy { it.element.id }
+
+    /** A file, or a folder with its number of [files] when all the ones in it are missing. */
+    class Missing(val path: String, val files: Int = 1)
 
     operator fun get(id: String): Change? = byId[id]
 
     companion object {
         private val KINDS = setOf(SourceKind.USE_CASE, SourceKind.ZFL, SourceKind.ZDL)
 
-        /** [now] are the present sources, that [model] has read. [warn] takes the path of a file and what is wrong in it. */
-        fun of(model: DossierModel, now: List<DocsSource>, since: DossierSince, warn: (String, String) -> Unit): Changes {
+        /** [now] are the present sources, that [model] has read. [warn] takes the path of a file, if it is only one, and what is wrong in it. */
+        fun of(model: DossierModel, now: List<DocsSource>, since: DossierSince, warn: (String?, String) -> Unit): Changes {
             val before = since.sources.map { it.copy(path = model.paths.of(it.path)) }.filter { it.kind in KINDS }.distinctBy { it.path }.associateBy { it.path }
             val after = now.filter { it.kind in KINDS }.associateBy { it.path }
             val changes = mutableListOf<Change>()
             val notCompared = mutableListOf<String>()
-            for (path in (after.keys + before.keys).filter { path -> before[path].let { it == null || it.content != after[path]?.content || it.kind != after[path]?.kind } }) {
+            val files = after.keys + before.keys
+            val missing = since.missing.map { model.paths.of(it) }.toSet().let { given -> files.filter { it in given } }
+            for (path in (files - missing.toSet()).filter { path -> before[path].let { it == null || it.content != after[path]?.content || it.kind != after[path]?.kind } }) {
                 val old = before[path]?.let { read(it, model.paths) } ?: Version(emptyList())
                 val new = if (path in after) present(model, after.getValue(path)) else Version(emptyList())
                 if (old.failure != null) warn(path, "it cannot be read as it was in ${since.label}, so its changes are not known: ${old.failure}")
                 else if (new.failure != null) warn(path, "it cannot be read, so its changes since ${since.label} are not known: ${new.failure}")
                 if (old.failure == null && new.failure == null) changes += compare(old.elements, new.elements) else notCompared += path
             }
-            return Changes(since.label, changes, notCompared)
+            val places = places(missing, files)
+            if (places.isNotEmpty()) warn(null, "there is no ${since.label}, so the changes are not known, for: " + places.joinToString(", ") { it.path + if (it.files > 1) " (${it.files} files)" else "" })
+            return Changes(since.label, changes, notCompared, places, compared = files.size > missing.size + notCompared.size)
+        }
+
+        private fun places(missing: List<String>, files: Set<String>): List<Missing> = missing.groupBy { it.substringBeforeLast('/', "") }.flatMap { (folder, paths) ->
+            val whole = folder.isNotEmpty() && paths.size > 1 && files.count { it.substringBeforeLast('/', "") == folder } == paths.size
+            if (whole) listOf(Missing("$folder/", paths.size)) else paths.map { Missing(it) }
         }
 
         private class Version(val elements: List<Element>, val failure: String? = null)

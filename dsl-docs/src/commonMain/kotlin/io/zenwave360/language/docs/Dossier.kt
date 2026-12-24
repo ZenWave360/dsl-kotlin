@@ -33,10 +33,11 @@ data class DossierVersion(
 /**
  * An older version of the sources, to tell what changed since then (spec:flows/dossier#dos-r14). [label] is the tag or the commit, and
  * is printed as written. [sources] have the same paths as the present ones: a file that did not exist then is not here, and one deleted
- * since then is only here. Of them only the use cases, the flows and the models are read.
+ * since then is only here. Of them only the use cases, the flows and the models are read. [missing] are the paths of the files whose
+ * older version is not known, as when their repository has no such tag: they are not compared, even when [sources] has them.
  */
 @Serializable
-data class DossierSince(val label: String, val sources: List<DocsSource>)
+data class DossierSince(val label: String, val sources: List<DocsSource>, val missing: List<String> = emptyList())
 
 /**
  * Everything a dossier needs: nothing is read from the filesystem or git.
@@ -191,7 +192,7 @@ enum class DossierProblemKind {
     /** A source, or an element of it, cannot be read or written at all. */
     UNREADABLE,
 
-    /** The same path twice, or a kind of file a dossier does not read. */
+    /** The same path twice, a kind of file a dossier does not read, or files without the version to compare with. */
     SOURCE,
 
     /** What the form of a use case lacks. */

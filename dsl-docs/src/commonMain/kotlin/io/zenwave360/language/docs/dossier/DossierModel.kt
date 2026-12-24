@@ -269,10 +269,10 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
         }
         unique.filter { it.kind !in KINDS }.forEach { problem(DossierProblemKind.SOURCE, it.path, "a dossier does not read ${it.kind} files") }
         reach = useCases.associate { useCase -> useCase.source.path to useCase.links.flatMap { ids(useCase, it) }.toSet() }
-        changes = since?.let { Changes.of(this, unique, it) { path, message -> problem(DossierProblemKind.UNREADABLE, path, message) } }
+        changes = since?.let { Changes.of(this, unique, it) { path, message -> problem(if (path == null) DossierProblemKind.SOURCE else DossierProblemKind.UNREADABLE, path, message) } }
     }
 
-    private fun problem(kind: DossierProblemKind, source: String, message: String, severity: DossierSeverity = DossierSeverity.WARNING) {
+    private fun problem(kind: DossierProblemKind, source: String?, message: String, severity: DossierSeverity = DossierSeverity.WARNING) {
         // Two flows of a file have the same problems of the file.
         val found = DossierProblem(severity, kind, message, source)
         if (found !in problems) problems += found
