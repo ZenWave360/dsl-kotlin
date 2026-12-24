@@ -39,6 +39,9 @@ internal class FlowDocument(val source: DocsSource, index: Int = 0, later: Boole
 
     val syntaxProblems: List<String> = ZflParser().parse(source.content).syntaxProblems.map { problemText(it) }
 
+    /** The file as the parser gives it. */
+    val model: Map<String, Any?>
+
     /** All the flows of the file. */
     val flows: List<ZflFlow>
     val rendered: Rendered?
@@ -48,8 +51,11 @@ internal class FlowDocument(val source: DocsSource, index: Int = 0, later: Boole
         var result: Rendered? = null
         var reason: String? = null
         var found = emptyList<ZflFlow>()
+        var parsed: Map<String, Any?> = emptyMap()
         try {
-            val all = ZflSemanticAnalyzer().analyze(ZflParser().parseModel(source.content))
+            val file = ZflParser().parseModel(source.content)
+            parsed = file
+            val all = ZflSemanticAnalyzer().analyze(file)
             found = all.flows
             val semantic = all.copy(flows = all.flows.drop(index).take(1))
             val flow = semantic.flows.firstOrNull()
@@ -62,6 +68,7 @@ internal class FlowDocument(val source: DocsSource, index: Int = 0, later: Boole
         } catch (e: Exception) {
             reason = "cannot render the flow: ${e.message?.lineSequence()?.firstOrNull() ?: e::class.simpleName}"
         }
+        model = parsed
         flows = found
         rendered = result
         failure = reason

@@ -41,8 +41,7 @@ internal object Ids {
 }
 
 /** The outline of a dossier: the tree of the preset, with the saved selection on top (spec:flows/dossier#dos-r6 to dos-r8, dos-r18). */
-internal class DossierOutlines(private val input: DossierInput) {
-    val model = DossierModel(input.sources)
+internal class DossierOutlines(private val input: DossierInput, val model: DossierModel = DossierModel(input.sources, input.base)) {
     private val selection = input.selection
     private val problems = mutableListOf<DossierProblem>()
     private val usedBy: Map<String, List<String>> =

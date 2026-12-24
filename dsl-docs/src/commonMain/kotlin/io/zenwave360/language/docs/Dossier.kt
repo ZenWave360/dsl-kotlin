@@ -36,7 +36,9 @@ data class DossierVersion(
  * [sources] are the use cases, flows, models, ADRs and `GLOSSARY.md`, in the order to offer them. Their paths are relative to one
  * folder, also the ones of other repositories, because the links between them are resolved from these paths. They are also the ids of
  * the elements in a saved selection, so that folder must be the same every time a dossier file is opened: fix one per file, such as
- * its own folder, whatever the workspace is. [title] defaults to what the titles of the models share. [date] is printed only when given, so the output never depends on the clock.
+ * its own folder, whatever the workspace is. They are as on disk, not encoded, or the address of a file that is not there, such as
+ * `https://…`. [base] is where that folder is, as a path from the root of the disk or of the workspace: with it a link that leaves the
+ * folder and comes back, `../flows/buy.zfl` inside `flows`, finds `buy.zfl`. [title] defaults to what the titles of the models share. [date] is printed only when given, so the output never depends on the clock.
  */
 @Serializable
 data class DossierInput(
@@ -45,6 +47,31 @@ data class DossierInput(
     val title: String? = null,
     val date: String? = null,
     val versions: List<DossierVersion> = emptyList(),
+    val base: String? = null,
+)
+
+/** One change of a selection, what [DslDocs.dossierCheck], [DslDocs.dossierFull] and [DslDocs.dossierPreset] do. */
+@Serializable
+sealed interface DossierAction {
+    @Serializable
+    @SerialName("check")
+    data class Check(val id: String, val checked: Boolean) : DossierAction
+
+    @Serializable
+    @SerialName("full")
+    data class Full(val id: String, val full: Boolean) : DossierAction
+
+    @Serializable
+    @SerialName("preset")
+    data class Preset(val preset: DossierPreset) : DossierAction
+}
+
+/** What [DslDocs.dossierRequest] gives: the [selection] after the action, its [outline] and, when asked for, the [document]. */
+@Serializable
+data class DossierResult(
+    val selection: DossierSelection,
+    val outline: DossierOutline,
+    val document: Dossier? = null,
 )
 
 /**

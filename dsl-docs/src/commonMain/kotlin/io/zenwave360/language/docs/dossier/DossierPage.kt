@@ -29,8 +29,7 @@ import io.zenwave360.language.zfl.semantic.ZflEndVariant
  * The document of what an outline has checked: `#` the dossier, `##` a part or a flow, `###` a use case, a block or a context,
  * `####` an aggregate or a group and `#####` a command or an event. Anchors are keyed by the ids of the outline.
  */
-internal class DossierPage(private val input: DossierInput) {
-    private val outlines = DossierOutlines(input)
+internal class DossierPage(private val input: DossierInput, private val outlines: DossierOutlines = DossierOutlines(input)) {
     private val model = outlines.model
     private val parts = shown(outlines.outline.parts)
     private val architects = input.selection.preset == DossierPreset.ARCHITECTS
@@ -39,6 +38,9 @@ internal class DossierPage(private val input: DossierInput) {
 
     /** Per context, the entities whose fields the document already has, with the entry where they are: each thing is written once. */
     private val opened = mutableMapOf<String, String>()
+
+    /** The diagrams of the aggregates and events, by their id: both passes have the same. */
+    private val diagrams = mutableMapOf<String, String>()
 
     fun render(): Dossier {
         // First pass collects the headings and the problems, second pass links to the headings.
@@ -320,9 +322,11 @@ internal class DossierPage(private val input: DossierInput) {
         val domain = context.domain
         append(anchors.heading(4, "Aggregate " + page.code(aggregate.name), id))
         aggregate.javadoc?.let { append(page.javadoc(it)).append("\n\n") }
-        ZdlLifecycleToMermaidStateDiagramTransformer().transform(domain, aggregate)?.let { append(Markdown.mermaid(it.mermaid)).append('\n') }
+        append(diagram(id) { ZdlLifecycleToMermaidStateDiagramTransformer().transform(domain, aggregate)?.mermaid })
         append(fields(context, "Fields of", aggregate.root, id, anchors))
     }
+
+    private fun diagram(id: String, make: () -> String?): String = diagrams.getOrPut(id) { make()?.let { Markdown.mermaid(it) + "\n" }.orEmpty() }
 
     private fun entity(context: Context, entity: ZdlType, id: String, anchors: Anchors): String = buildString {
         append(anchors.heading(4, "Entity " + page.code(entity.name), id))
@@ -414,7 +418,7 @@ internal class DossierPage(private val input: DossierInput) {
                 event.javadoc,
             ),
         )
-        ZdlEventToMermaidClassDiagramTransformer().transform(context.domain, event.name)?.let { append(Markdown.mermaid(it)).append('\n') }
+        append(diagram(id) { ZdlEventToMermaidClassDiagramTransformer().transform(context.domain, event.name) })
         append(fields(context, "Fields of", event.name, id, anchors))
     }
 
@@ -422,7 +426,7 @@ internal class DossierPage(private val input: DossierInput) {
     private fun client(context: Context, zdl: String?): Context? {
         if (zdl == null) return context
         val uri = context.document.apis[zdl].asMap()["uri"] as? String ?: return null
-        return model.contexts.firstOrNull { it.id == resolvePath(context.id, uri) }
+        return model.contexts.firstOrNull { it.id == model.paths.resolve(context.id, uri) }
     }
 
     /** The `@calls(zdl: X, command: Service.method)` of a command. */

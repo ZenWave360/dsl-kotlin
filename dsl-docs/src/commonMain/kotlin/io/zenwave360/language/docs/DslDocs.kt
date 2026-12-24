@@ -152,6 +152,24 @@ class DslDocs {
      */
     fun dossier(input: DossierInput): Dossier = DossierPage(normalize(input)).render()
 
+    /**
+     * Experimental. What a screen needs after one [action], or none: the selection, its outline and, unless [document] is false, the
+     * Markdown. The same as the operations above, one after the other, but it reads the models only once (spec:flows/dossier#dos-r24).
+     */
+    fun dossierRequest(input: DossierInput, action: DossierAction? = null, document: Boolean = true): DossierResult {
+        val given = normalize(input)
+        val before = DossierOutlines(given)
+        val selection = when (action) {
+            null -> given.selection
+            is DossierAction.Check -> before.check(action.id, action.checked)
+            is DossierAction.Full -> before.full(action.id, action.full)
+            is DossierAction.Preset -> before.withPreset(action.preset)
+        }
+        val now = given.copy(selection = selection)
+        val after = if (action == null) before else DossierOutlines(now, before.model)
+        return DossierResult(selection, after.outline, if (document) DossierPage(now, after).render() else null)
+    }
+
     private fun normalize(input: DossierInput): DossierInput = input.copy(sources = input.sources.map { normalize(it) })
 
     private fun normalize(source: DocsSource): DocsSource = source.copy(content = normalize(source.content))

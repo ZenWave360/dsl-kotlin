@@ -6,7 +6,7 @@ import io.zenwave360.language.docs.DocsSource
 internal class ModelLink(val label: String, val path: String, val element: String?)
 
 /** A use case file (spec:flows/dossier#dos-r2). The texts are as written; [problems] say what the form lacks. */
-internal class UseCase(val source: DocsSource) {
+internal class UseCase(val source: DocsSource, paths: Paths) {
     val title: String
     val actor: String?
     val goal: String?
@@ -38,7 +38,7 @@ internal class UseCase(val source: DocsSource) {
         ends = fields["ends"].orEmpty().filter { it.isNotEmpty() }
         links = fields["model"].orEmpty().flatMap { text -> LINK.findAll(text).map { it.groupValues[1] to it.groupValues[2] } }
             .filterNot { (_, href) -> "://" in href }
-            .map { (label, href) -> ModelLink(label.trim('`'), resolvePath(source.path, href.substringBefore('#')), href.substringAfter('#', "").ifEmpty { null }) }
+            .map { (label, href) -> ModelLink(label.trim('`'), paths.resolve(source.path, href.substringBefore('#')), href.substringAfter('#', "").ifEmpty { null }) }
         problems = listOfNotNull(
             if (heading == null) "it has no title" else null,
             if (actor == null) "it has no actor" else null,
@@ -75,20 +75,6 @@ internal fun markdownText(text: String): List<String> {
 }
 
 private val FENCE = Regex("^ {0,3}(`{3,}|~{3,})")
-
-/** The path that [href], written in the file [from], names: both relative to the same folder, without `.` or inner `..`. */
-internal fun resolvePath(from: String, href: String): String {
-    val folder = from.replace('\\', '/').substringBeforeLast('/', "")
-    val result = mutableListOf<String>()
-    for (segment in (folder.split('/') + href.replace('\\', '/').replace("%20", " ").split('/'))) {
-        when {
-            segment.isEmpty() || segment == "." -> {}
-            segment == ".." && result.isNotEmpty() && result.last() != ".." -> result.removeAt(result.lastIndex)
-            else -> result += segment
-        }
-    }
-    return result.joinToString("/")
-}
 
 /** A row of `GLOSSARY.md` (`| Identifier | Term | Definition |`) under its `##` heading. */
 internal class GlossaryTerm(val identifier: String, val term: String, val definition: String, val group: String) {

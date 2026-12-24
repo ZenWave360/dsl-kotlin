@@ -19,7 +19,6 @@ import io.zenwave360.language.zdl.view.ZdlDomain
 import io.zenwave360.language.zdl.view.ZdlRule
 import io.zenwave360.language.zdl.view.ZdlType
 import io.zenwave360.language.zdl.view.ZdlTypeKind
-import io.zenwave360.language.zfl.ZflParser
 import io.zenwave360.language.zfl.semantic.ZflFlow
 import io.zenwave360.language.zfl.semantic.calls
 
@@ -133,13 +132,13 @@ internal class FlowCommand(val name: String, val system: String?, val context: C
  * A flow of a ZFL file, and the contexts of its systems. Its [id] has its name, `flows/buy.zfl#BuyFlow`, so it does not depend on the
  * other flows of the file; a file whose flows cannot be read is one flow with the id of the file.
  */
-internal class Flow(val document: FlowDocument, val id: String, contexts: List<Context>) {
+internal class Flow(val document: FlowDocument, val id: String, contexts: List<Context>, paths: Paths) {
     val source: DocsSource get() = document.source
     val flow: ZflFlow? = document.rendered?.flow
     val name: String get() = flow?.name ?: source.path
     val title: String get() = flow?.let { Names.flowTitle(it.name) } ?: source.path
 
-    /** The files that the `@zdl` of each system names. */
+    /** The files that the `@zdl` of each system names: the first that is there is the one. */
     val files: Map<String, List<String>>
 
     /** The context of each system: the file of its `@zdl`, or without one the only ZDL that has one of its services. */
@@ -154,17 +153,17 @@ internal class Flow(val document: FlowDocument, val id: String, contexts: List<C
     val commands: List<FlowCommand>
 
     init {
-        val raw = if (flow == null) emptyMap() else ZflParser().parseModel(source.content)["systems"].asMap()
+        val raw = if (flow == null) emptyMap() else document.model["systems"].asMap()
         // A system that only another flow of the file uses is not one of this one.
         val declared = document.rendered?.semantic?.systems.orEmpty().values.let { all ->
             val others = document.flows.filter { it.name != flow?.name }.flatMap { it.systemNames() } - flow?.systemNames().orEmpty()
             all.filter { it.name !in others }
         }
-        files = declared.associate { system -> system.name to strings(raw[system.name].asMap()["options"].asMap()["zdl"]).map { if ("://" in it) it else resolvePath(source.path, it) } }
+        files = declared.associate { system -> system.name to strings(raw[system.name].asMap()["options"].asMap()["zdl"]).map { paths.resolve(source.path, it) } }
         listed = raw.mapValues { (_, system) -> system.asMap()["services"].asMap().mapValues { (_, service) -> strings(service.asMap()["commands"]) } }
         systems = declared.associate { system ->
             val named = files.getValue(system.name)
-            system.name to if (named.isNotEmpty()) contexts.firstOrNull { it.id in named } else contexts.filter { c -> c.domain.services.any { it.name in system.services } }.singleOrNull()
+            system.name to if (named.isNotEmpty()) named.firstNotNullOfOrNull { path -> contexts.firstOrNull { it.id == path } } else contexts.filter { c -> c.domain.services.any { it.name in system.services } }.singleOrNull()
         }
         story = flow?.let { FlowStory(it, document.rendered!!.happy) }
         val others = flow?.commands.orEmpty().flatMap { c -> c.occurrences.ifEmpty { listOf(null) }.map { resolve(c.name, it?.system ?: c.system, (it?.service ?: c.service)?.substringAfterLast('.')) } }
@@ -192,14 +191,14 @@ internal class Flow(val document: FlowDocument, val id: String, contexts: List<C
 
     companion object {
         /** The flows of a file, in its order. */
-        fun all(source: DocsSource, contexts: List<Context>): List<Flow> {
+        fun all(source: DocsSource, contexts: List<Context>, paths: Paths): List<Flow> {
             val first = FlowDocument(source, later = true)
             val used = mutableMapOf<String, Int>()
             return (0 until maxOf(1, first.flows.size)).map { i ->
                 val id = first.flows.getOrNull(i)?.name?.takeIf { it.isNotBlank() }?.let { "${source.path}#$it" } ?: source.path
                 val times = (used[id] ?: 0) + 1
                 used[id] = times
-                Flow(if (i == 0) first else FlowDocument(source, i, later = true), if (times == 1) id else "$id~$times", contexts)
+                Flow(if (i == 0) first else FlowDocument(source, i, later = true), if (times == 1) id else "$id~$times", contexts, paths)
             }
         }
     }
@@ -220,15 +219,16 @@ internal class Flow(val document: FlowDocument, val id: String, contexts: List<C
 internal class Term(val id: String, val title: String, val elements: Set<String>, val written: GlossaryTerm?, /** Its id before the models had it. */ val word: String? = null)
 
 /** The sources of a dossier read once, with what each use case reaches. */
-internal class DossierModel(sources: List<DocsSource>) {
+internal class DossierModel(sources: List<DocsSource>, base: String? = null) {
+    val paths = Paths(base)
     val problems = mutableListOf<DossierProblem>()
-    private val unique = sources.map { it.copy(path = resolvePath("", it.path)) }.let { all ->
+    private val unique = sources.map { it.copy(path = paths.of(it.path)) }.let { all ->
         all.groupBy { it.path }.filter { it.value.size > 1 }.keys.forEach { problem(DossierProblemKind.SOURCE, it, "the file is given more than once, only the first one is read") }
         all.distinctBy { it.path }
     }
-    val useCases = read(SourceKind.USE_CASE, ::UseCase)
+    val useCases = read(SourceKind.USE_CASE) { UseCase(it, paths) }
     val contexts = read(SourceKind.ZDL, ::Context)
-    val flows = read(SourceKind.ZFL) { Flow.all(it, contexts) }.flatten()
+    val flows = read(SourceKind.ZFL) { Flow.all(it, contexts, paths) }.flatten()
     val adrs = of(SourceKind.ADR)
     val glossary = of(SourceKind.GLOSSARY).flatMap { source -> glossaryTerms(source.content).map { source to it } }
 
