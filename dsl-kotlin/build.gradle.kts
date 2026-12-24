@@ -147,7 +147,11 @@ kotlin {
                 implementation("org.eclipse.elk:org.eclipse.elk.alg.layered:0.10.0")
             }
         }
-        val jvmTest by getting
+        val jvmTest by getting {
+            dependencies {
+                implementation("org.antlr:antlr4-runtime:$antlrVersion")
+            }
+        }
         val jsMain by getting {
             dependencies {
                 implementation(npm("elkjs", "0.9.3"))
