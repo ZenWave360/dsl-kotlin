@@ -7,7 +7,7 @@ enum class ZdlTypeKind { ENTITY, ENUM, INPUT, OUTPUT, EVENT }
 
 /**
  * A type declared in the ZDL. [embedded] is true for inline nested types (`items Item[] { ... }`).
- * [channel] and [topic] come from `@asyncapi` and are only set on events.
+ * [channel], [topic] and [key] (the field that gives the message key) come from `@asyncapi` and are only set on events.
  */
 data class ZdlType(
     val name: String,
@@ -16,6 +16,7 @@ data class ZdlType(
     val embedded: Boolean,
     val channel: String? = null,
     val topic: String? = null,
+    val key: String? = null,
 )
 
 /**
@@ -200,7 +201,7 @@ class ZdlDomain(private val model: ZdlModel) {
                 all.getOrPut(name) {
                     ZdlType(
                         name, kind, d.text("javadoc"), options["embedded"] == true,
-                        asyncapi.text("channel"), asyncapi.text("topic"),
+                        asyncapi.text("channel"), asyncapi.text("topic"), asyncapi.text("key"),
                     )
                 }
             }

@@ -204,4 +204,24 @@ class ZdlDomainTest {
         assertEquals(listOf(CommandAdapter.Rest("POST", "/items")), d.services[1].methods[1].adapters)
         assertEquals(listOf(CommandAdapter.Rest("POST", "/u")), d.services[2].methods[0].adapters)
     }
+
+    /** spec:flows/dossier#dos-r21 */
+    @Test
+    fun anEventHasTheChannelTopicAndKeyOfItsAsyncApi() {
+        val domain = ZdlDomain(
+            ZdlParser().parseModel(
+                """
+                @asyncapi({ channel: "stock-unavailable", topic: "orders.stock-unavailable", key: orderId })
+                event StockUnavailable { orderId String }
+                @asyncapi({ channel: "order-created" })
+                event OrderCreated { orderId String }
+                """.trimIndent(),
+            ),
+        )
+
+        val event = domain.types.getValue("StockUnavailable")
+        assertEquals(listOf("stock-unavailable", "orders.stock-unavailable", "orderId"), listOf(event.channel, event.topic, event.key))
+        val other = domain.types.getValue("OrderCreated")
+        assertEquals(listOf("order-created", null, null), listOf(other.channel, other.topic, other.key))
+    }
 }
