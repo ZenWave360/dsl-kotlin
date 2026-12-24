@@ -19,11 +19,15 @@ class JsBrowserSmokeTest {
 
     @Test
     fun writesADossierFromAnInlineModel() {
-        val source = DocsSource(SourceKind.ZDL, "model.zdl", "entity Order { name String }")
-        val dossier = DslDocs().dossier(listOf(DossierEntry(source, listOf("glossary"))), "Orders")
+        val source = DocsSource(SourceKind.ZDL, "model.zdl", "@aggregate entity Order { name String }")
+        val input = DossierInput(listOf(source), title = "Orders", selection = DossierSelection(DossierPreset.ARCHITECTS))
+        val dossier = DslDocs().dossier(input)
 
         assertEquals(emptyList(), dossier.problems)
         assertTrue(dossier.content.startsWith("# Orders\n"))
-        assertTrue(dossier.content.contains("### Glossary"))
+        assertTrue(dossier.content.contains("#### Aggregate `Order`"))
+
+        val saved = DossierSelection.fromJson(DslDocs().dossierCheck(input, "model.zdl#aggregates.Order", false).toJson())
+        assertTrue(!DslDocs().dossier(input.copy(selection = saved)).content.contains("#### Aggregate `Order`"))
     }
 }
