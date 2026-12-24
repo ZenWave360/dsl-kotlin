@@ -35,7 +35,7 @@ class DossierTest {
     fun presetsMatchTheSnapshots() {
         for (preset in DossierPreset.entries) {
             val dossier = docs.dossier(arcadia(preset))
-            assertEquals(emptyList(), dossier.problems)
+            assertEquals(emptyList(), dossier.messages)
             assertLinks(dossier.content)
             val snapshot = "snapshots/dossier/arcadia-${preset.title.lowercase()}.md"
             if (updateSnapshot(snapshot, dossier.content)) continue
@@ -47,6 +47,8 @@ class DossierTest {
             assertEquals(expected, dossier.content, "the dossier differs from $snapshot")
         }
     }
+
+    private val Dossier.messages: List<String> get() = problems.map { "${it.item ?: it.source}: ${it.message}" }
 
     // ---- a small shop ------------------------------------------------------------------------
 
@@ -173,7 +175,7 @@ class DossierTest {
     @Test
     fun aUseCaseLinksToWhatImplementsItAndBack() {
         val dossier = docs.dossier(shop("[BuyFlow](../flows/buy.zfl#BuyFlow)", "[pay](../models/orders.zdl#OrdersService.payOrder)"))
-        assertEquals(emptyList(), dossier.problems)
+        assertEquals(emptyList(), dossier.messages)
         assertLinks(dossier.content)
         assertContains(section(dossier.content, "### Use 0"), "- **Model:** [Buy flow](#buy-flow). Contexts: [Orders](#orders), [Billing](#billing)")
         assertContains(section(dossier.content, "### Use 1"), "- **Model:** [`payOrder`](#payorder), in [Orders](#orders)")
@@ -210,7 +212,7 @@ class DossierTest {
                 "use-cases/u0.md: the link models/orders.zdl#Order.nope finds nothing",
                 "use-cases/u1.md: the link models/twice.zdl#Same finds 2 elements, all of them are taken",
             ),
-            dossier.problems,
+            dossier.messages,
         )
         assertFalse("finds" in dossier.content, "a warning is not written in the document")
         assertLinks(dossier.content)
@@ -222,7 +224,7 @@ class DossierTest {
         assertEquals(
             listOf("title", "goal", "ends", "link to a model").map { "use-cases/half.md: it has no $it" } +
                 "use-cases/half.md: it has text outside title, actor, goal, ends and model, which is not shown",
-            dossier.problems,
+            dossier.messages,
         )
         assertContains(dossier.content, "### half\n\n- **Actor:** Ann\n")
         assertFalse("Some text" in dossier.content)
@@ -236,7 +238,7 @@ class DossierTest {
                 DocsSource(SourceKind.ZDL, "orders-api/orders.zdl", orders),
             ),
         )
-        assertEquals(emptyList(), dossier.problems)
+        assertEquals(emptyList(), dossier.messages)
         assertContains(dossier.content, "[`payOrder`](#payorder)")
     }
 
@@ -390,7 +392,7 @@ class DossierTest {
         assertTrue(new.none { it.checked })
         val dossier = docs.dossier(now)
         // DraftSaved was not in the dossier, so nobody misses it.
-        assertEquals(listOf("$ordersPath#events.OrderCreated: it was in the dossier and no longer exists"), dossier.problems.filter { "no longer" in it })
+        assertEquals(listOf("$ordersPath#events.OrderCreated: it was in the dossier and no longer exists"), dossier.messages.filter { "no longer" in it })
         assertFalse("no longer" in dossier.content)
         assertTrue(nodes(now.copy(selection = saved.copy(items = docs.dossierOutline(now).items()))).none { it.new })
     }
@@ -530,7 +532,7 @@ class DossierTest {
             }
         }
         val cut = docs.dossier(architects(DocsSource(SourceKind.ZDL, "a.zdl", "@aggregate entity Order { id"), DocsSource(SourceKind.ZDL, "b.zdl", billing)))
-        assertTrue(cut.problems.any { it.startsWith("a.zdl: ") })
+        assertTrue(cut.messages.any { it.startsWith("a.zdl: ") })
         assertContains(cut.content, "##### `charge`")
         assertEquals("# Dossier\n\nStakeholders\n\nNothing is selected.\n", docs.dossier(DossierInput(emptyList())).content)
     }
@@ -552,6 +554,6 @@ class DossierTest {
         )
         assertLinks(dossier.content)
         assertContains(dossier.content, "Used by [Reservación única](#reservacin-nica), [Reservación única](#reservacin-nica-1).")
-        assertContains(dossier.content, "[Gestión](#gestin)")
+        assertContains(dossier.content, "[Gestión](#gestin-1)")
     }
 }

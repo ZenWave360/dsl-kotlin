@@ -108,15 +108,15 @@ sequenceDiagram
 | Starts at | Path | End |
 | --- | --- | --- |
 | [`startOrderCheckout`](#startordercheckout) | `StockUnavailable` → `sendStockUnavailableNotification` | `stockGone` |
-| [`authorizePayment`](#authorizepayment) | `PaymentFailed` → `retryPayment` → `PaymentRetried` → `reauthorizePayment` → `PaymentAuthorized` | back to `confirmOrder` |
 | [`authorizePayment`](#authorizepayment) | `PaymentDeclined` → `releaseStock` → `StockReleased` → `cancelOrder` → `OrderCancelled` → `sendOrderCancelledNotification` | `orderCancelled` |
+| [`authorizePayment`](#authorizepayment) | `PaymentFailed` → `retryPayment` → `PaymentRetried` → `reauthorizePayment` → `PaymentAuthorized` | back to `confirmOrder` |
 | [`confirmOrder`](#confirmorder) | `OrderConfirmationRejected` → `voidPayment` → `PaymentVoided` → `releaseStock` → `StockReleased` → `cancelOrder` → `OrderCancelled` → `sendOrderCancelledNotification` | `orderCancelled` |
 | [`scheduleFulfillment`](#schedulefulfillment) | `FulfillmentFailed` → `voidPayment` → `PaymentVoided` → `releaseStock` → `StockReleased` → `cancelOrder` → `OrderCancelled` → `sendOrderCancelledNotification` | `orderCancelled` |
 | [`capturePayment`](#capturepayment) | `PaymentCaptureFailed` → `voidPayment` → `PaymentVoided` → `releaseStock` → `StockReleased` → `cancelOrder` → `OrderCancelled` → `sendOrderCancelledNotification` | `orderCancelled` |
 | [`sendOrderConfirmation`](#sendorderconfirmation) | `NotificationDeliveryFailed` | `notificationFailed` |
 | [`retryPayment`](#retrypayment) | `PaymentRetryExhausted` → `releaseStock` → `StockReleased` → `cancelOrder` → `OrderCancelled` → `sendOrderCancelledNotification` | `orderCancelled` |
-| [`reauthorizePayment`](#reauthorizepayment) | `PaymentFailed` → `retryPayment` → `PaymentRetried` → `reauthorizePayment` → `PaymentAuthorized` | back to `confirmOrder` |
 | [`reauthorizePayment`](#reauthorizepayment) | `PaymentDeclined` → `releaseStock` → `StockReleased` → `cancelOrder` → `OrderCancelled` → `sendOrderCancelledNotification` | `orderCancelled` |
+| [`reauthorizePayment`](#reauthorizepayment) | `PaymentFailed` → `retryPayment` → `PaymentRetried` → `reauthorizePayment` → `PaymentAuthorized` | back to `confirmOrder` |
 | [`sendStockUnavailableNotification`](#sendstockunavailablenotification) | `NotificationDeliveryFailed` | `notificationFailed` |
 | [`voidPayment`](#voidpayment) | `PaymentVoidFailed` → `releaseStock` → `StockReleased` → `cancelOrder` → `OrderCancelled` → `sendOrderCancelledNotification` | `orderCancelled` |
 | [`expireReservation`](#expirereservation), 10 minutes after `OrderCreated` | `StockReleased` → `cancelOrder` → `OrderCancelled` → `sendOrderCancelledNotification` | `orderCancelled` |
@@ -817,6 +817,7 @@ Reservation timer, 10 minutes after OrderCreated. No-op, no event, when no line 
 is RESERVED. Releases them (RESERVATION_EXPIRED) only when payments answers NO_PAYMENT;
 on STARTED, payment owns the end and nothing happens.
 
+- Triggered by: timer `reservation-expired-event-v1`
 - Calls: [`PaymentsProcessingService.getPaymentStatus`](#getpaymentstatus), in [Payments Processing](#payments-processing)
 - Emits: [`StockReleased`](#stockreleased)
 - Output: [`StockReservation`](#aggregate-stockreservation) (list)
@@ -1105,7 +1106,7 @@ before attempt 2, 15 seconds before attempt 3. RETRY_EXHAUSTED at the limit.
 
 - Triggered by: event [`PaymentFailed`](#paymentfailed)
 - Emits: [`PaymentRetried`](#paymentretried) or [`PaymentRetryExhausted`](#paymentretryexhausted)
-- Output: [`Payment`](#aggregate-payment)
+- Output: [`Payment`](#aggregate-payment) (optional)
 
 <details>
 <summary>Input RetryPaymentInput (2)</summary>
@@ -1125,7 +1126,7 @@ The processor call times out after 30 seconds and becomes PaymentFailed.
 
 - Triggered by: event [`PaymentRetried`](#paymentretried)
 - Emits: [`PaymentAuthorized`](#paymentauthorized) or [`PaymentDeclined`](#paymentdeclined) or [`PaymentFailed`](#paymentfailed)
-- Output: [`Payment`](#aggregate-payment)
+- Output: [`Payment`](#aggregate-payment) (optional)
 
 <details>
 <summary>Input ReauthorizePaymentInput (2)</summary>
@@ -1145,7 +1146,7 @@ No-op, no event, when there is no Payment or it is not AUTHORIZED or CAPTURE_FAI
 
 - Triggered by: event [`OrderConfirmationRejected`](#orderconfirmationrejected), in [Orders Checkout](#orders-checkout), event [`FulfillmentFailed`](#fulfillmentfailed), in [Fulfillment Shipping](#fulfillment-shipping), event [`PaymentCaptureFailed`](#paymentcapturefailed)
 - Emits: [`PaymentVoided`](#paymentvoided) or [`PaymentVoidFailed`](#paymentvoidfailed)
-- Output: [`Payment`](#aggregate-payment)
+- Output: [`Payment`](#aggregate-payment) (optional)
 
 <details>
 <summary>Input VoidPaymentInput (2)</summary>
@@ -1722,7 +1723,7 @@ Money moved: the warehouse may now prepare the parcel. Sets paymentCapturedAt; n
 no event. No-op when there is no Fulfillment, it is not SCHEDULED, or paymentCapturedAt is set.
 
 - Triggered by: event [`PaymentCaptured`](#paymentcaptured), in [Payments Processing](#payments-processing)
-- Output: [`Fulfillment`](#aggregate-fulfillment)
+- Output: [`Fulfillment`](#aggregate-fulfillment) (optional)
 
 <details>
 <summary>Input RecordPaymentCapturedInput (2)</summary>
@@ -1740,7 +1741,7 @@ No-op, no event, when there is no Fulfillment for orderId or it is FAILED or CAN
 
 - Triggered by: event [`OrderCancelled`](#ordercancelled), in [Orders Checkout](#orders-checkout)
 - Emits: [`FulfillmentCancelled`](#fulfillmentcancelled)
-- Output: [`Fulfillment`](#aggregate-fulfillment)
+- Output: [`Fulfillment`](#aggregate-fulfillment) (optional)
 
 <details>
 <summary>Input CancelFulfillmentInput (2)</summary>

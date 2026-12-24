@@ -116,7 +116,7 @@ class DslDocs {
     fun previewZw(text: String, catalogue: PluginCatalogue? = null): String = ZwPreviewPage.zw(normalize(text), catalogue)
 
     /**
-     * Experimental, as [dossierCheck], [dossierFull] and [dossier]: they may change without notice.
+     * Experimental, as [dossierCheck], [dossierFull], [dossierPreset] and [dossier]: they may change without notice.
      *
      * The tree of what a dossier can show, for a person to check and order: the selection of [input] over the present sources
      * (spec:flows/dossier#dos-r16). Without saved items it is the one of the preset.
@@ -134,6 +134,12 @@ class DslDocs {
      * (spec:flows/dossier#dos-r7).
      */
     fun dossierFull(input: DossierInput, id: String, full: Boolean): DossierSelection = DossierOutlines(normalize(input)).full(id, full)
+
+    /**
+     * Experimental. The selection with another [preset]: its order and its checks, with the same use cases, the same full blueprints
+     * and every element that was not as the preset of [input] has it, which someone set by hand (spec:flows/dossier#dos-r8).
+     */
+    fun dossierPreset(input: DossierInput, preset: DossierPreset): DossierSelection = DossierOutlines(normalize(input)).withPreset(preset)
 
     /**
      * Experimental. The Markdown document of what is checked in [dossierOutline]: use cases, flows, blueprints, ADRs and glossary,

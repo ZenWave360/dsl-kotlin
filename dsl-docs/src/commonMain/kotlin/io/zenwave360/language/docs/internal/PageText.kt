@@ -38,7 +38,4 @@ internal enum class PageText {
     /** Text that is a paragraph of its own, on one line. In a dossier it cannot start a heading, a quote or a fence. */
     fun paragraph(text: String): String =
         if (this == DOSSIER) Markdown.safeParagraph(text, Markdown::absoluteLink) else text(text.replace(Regex("\\s*[\\r\\n]+\\s*"), " ").trim())
-
-    /** The annotations of a rule, see [ruleTags]. */
-    fun tags(options: Map<String, String?>): String = if (this == DOSSIER) ruleTags(options, ::code) else ruleTags(options)
 }

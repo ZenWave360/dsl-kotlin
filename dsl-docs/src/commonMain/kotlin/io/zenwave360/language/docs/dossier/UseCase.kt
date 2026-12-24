@@ -19,13 +19,14 @@ internal class UseCase(val source: DocsSource) {
         val fields = linkedMapOf<String, MutableList<String>>()
         var current: MutableList<String>? = null
         var other = false
-        for (line in source.content.lines()) {
+        for (line in markdownText(source.content)) {
             if (line.isBlank()) continue
             val field = FIELD.matchEntire(line)
             val nested = NESTED.matchEntire(line)
             when {
                 heading == null && line.startsWith("# ") -> heading = line.drop(2).trim()
-                field != null -> current = fields.getOrPut(field.groupValues[1].lowercase()) { mutableListOf("") }.also { it[0] = field.groupValues[2].trim() }
+                // A field that is written twice has both.
+                field != null -> current = fields.getOrPut(field.groupValues[1].lowercase()) { mutableListOf() }.also { it += field.groupValues[2].trim() }
                 nested != null && current != null -> current += nested.groupValues[1].trim()
                 line.first().isWhitespace() && current != null -> current[current.lastIndex] = (current.last() + " " + line.trim()).trim()
                 else -> { other = true; current = null }
@@ -53,10 +54,27 @@ internal class UseCase(val source: DocsSource) {
     private companion object {
         val FIELDS = setOf("actor", "goal", "ends", "model")
         val FIELD = Regex("^[-*] \\*\\*([A-Za-z]+):?\\*\\*:?(.*)$")
-        val NESTED = Regex("^\\s+[-*] (.*)$")
+        val NESTED = Regex("^\\s+(?:[-*+]|\\d+[.)]) (.*)$")
         val LINK = Regex("\\[([^\\]]*)\\]\\(([^)\\s]*)\\)")
     }
 }
+
+/** The lines of a Markdown file without its front matter and its code blocks. */
+internal fun markdownText(text: String): List<String> {
+    val lines = text.lines()
+    val end = if (lines.first() == "---") lines.drop(1).indexOfFirst { it == "---" } + 1 else 0
+    var fence: String? = null
+    return lines.drop(if (end > 0) end + 1 else 0).filter { line ->
+        val mark = FENCE.find(line)?.groupValues?.get(1)
+        val open = fence
+        when {
+            open == null -> { fence = mark; mark == null }
+            else -> { if (mark != null && mark.startsWith(open)) fence = null; false }
+        }
+    }
+}
+
+private val FENCE = Regex("^ {0,3}(`{3,}|~{3,})")
 
 /** The path that [href], written in the file [from], names: both relative to the same folder, without `.` or inner `..`. */
 internal fun resolvePath(from: String, href: String): String {

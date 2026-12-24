@@ -5,6 +5,9 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 // The dossier (spec:flows/dossier) is experimental: these types may change without notice. All of them can be written as JSON.
 
@@ -31,8 +34,9 @@ data class DossierVersion(
  * Everything a dossier needs: nothing is read from the filesystem or git.
  *
  * [sources] are the use cases, flows, models, ADRs and `GLOSSARY.md`, in the order to offer them. Their paths are relative to one
- * folder, also the ones of other repositories, because the links between them are resolved from these paths. [title] defaults to
- * what the titles of the models share. [date] is printed only when given, so the output never depends on the clock.
+ * folder, also the ones of other repositories, because the links between them are resolved from these paths. They are also the ids of
+ * the elements in a saved selection, so that folder must be the same every time a dossier file is opened: fix one per file, such as
+ * its own folder, whatever the workspace is. [title] defaults to what the titles of the models share. [date] is printed only when given, so the output never depends on the clock.
  */
 @Serializable
 data class DossierInput(
@@ -46,6 +50,9 @@ data class DossierInput(
 /**
  * What a `*.dossier.json` file holds (spec:flows/dossier#dos-r17): the [preset], the [files] added by hand, and in [items] every
  * element with its check, in order. Null [items] take the ones of the preset. An element that is not in [items] is new.
+ *
+ * The [items] are the tree of [DossierOutline.parts], each node with only its `id`, `checked`, `full` and, as `items`, its `children`:
+ * a client that has the outline as JSON can write them, in another order too.
  */
 @Serializable
 @OptIn(ExperimentalSerializationApi::class)
@@ -63,9 +70,12 @@ data class DossierSelection(
 
         /** Reads what [toJson] writes. An [IllegalArgumentException] says why a text is not a dossier. */
         fun fromJson(text: String): DossierSelection {
-            val selection = JSON.decodeFromString(serializer(), text)
-            require(selection.version == VERSION) { "a dossier file of version ${selection.version}, this one reads version $VERSION" }
-            return selection
+            val file = JSON.parseToJsonElement(text)
+            require(file is JsonObject) { "a dossier file is a JSON object" }
+            // Before anything else: another version may have another form.
+            val version = file["version"]?.let { requireNotNull(it.jsonPrimitive.intOrNull) { "the version of a dossier file is a number" } } ?: VERSION
+            require(version == VERSION) { "a dossier file of version $version, this one reads version $VERSION" }
+            return JSON.decodeFromJsonElement(serializer(), file)
         }
     }
 }
@@ -80,11 +90,16 @@ data class DossierItem(
 )
 
 @Serializable
-enum class DossierNodeKind { PART, USE_CASE, FLOW, BLUEPRINT, GROUP, BLOCK, COMMAND, AGGREGATE, EVENT, RULE, ADR, TERM }
+enum class DossierNodeKind {
+    PART, USE_CASE, FLOW, BLUEPRINT, GROUP, BLOCK, COMMAND, AGGREGATE, EVENT, RULE, ADR, TERM,
+
+    /** A saved element that the sources do not have now. It keeps its place and its check, for when its source is back. */
+    MISSING,
+}
 
 /**
- * An element of the outline, with its [children] in the order of the document. [id] is stable, and [title] is the exact name in the
- * model. It is shown when it and everything above it are [checked]. [usedBy] are the ids of the use cases that reach it. [new] is
+ * An element of the outline, with its [children] in the order of the document. [id] is stable, and starts with the path of the source
+ * of the element, see [DossierInput]. [title] is the exact name in the model. It is shown when it and everything above it are [checked]. [usedBy] are the ids of the use cases that reach it. [new] is
  * true when the saved selection does not know it.
  */
 @Serializable
@@ -99,11 +114,48 @@ data class DossierNode(
     val children: List<DossierNode> = emptyList(),
 )
 
-/** The tree a person chooses from, and what is wrong in the sources and in the selection, each as `<path>: <problem>`. */
+@Serializable
+enum class DossierSeverity { ERROR, WARNING }
+
+@Serializable
+enum class DossierProblemKind {
+    /** The parser or the validator of a model says it. */
+    MODEL,
+
+    /** A source, or an element of it, cannot be read or written at all. */
+    UNREADABLE,
+
+    /** The same path twice, or a kind of file a dossier does not read. */
+    SOURCE,
+
+    /** What the form of a use case lacks. */
+    USE_CASE,
+
+    /** A link of a use case that finds nothing, or several elements. */
+    LINK,
+
+    /** A system or a command of a flow without its ZDL, or a flow that is not shown. */
+    FLOW,
+
+    /** A checked element that no longer exists. */
+    VANISHED,
+}
+
+/** Something wrong in the file [source], or in the element [item] of the selection. The [message] is for a person and has neither. */
+@Serializable
+data class DossierProblem(
+    val severity: DossierSeverity,
+    val kind: DossierProblemKind,
+    val message: String,
+    val source: String? = null,
+    val item: String? = null,
+)
+
+/** The tree a person chooses from, and what is wrong in the sources and in the selection. */
 @Serializable
 data class DossierOutline(
     val parts: List<DossierNode>,
-    val problems: List<String>,
+    val problems: List<DossierProblem>,
 ) {
     /** The items to save for this outline: the elements that are new now are known from then on. */
     fun items(): List<DossierItem> {
@@ -113,11 +165,11 @@ data class DossierOutline(
 }
 
 /**
- * The Markdown of a dossier, and the [problems] found in the sources and in the selection, each as `<path>: <problem>`. The
- * [content] does not mention them, so a caller must show them.
+ * The Markdown of a dossier, and the [problems] found in the sources and in the selection. The [content] does not mention them, so a
+ * caller must show them.
  */
 @Serializable
 data class Dossier(
     val content: String,
-    val problems: List<String>,
+    val problems: List<DossierProblem>,
 )

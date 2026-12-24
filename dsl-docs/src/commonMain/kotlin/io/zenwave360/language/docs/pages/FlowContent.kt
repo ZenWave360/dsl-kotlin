@@ -8,6 +8,7 @@ import io.zenwave360.language.docs.internal.problemText
 import io.zenwave360.language.docs.internal.resolveRuleRef
 import io.zenwave360.language.docs.internal.ruleAnchor
 import io.zenwave360.language.docs.internal.ruleKey
+import io.zenwave360.language.docs.internal.ruleTags
 import io.zenwave360.language.eventflow.application.GenerateMermaidFromZfl
 import io.zenwave360.language.eventflow.view.MermaidDiagramsView
 import io.zenwave360.language.eventflow.view.MermaidSequenceDiagram
@@ -104,11 +105,10 @@ internal class FlowContent(
         }
     }
 
-    /** `## Systems`. A dossier has no module pages, so there it has no Module column. */
+    /** `## Systems`. */
     fun systems(): String {
         val systems = document.semantic.systems.values
         if (systems.isEmpty()) return ""
-        val withModule = page != PageText.DOSSIER
         return buildString {
             append(anchors.heading(2, "Systems"))
             append("The systems that take part, the services they expose in this flow and the commands they run.")
@@ -122,9 +122,9 @@ internal class FlowContent(
                     commands.joinToString(", ") { c ->
                         code(c.name) + if (c.rules.isEmpty()) "" else " (rules: " + c.rules.joinToString(", ") { ruleLink(it) } + ")"
                     },
-                ) + if (withModule) listOf(moduleLink(system.name)) else emptyList()
+                ) + listOf(moduleLink(system.name))
             }
-            append(Markdown.table(listOf("System", "Services", "Commands") + if (withModule) listOf("Module") else emptyList(), rows)).append('\n')
+            append(Markdown.table(listOf("System", "Services", "Commands", "Module"), rows)).append('\n')
         }
     }
 
@@ -136,10 +136,10 @@ internal class FlowContent(
             append("The business rules of the flow, and the commands that apply them.\n\n")
             for (rule in rules) {
                 append(anchors.heading(3, page.heading(rule.name), ruleAnchor(rule.aggregate, rule.name)))
-                if (rule.options.isNotEmpty()) append(page.tags(rule.options)).append("\n\n")
-                rule.javadoc?.takeIf { it.isNotBlank() }?.let { append(page.javadoc(it)).append("\n\n") }
+                if (rule.options.isNotEmpty()) append(ruleTags(rule.options)).append("\n\n")
+                rule.javadoc?.takeIf { it.isNotBlank() }?.let { append(Markdown.javadoc(it)).append("\n\n") }
                 rule.aggregate?.let { append("Aggregate: ").append(code(it)).append("\n\n") }
-                if (rule.value.isNotBlank()) append(if (page.safe) page.paragraph(rule.value) else Markdown.inline(rule.value)).append("\n\n")
+                if (rule.value.isNotBlank()) append(Markdown.inline(rule.value)).append("\n\n")
                 val appliedBy = flow?.commands.orEmpty().filter { c -> c.rules.any { resolveRuleRef(it, ruleList) == ruleKey(rule.aggregate, rule.name) } }.map { it.name }
                 if (appliedBy.isNotEmpty()) append("Applied by: ").append(appliedBy.joinToString(", ") { code(it) }).append("\n\n")
             }
