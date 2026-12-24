@@ -187,7 +187,7 @@ class DossierSelectionTest {
         assertTrue(node(off, "a.zdl#events.Told").byHand)
         assertFalse(node(off, "a.zdl#events.Done").byHand)
         assertTrue(node(off.without("b.zdl") { stakeholders() }.backToArchitects(), "a.zdl#events.Told").checked)
-        assertTrue(node(full.without("a.zdl") { full("a.zdl", false) }.stakeholders().backToArchitects(), "a.zdl#events.Told").checked)
+        assertTrue(node(full.without("a.zdl") { full("a.zdl", false) }.without("b.zdl") { stakeholders() }.backToArchitects(), "a.zdl#events.Told").checked)
     }
 
     @Test
