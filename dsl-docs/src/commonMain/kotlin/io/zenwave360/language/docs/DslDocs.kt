@@ -116,23 +116,28 @@ class DslDocs {
     fun previewZw(text: String, catalogue: PluginCatalogue? = null): String = ZwPreviewPage.zw(normalize(text), catalogue)
 
     /**
+     * Experimental, as [dossierCheck], [dossierFull] and [dossier]: they may change without notice.
+     *
      * The tree of what a dossier can show, for a person to check and order: the selection of [input] over the present sources
      * (spec:flows/dossier#dos-r16). Without saved items it is the one of the preset.
      */
     fun dossierOutline(input: DossierInput): DossierOutline = DossierOutlines(normalize(input)).outline
 
     /**
-     * The selection after checking or unchecking the element [id]. A use case brings, or takes away, what only it reaches; any other
-     * element also checks what is above it, and one with nothing checked inside checks all of it.
+     * Experimental. The selection after checking or unchecking the element [id]. A use case brings, or takes away, what only it
+     * reaches; any other element also checks what is above it, and one with nothing checked inside checks all of it.
      */
     fun dossierCheck(input: DossierInput, id: String, checked: Boolean): DossierSelection = DossierOutlines(normalize(input)).check(id, checked)
 
-    /** The selection after turning *Full blueprint* on, which checks the whole model, or off, for the blueprint [id]. */
+    /**
+     * Experimental. The selection after turning *Full blueprint* on, which checks the whole model, or off, for the blueprint [id]
+     * (spec:flows/dossier#dos-r7).
+     */
     fun dossierFull(input: DossierInput, id: String, full: Boolean): DossierSelection = DossierOutlines(normalize(input)).full(id, full)
 
     /**
-     * The Markdown document of what is checked in [dossierOutline]: use cases, flows, blueprints, ADRs and glossary, each thing once
-     * and linked (spec:flows/dossier#dos-r5).
+     * Experimental. The Markdown document of what is checked in [dossierOutline]: use cases, flows, blueprints, ADRs and glossary,
+     * each thing once and linked (spec:flows/dossier#dos-r5).
      *
      * What the user wrote is escaped as in [previewZdl], and only its `http(s)` and `mailto` links stay, because the others depend on
      * where each source is. It never throws on a bad source or a bad selection: [Dossier.problems] tells them and the rest is written.

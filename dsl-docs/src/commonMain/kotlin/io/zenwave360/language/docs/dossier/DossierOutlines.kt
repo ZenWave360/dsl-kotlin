@@ -30,7 +30,7 @@ internal object Ids {
 
     /** The blocks of a flow in the order of the document, with their title. */
     val FLOW_BLOCKS = listOf(
-        "steps" to "Happy path, step by step", "happyPath" to "Happy path", "flowchart" to "Flowchart", "alternativePaths" to "Alternative paths",
+        "steps" to "Happy path as steps", "happyPath" to "Happy path as a sequence diagram", "flowchart" to "Flowchart", "alternativePaths" to "Alternative paths",
         "ends" to "Ends", "systems" to "Systems", "rules" to "Rules", "alternativeDiagrams" to "Alternative path diagrams",
     )
 }
@@ -50,7 +50,7 @@ internal class DossierOutlines(private val input: DossierInput) {
 
     init {
         val preset = preset(null)
-        val parts = selection.items?.let { merge(preset, it, full = false) } ?: preset
+        val parts = selection.items?.let { merge(preset, it, full = false, shown = true) } ?: preset
         outline = DossierOutline(parts, model.problems + problems)
     }
 
@@ -63,7 +63,7 @@ internal class DossierOutlines(private val input: DossierInput) {
             // Only what the preset changes with this use case: what was checked or unchecked by hand elsewhere stays.
             val old = checks(preset(now))
             val new = checks(preset(next))
-            before.map { it.update { node -> if (old[node.id] != new[node.id]) node.copy(checked = new[node.id] == true) else node } }
+            before.map { it.updateNotFull { node -> if (old[node.id] != new[node.id]) node.copy(checked = new[node.id] == true) else node } }
         } else {
             before.map { it.check(id, checked) }
         }
@@ -94,7 +94,7 @@ internal class DossierOutlines(private val input: DossierInput) {
 
         fun part(id: String, title: String, checked: Boolean, children: List<DossierNode>) = DossierNode(id, PART, title, checked, children = children)
 
-        val useCases = part(Ids.USE_CASES, "Use cases", true, model.useCases.map { DossierNode(it.id, USE_CASE, it.title, chosen == null || it.id in chosen) })
+        val useCases = part(Ids.USE_CASES, "Use cases", true, model.useCases.map { it.source.path to it.title }.map { (id, title) -> DossierNode(id, USE_CASE, title, chosen == null || id in chosen) })
         val flows = part(Ids.FLOWS, "Business flows", true, inStory(model.flows.map { it.id }).map { id ->
             val flow = model.flows.first { it.id == id }
             node(id, FLOW, flow.name, children = Ids.FLOW_BLOCKS.map { (block, title) ->
@@ -116,7 +116,7 @@ internal class DossierOutlines(private val input: DossierInput) {
                 // The order of the rules is the one their author gave.
                 group("rules", "Rules", rules.keys.map { id -> rules.getValue(id).let { node(id, RULE, ruleKey(it.aggregate, it.name)) } }),
             )
-            val users = context.allIds.flatMap { usedBy[it].orEmpty() }.distinct().let { all -> model.useCases.map { it.id }.filter { it in all } }
+            val users = context.allIds.flatMap { usedBy[it].orEmpty() }.distinct().let { all -> model.useCases.map { it.source.path }.filter { it in all } }
             return DossierNode(context.id, BLUEPRINT, context.title, architects && context.allIds.any { it in reached }, usedBy = users, children = children)
         }
         val contexts = story.mapNotNull { model.contextOf(it) }.distinct().let { it + (model.contexts - it.toSet()) }
@@ -127,33 +127,42 @@ internal class DossierOutlines(private val input: DossierInput) {
         return order
     }
 
-    /** The definitions of `GLOSSARY.md` first, then the aggregates it does not define, sorted (spec:flows/dossier#dos-r12). */
+    /** The definitions of `GLOSSARY.md` first, then the aggregates it does not define, both sorted (spec:flows/dossier#dos-r12). */
     private fun terms(reached: Set<String>): List<DossierNode> {
         val names = reached.map { it.substringAfterLast('.') }.toSet()
-        val known = (model.contexts.flatMap { c -> c.commands.map { it.name } + c.domain.types.keys }).toSet()
+        val known = model.contexts.flatMap { c -> c.commands.map { it.name } + c.domain.types.keys }.toSet()
         val written = model.glossary.map { (source, term) ->
             // An identifier no model has is a word of the business: it is not tied to a selection.
-            DossierNode(termId(source.path, term), TERM, term.identifier, term.identifier in names || term.identifier !in known)
-        }.distinctBy { it.id }
-        val defined = model.glossary.map { it.second.identifier }.toSet()
-        val aggregates = model.contexts.flatMap { c -> c.aggregates.map { c to it } }.filter { (_, a) -> a.name !in defined }
+            DossierNode(termId(source.path, term), TERM, term.name, term.identifier in names || term.identifier !in known)
+        }.distinctBy { it.id }.sortedBy { it.title.lowercase() }
+        val aggregates = model.contexts.flatMap { c -> c.aggregates.map { c to it } }.filterNot { (c, a) -> defined(c, a.name) }
             .sortedWith(compareBy({ it.second.name.lowercase() }, { it.first.title }))
             .map { (c, a) -> c.aggregateId(a).let { DossierNode(TERM_PREFIX + it, TERM, a.name, it in reached, usedBy = usedBy[it].orEmpty()) } }
         return written + aggregates
+    }
+
+    /** Whether `GLOSSARY.md` defines the aggregate: under the heading of its context, or anywhere when no other context has one. */
+    private fun defined(context: Context, aggregate: String): Boolean {
+        val groups = model.glossary.map { it.second }.filter { it.identifier == aggregate }.map { it.group }
+        val only = model.contexts.count { c -> c.aggregates.any { it.name == aggregate } } == 1
+        return groups.isNotEmpty() && (only || context.title in groups || model.title(context) in groups)
     }
 
     private fun inStory(ids: Collection<String>): List<String> = story.filter { it in ids } + ids.filter { it !in story }
 
     // ---- the saved selection -----------------------------------------------------------------
 
-    /** [nodes] with the checks and the order of [saved]. The ones it does not have go last, unchecked unless the blueprint is [full]. */
-    private fun merge(nodes: List<DossierNode>, saved: List<DossierItem>, full: Boolean): List<DossierNode> {
+    /**
+     * [nodes] with the checks and the order of [saved]. The ones it does not have go last, unchecked unless the blueprint is [full].
+     * One that no longer exists is a problem when the dossier showed it: it and what is above it, [shown], were checked.
+     */
+    private fun merge(nodes: List<DossierNode>, saved: List<DossierItem>, full: Boolean, shown: Boolean): List<DossierNode> {
         val byId = nodes.associateBy { it.id }
         val known = saved.distinctBy { it.id }
-        for (item in known) if (item.id !in byId && item.checked) problems += "${item.id}: it was in the dossier and no longer exists"
+        for (item in known) if (item.id !in byId && item.checked && shown) problems += "${item.id}: it was in the dossier and no longer exists"
         val kept = known.mapNotNull { item ->
             val node = byId[item.id] ?: return@mapNotNull null
-            node.copy(checked = item.checked, full = item.full && node.kind == BLUEPRINT, children = merge(node.children, item.items, full || item.full))
+            node.copy(checked = item.checked, full = item.full && node.kind == BLUEPRINT, children = merge(node.children, item.items, full || item.full, shown && item.checked))
         }
         val ids = known.map { it.id }.toSet()
         // Inside a new flow or blueprint the checks of the preset stay: they wait for someone to check it.
@@ -161,6 +170,10 @@ internal class DossierOutlines(private val input: DossierInput) {
     }
 
     private fun DossierNode.update(change: (DossierNode) -> DossierNode): DossierNode = change(this).let { it.copy(children = it.children.map { c -> c.update(change) }) }
+
+    /** As [update], but a full blueprint keeps everything it has. */
+    private fun DossierNode.updateNotFull(change: (DossierNode) -> DossierNode): DossierNode =
+        if (full) this else change(this).let { it.copy(children = it.children.map { c -> c.updateNotFull(change) }) }
 
     /** Sets the node [id]; checking it also checks what is above it, and everything inside when nothing there is checked. */
     private fun DossierNode.check(id: String, value: Boolean): DossierNode {

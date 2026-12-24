@@ -7,7 +7,6 @@ internal class ModelLink(val label: String, val path: String, val element: Strin
 
 /** A use case file (spec:flows/dossier#dos-r2). The texts are as written; [problems] say what the form lacks. */
 internal class UseCase(val source: DocsSource) {
-    val id: String get() = source.path
     val title: String
     val actor: String?
     val goal: String?
@@ -74,7 +73,10 @@ internal fun resolvePath(from: String, href: String): String {
 }
 
 /** A row of `GLOSSARY.md` (`| Identifier | Term | Definition |`) under its `##` heading. */
-internal class GlossaryTerm(val identifier: String, val term: String, val definition: String, val group: String)
+internal class GlossaryTerm(val identifier: String, val term: String, val definition: String, val group: String) {
+    /** The identifier, or the term of what has none: `(not modeled)`, `(operation)`. */
+    val name: String get() = if (identifier.startsWith("(")) term else identifier
+}
 
 internal fun glossaryTerms(text: String): List<GlossaryTerm> {
     var group = ""

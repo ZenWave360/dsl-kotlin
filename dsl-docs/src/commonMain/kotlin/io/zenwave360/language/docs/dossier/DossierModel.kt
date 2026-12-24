@@ -6,8 +6,8 @@ import io.zenwave360.language.docs.internal.asMap
 import io.zenwave360.language.docs.internal.resolveRuleRef
 import io.zenwave360.language.docs.internal.ruleKey
 import io.zenwave360.language.docs.pages.FlowDocument
-import io.zenwave360.language.docs.pages.SpecDocument
 import io.zenwave360.language.docs.pages.ZdlDocument
+import io.zenwave360.language.eventflow.view.SequenceRun
 import io.zenwave360.language.eventflow.view.zflFlowVariants
 import io.zenwave360.language.zdl.view.ZdlAggregate
 import io.zenwave360.language.zdl.view.ZdlCommand
@@ -85,6 +85,7 @@ internal class Flow(val source: DocsSource, contexts: List<Context>) {
     val id: String get() = source.path
     val flow: ZflFlow? = document.rendered?.flow
     val name: String get() = flow?.name ?: source.path
+    val title: String get() = flow?.let { Names.flowTitle(it.name) } ?: source.path
 
     /** The context of each system: the file of its `@zdl`, else the only ZDL that has one of its services. */
     val systems: Map<String, Context?>
@@ -92,8 +93,13 @@ internal class Flow(val source: DocsSource, contexts: List<Context>) {
     /** The commands in the order of the happy path, then the others in the order of the file. */
     val commands: List<FlowCommand>
 
-    /** The names of the commands of the happy path, in order. */
-    val happy: List<String>
+    /**
+     * The commands of the happy path as they first run, in order, and then the ones that its events also run, which lead to no end.
+     */
+    val happy: List<SequenceRun>
+
+    /** Where a path leaves the happy one, each once. */
+    val branches: List<FlowBranch>
 
     init {
         val raw = if (flow == null) emptyMap() else ZflParser().parseModel(source.content)["systems"].asMap()
@@ -104,15 +110,22 @@ internal class Flow(val source: DocsSource, contexts: List<Context>) {
         }
         val variants = flow?.let { zflFlowVariants(it) }.orEmpty()
         val happyTitle = document.rendered?.view?.sequences?.firstOrNull { it.happy }?.title
-        happy = variants.firstOrNull { it.variant.title == happyTitle }?.path?.runs.orEmpty().map { it.command }.distinct()
+        val path = variants.firstOrNull { it.variant.title == happyTitle }?.path
+        val runs = path?.runs.orEmpty().distinctBy { it.command }
+        val events = runs.flatMap { it.events }
+        val besides = flow?.commands.orEmpty().mapNotNull { command ->
+            val trigger = flow!!.policies.filter { it.command == command.name && it.timer == null && !it.fromTimerBlock }.flatMap { it.triggers }.firstOrNull { it in events }
+            trigger?.let { SequenceRun(command.name, it) }
+        }
+        happy = (runs + besides).distinctBy { it.command }
         val declared = flow?.commands.orEmpty().associate { it.name to resolve(it.name, it.system, it.service?.substringAfterLast('.')) }
         val called = flow?.commands.orEmpty().flatMap(::calls).filter { it.action !in declared }.distinctBy { it.action }
             .associate { it.action to resolve(it.target?.command ?: it.action, it.target?.system, it.target?.service) }
         val all = declared + called
-        commands = (happy + all.keys).distinct().mapNotNull { all[it] }
+        commands = (happy.map { it.command } + all.keys).distinct().mapNotNull { all[it] }
+        val timers = flow?.policies.orEmpty().filter { it.timer != null || it.fromTimerBlock }.map { it.command }.toSet()
+        branches = if (path == null) emptyList() else flowBranches(path, variants.map { it.path }, timers).sortedBy { b -> commands.indexOfFirst { it.name == b.command } }
     }
-
-    fun occurrence(command: String) = flow?.commands?.firstOrNull { it.name == command }
 
     private fun resolve(name: String, system: String?, service: String?): FlowCommand {
         val context = systems[system]
@@ -142,18 +155,20 @@ internal class DossierModel(sources: List<DocsSource>) {
         all.groupBy { it.path }.filter { it.value.size > 1 }.keys.forEach { problems += "$it: the file is given more than once, only the first one is read" }
         all.distinctBy { it.path }
     }
-    val useCases = of(SourceKind.USE_CASE).map(::UseCase)
-    val contexts = of(SourceKind.ZDL).map(::Context)
-    val flows = of(SourceKind.ZFL).map { Flow(it, contexts) }
+    val useCases = read(SourceKind.USE_CASE, ::UseCase)
+    val contexts = read(SourceKind.ZDL, ::Context)
+    val flows = read(SourceKind.ZFL) { Flow(it, contexts) }
     val adrs = of(SourceKind.ADR)
     val glossary = of(SourceKind.GLOSSARY).flatMap { source -> glossaryTerms(source.content).map { source to it } }
-    private val asyncapis = of(SourceKind.ASYNCAPI).map { SpecDocument(it) }
+
+    /** What the titles of all contexts start with, see [Names.system]. */
+    val system: String? = Names.system(contexts.map { it.title })
 
     /** Per use case, the ids of the flows and elements it reaches, in the order of the story. */
     val reach: Map<String, Set<String>>
 
     init {
-        for (useCase in useCases) problems += useCase.problems.map { "${useCase.id}: $it" }
+        for (useCase in useCases) problems += useCase.problems.map { "${useCase.source.path}: $it" }
         for (flow in flows) {
             problems += (flow.document.syntaxProblems + listOfNotNull(flow.document.failure)).map { "${flow.id}: $it" }
             val others = flow.document.rendered?.semantic?.flows.orEmpty().drop(1).map { it.name }
@@ -162,11 +177,30 @@ internal class DossierModel(sources: List<DocsSource>) {
             flow.commands.filter { it.context != null && it.command == null }.forEach { problems += "${flow.id}: ${it.context!!.id} has no command ${it.name}" }
         }
         for (context in contexts) problems += context.document.problems.map { "${context.id}: $it" }
-        for (spec in asyncapis) spec.problem?.let { problems += "${spec.source.path}: $it" }
-        reach = useCases.associate { useCase -> useCase.id to useCase.links.flatMap { ids(useCase, it, problems) }.toSet() }
+        unique.filter { it.kind !in KINDS }.forEach { problems += "${it.path}: a dossier does not read ${it.kind} files" }
+        reach = useCases.associate { useCase -> useCase.source.path to useCase.links.flatMap { ids(useCase, it, problems) }.toSet() }
     }
 
     private fun of(kind: SourceKind) = unique.filter { it.kind == kind }
+
+    /** The sources of a [kind]; one that cannot be read at all is a problem and is left out. */
+    private fun <T : Any> read(kind: SourceKind, read: (DocsSource) -> T): List<T> = of(kind).mapNotNull {
+        try {
+            read(it)
+        } catch (e: Exception) {
+            problems += "${it.path}: cannot read the file: ${reason(e)}"
+            null
+        }
+    }
+
+    /** How the document names a context. */
+    fun title(context: Context): String = Names.contextTitle(context.title, system)
+
+    /** How the document names a file: without its folders, unless another source has the same name. */
+    fun fileName(path: String): String {
+        val name = path.substringAfterLast('/')
+        return if (unique.count { it.path.substringAfterLast('/') == name } > 1) path else name
+    }
 
     fun reach(flow: Flow): List<String> = listOf(flow.id) + flow.commands.flatMap { c -> c.command?.let { c.context!!.reach(it) }.orEmpty() }
 
@@ -183,60 +217,24 @@ internal class DossierModel(sources: List<DocsSource>) {
         val shown = link.path + link.element?.let { "#$it" }.orEmpty()
         flows.firstOrNull { it.id == link.path }?.let { flow ->
             if (link.element == null || link.element == flow.name) return reach(flow)
-            problems += "${useCase.id}: the link $shown finds nothing"
+            problems += "${useCase.source.path}: the link $shown finds nothing"
             return emptyList()
         }
         val context = contexts.firstOrNull { it.id == link.path }
         if (context == null) {
-            problems += "${useCase.id}: the file of the link $shown is not among the files"
+            problems += "${useCase.source.path}: the file of the link $shown is not among the files"
             return emptyList()
         }
         if (link.element == null) return context.allIds
         val found = context.find(link.element)
-        if (found.isEmpty()) problems += "${useCase.id}: the link $shown finds nothing"
-        if (found.size > 1) problems += "${useCase.id}: the link $shown finds ${found.size} elements, all of them are taken"
+        if (found.isEmpty()) problems += "${useCase.source.path}: the link $shown finds nothing"
+        if (found.size > 1) problems += "${useCase.source.path}: the link $shown finds ${found.size} elements, all of them are taken"
         return found.flatten()
     }
 
-    /**
-     * The key of the messages of an event, from the AsyncAPI file that has its channel: the Kafka binding of the message, or the
-     * `kafka_messageKey` header that ZenWave SDK reads. The ZDL has no place for it.
-     */
-    fun messageKey(event: ZdlType): String? {
-        for (document in asyncapis) {
-            val spec = document.spec
-            for ((name, raw) in spec["channels"].asMap()) {
-                val channel = raw.asMap()
-                val address = channel["address"] as? String
-                if (listOfNotNull(event.channel, event.topic).none { it == name || it == address }) continue
-                val messages = channel["messages"].asMap() + listOf("publish", "subscribe").mapNotNull { op -> channel[op].asMap()["message"]?.let { op to it } }
-                val resolved = messages.map { (key, message) -> key to local(spec, message) }
-                val message = resolved.firstOrNull { (key, m) -> key == event.name || m["name"] == event.name } ?: resolved.singleOrNull() ?: continue
-                return key(spec, message.second)
-            }
-        }
-        return null
-    }
-
-    private fun key(spec: Map<String, Any?>, message: Map<String, Any?>): String? {
-        val binding = local(spec, local(spec, local(spec, message["bindings"])["kafka"])["key"])
-        val header = local(spec, local(spec, message["headers"])["properties"].asMap()["kafka_messageKey"])
-        val expression = listOf(binding, header).firstNotNullOfOrNull { it["x-runtime-expression"] as? String }
-        return expression?.removePrefix("\$message.payload#/")?.removePrefix("\$message.payload#")?.replace('/', '.') ?: binding["type"] as? String
-    }
-
-    /** [value] with its local `$ref`s followed. A reference to another file gives an empty map. */
-    private fun local(spec: Map<String, Any?>, value: Any?): Map<String, Any?> {
-        var map = value.asMap()
-        repeat(MAX_REFS) {
-            val ref = map["\$ref"] as? String ?: return map
-            if (!ref.startsWith("#/")) return emptyMap()
-            map = ref.drop(2).split('/').fold<String, Any?>(spec) { node, key -> node.asMap()[key.replace("~1", "/").replace("~0", "~")] }.asMap()
-        }
-        return emptyMap()
-    }
-
     private companion object {
-        const val MAX_REFS = 10
+        val KINDS = setOf(SourceKind.USE_CASE, SourceKind.ZFL, SourceKind.ZDL, SourceKind.ADR, SourceKind.GLOSSARY)
     }
 }
+
+internal fun reason(e: Exception): String = e.message?.lineSequence()?.firstOrNull() ?: e::class.simpleName.orEmpty()

@@ -1,6 +1,7 @@
 package io.zenwave360.language.docs
 
 import io.zenwave360.language.docs.internal.Yaml
+import kotlinx.serialization.Serializable
 
 /** The kinds of files dsl-docs reads. The last three are Markdown files that only a dossier uses. */
 enum class SourceKind {
@@ -37,6 +38,7 @@ enum class SourceKind {
  * One input file. [path] is how the documentation names the file, for example `domain-model.zdl`;
  * callers use a path relative to the project so the output does not depend on where the project is.
  */
+@Serializable
 data class DocsSource(
     val kind: SourceKind,
     val path: String,

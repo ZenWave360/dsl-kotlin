@@ -38,9 +38,9 @@ internal class Anchors private constructor(
     /** True when a heading was registered under [key] (only known in the second pass). */
     fun has(key: String): Boolean = anchorOf(key) != null
 
-    /** `[label](#anchor)` when [key] has a heading, else [label]. */
+    /** `[label](#anchor)` when [key] has a heading, else [label]. A heading without letters of the anchor rule cannot be linked. */
     fun link(key: String, label: String): String {
-        val anchor = anchorOf(key) ?: return label
+        val anchor = anchorOf(key)?.ifEmpty { null } ?: return label
         return "[$label](#$anchor)"
     }
 
@@ -76,7 +76,7 @@ internal class Anchors private constructor(
         if (resolved == null) return heading(2, "Contents", CONTENTS_KEY)
         val items = entries.filter { it.level in 2..3 && it.key != CONTENTS_KEY && include(it.level, it.key) }
         if (items.isEmpty()) return ""
-        val list = items.joinToString("") { "${"  ".repeat(it.level - 2)}- [${it.text}](#${it.anchor})\n" }
+        val list = items.joinToString("") { "${"  ".repeat(it.level - 2)}- ${if (it.anchor.isEmpty()) it.text else "[${it.text}](#${it.anchor})"}\n" }
         return heading(2, "Contents", CONTENTS_KEY) + list + "\n"
     }
 
