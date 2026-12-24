@@ -163,6 +163,8 @@ internal class ZdlRelationship(
     val toCardinality: String,
     val fromRequired: Boolean = false,
     val toRequired: Boolean = false,
+    val fromJavadoc: String? = null,
+    val toJavadoc: String? = null,
 )
 
 /**
@@ -328,17 +330,17 @@ class ZdlDomain(private val model: ZdlModel) {
                 val from = r.text("from") ?: continue
                 val to = r.text("to") ?: continue
                 result += ZdlRelationship(from, to, r.text("injectedFieldInFrom"), r.text("injectedFieldInTo"), fromCardinality, toCardinality,
-                    r["isInjectedFieldInFromRequired"] == true, r["isInjectedFieldInToRequired"] == true)
+                    r["isInjectedFieldInFromRequired"] == true, r["isInjectedFieldInToRequired"] == true, r.text("commentInFrom"), r.text("commentInTo"))
             }
         }
         result
     }
 
-    /** The fields that the relationships give [type], after its own: `items` of type `Item[]` in `OneToMany { Order{items} to Item }`. */
+    /** The fields that the relationships give [type], after its own: `items` of type `Item[]` in `OneToMany { Order{items} to Item }`. The comment of a side without a field is of the other. */
     fun relationshipFieldsOf(type: String): List<ZdlField> = relationships.flatMap { r ->
         listOfNotNull(
-            r.fromField?.takeIf { r.from == type }?.let { ZdlField(it, r.to, r.toCardinality == "*", r.fromRequired, null) },
-            r.toField?.takeIf { r.to == type }?.let { ZdlField(it, r.from, r.fromCardinality == "*", r.toRequired, null) },
+            r.fromField?.takeIf { r.from == type }?.let { ZdlField(it, r.to, r.toCardinality == "*", r.fromRequired, r.fromJavadoc ?: r.toJavadoc.takeIf { r.toField == null }) },
+            r.toField?.takeIf { r.to == type }?.let { ZdlField(it, r.from, r.fromCardinality == "*", r.toRequired, r.toJavadoc ?: r.fromJavadoc.takeIf { r.fromField == null }) },
         )
     }
 

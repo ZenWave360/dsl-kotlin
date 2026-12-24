@@ -71,7 +71,7 @@ class DossierReviewTest {
         val input = architects(
             zdl("m.zdl", steps),
             zfl("f.zfl", "systems { @zdl(\"m.zdl\") M { service S { commands: a, b, c, d, t, z } } }\nflow F {\n${body.trimIndent()}\n}"),
-        ).check("f.zfl#steps", true)
+        ).check("f.zfl#F#steps", true)
         val page = docs.dossier(input).content.replace(Regex("\\[([^\\]]*)\\]\\(#[^)]*\\)"), "$1").replace("`", "")
         val happy = if ("### Happy path, step by step" in page) section(page, "### Happy path, step by step") else section(page, "### Happy path")
         val paths = if ("### Alternative paths" in page) section(page, "### Alternative paths").lines().filter { it.startsWith("| ") }.drop(2) else emptyList()
@@ -223,7 +223,7 @@ class DossierReviewTest {
             end { ok: Fin }
             """,
         )
-        assertEquals(listOf("1. a.", "2. z.", "Ends with ok."), steps)
+        assertEquals(listOf("1. a.", "2. z, which also waits for Ext.", "Ends with ok."), steps)
         assertEquals(emptyList(), paths)
         assertFalse("No path" in ends)
     }
@@ -255,7 +255,7 @@ class DossierReviewTest {
             end { ok: Fin }
             """,
         )
-        assertEquals(listOf("1. a.", "2. z.", "Ends with ok.", "It can also start with b."), steps)
+        assertEquals(listOf("1. a.", "2. z, which also waits for E2.", "Ends with ok.", "It can also start with b."), steps)
         assertEquals(listOf("| b | E2 | back to z |"), paths)
         assertFalse("No path" in ends)
     }
@@ -339,6 +339,90 @@ class DossierReviewTest {
         assertFalse("No path" in ends)
     }
 
+    @Test
+    fun anAlternativeThatComesBackSaysWhere() {
+        val (_, paths, ends) = flow(
+            """
+            start Go { a String }
+            when Go do a { service M.S emits E1 emits E2 }
+            when E1, E3 do z { service M.S emits Fin }
+            when E2 do b { service M.S emits E3 emits E4 }
+            when E4 do c { service M.S emits E2 }
+            end { ok: Fin }
+            """,
+        )
+        assertEquals(listOf("| a | E2 → b → E3 | back to z |", "| b | E4 → c → E2 | back to b |"), paths)
+        assertFalse("No path" in ends)
+    }
+
+    @Test
+    fun aLoopWithoutAWayOutIsTold() {
+        val (_, paths, _) = flow(
+            """
+            start Go { a String }
+            when Go do a { service M.S emits Fin emits E2 }
+            when E2 do b { service M.S emits E3 }
+            when E3 do c { service M.S emits E2 }
+            end { ok: Fin }
+            """,
+        )
+        assertEquals(listOf("| a | E2 → b → E3 → c → E2 | back to b |"), paths)
+    }
+
+    @Test
+    fun anAlternativeWithoutAnEndSaysSoAndIsNotRepeated() {
+        val (_, paths, _) = flow(
+            """
+            start Go { a String }
+            when Go do a { service M.S emits E1 emits E2 }
+            when E1 do z { service M.S emits Fin emits E4 }
+            when E2 do z { service M.S emits Fin emits E4 }
+            end { ok: Fin }
+            """,
+        )
+        assertEquals(1, paths.count { it == "| z | E4 | no end |" }, "$paths")
+        assertEquals(paths.distinct(), paths)
+    }
+
+    private val two = """
+        systems { @zdl("a.zdl") Alpha { service S { commands: run } } @zdl("b.zdl") Beta { service S { commands: notify } } }
+        flow FirstFlow { start Go { a String } when Go do run { service Alpha.S emits Done } end { ok: Done } }
+        flow SecondFlow { start Come { a String } when Come do notify { service Beta.S emits Told } end { told: Told } rules { one "Only one" } }
+    """
+
+    @Test
+    fun everyFlowOfAFileIsAFlowOfTheDossier() {
+        val input = architects(useCase("u.md", "[a](f.zfl#FirstFlow)"), useCase("v.md", "[b](f.zfl#SecondFlow)"), zfl("f.zfl", two), alpha, beta)
+        val flows = nodes(input).filter { it.kind == DossierNodeKind.FLOW }
+        assertEquals(listOf("FirstFlow", "SecondFlow"), flows.map { it.title })
+        assertEquals(listOf(listOf("u.md"), listOf("v.md")), flows.map { it.usedBy })
+        assertFalse(node(input.check("v.md", false), "f.zfl#SecondFlow").checked)
+        assertFalse(node(input.check("v.md", false), "b.zdl#commands.S.notify").checked)
+        val dossier = docs.dossier(input)
+        assertEquals(emptyList(), messages(dossier))
+        assertContains(section(dossier.content, "### v.md"), "- **Model:** [Second flow](#second-flow). Contexts: [Beta](#beta)")
+        val second = section(dossier.content, "## Second flow")
+        for (text in listOf("ends with the outcome `told`", "- `one`: Only one", "| `Beta` | [`notify`]")) assertContains(second, text)
+        // A system of the other flow is not one of this one.
+        assertFalse("`Alpha`" in second)
+        // A link to the file is to all its flows.
+        assertContains(docs.dossier(input.with("u.md", useCase("u.md", "[a](f.zfl)").content)).content, "- **Model:** [First flow](#first-flow), [Second flow](#second-flow). Contexts: ")
+    }
+
+    @Test
+    fun aFlowKeepsItsIdWhenAnotherIsAdded() {
+        val one = two.trimIndent().lines().filterNot { "SecondFlow" in it }.joinToString("\n")
+        val saved = architects(zfl("f.zfl", one), alpha, beta).saved().check("f.zfl#FirstFlow#flowchart", true)
+        // Also before it.
+        val lines = two.trimIndent().lines()
+        for (more in listOf(two.trimIndent(), listOf(lines[0], lines[2], lines[1]).joinToString("\n"))) {
+            val input = saved.with("f.zfl", more)
+            assertEquals(listOf("SecondFlow"), nodes(input).filter { it.new && it.kind == DossierNodeKind.FLOW }.map { it.title })
+            assertTrue(node(input, "f.zfl#FirstFlow#flowchart").checked)
+            assertEquals(emptyList(), messages(docs.dossier(input)))
+        }
+    }
+
     // ---- systems and equal names, dos-r3, dos-r7 ---------------------------------------------
 
     private val alpha = zdl(
@@ -403,7 +487,7 @@ class DossierReviewTest {
                 """,
             ),
             alpha, beta,
-        ).check("f.zfl#steps", true)
+        ).check("f.zfl#F#steps", true)
         assertTrue(node(input, "b.zdl#commands.S.run").checked)
         val page = docs.dossier(input).content
         assertContains(page, "1. [`run`](#run) (Alpha). alpha runs\n2. [`run`](#run-1) (Beta). beta runs\n")
@@ -445,7 +529,7 @@ class DossierReviewTest {
                 """,
             ),
             alpha, beta,
-        ).check("f.zfl#steps", true)
+        ).check("f.zfl#F#steps", true)
         assertContains(docs.dossier(input).content, "1. [`run`](#run) (Alpha).\n2. [`run`](#run-1) (Beta).\n")
     }
 
@@ -566,6 +650,77 @@ class DossierReviewTest {
         // The channel is the one of an event of another context.
         assertContains(page, "- Triggered by: event [`Told`](#told-1), in [Beta](#beta)\n")
         assertContains(page, "- Triggered by: timer `each-night`\n")
+    }
+
+    @Test
+    fun aListAtTheEndOfADescriptionDoesNotTakeTheGeneratedLines() {
+        fun page(javadoc: String) = docs.dossier(architects(zdl("m.zdl", "@aggregate entity O { a String }\nservice S for (O) {\n/**\n$javadoc\n*/\nrun(id) O withEvents E }\n/** - last */\nevent E { a String }"))).content
+        val lines = "Emits: [`E`](#e)"
+        for (list in listOf(" * Does:\n * - one\n * - two", " * - one\n * - two\n *   and more", " * - one\n *\n * - two")) assertContains(page(list), "\n\n* $lines\n* Input: `id`\n")
+        // Another marker, or a paragraph after the list, already ends it.
+        for (other in listOf(" * + one", " * 1. one", " * - one\n *\n * The end.", " * Runs it.")) assertContains(page(other), "\n\n- $lines\n- Input: `id`\n")
+        assertContains(page(" * Runs it."), "- last\n\n* Emitted by: ")
+    }
+
+    @Test
+    fun anEntityInNoAggregateIsAnElement() {
+        val model = zdl(
+            "m.zdl",
+            """
+            @aggregate entity Order { line Line }
+            entity Line { a String }
+            /** On its own. */
+            entity Thing { a String part Part }
+            entity Part { b String }
+            rules (Thing) { ofThing "x" }
+            service T for (Thing) { save(Thing) Thing  touch(id)  find(id) Order }
+            """,
+        )
+        fun input(link: String) = architects(useCase("u.md", "[x](m.zdl#$link)"), model)
+        fun chosen(link: String) = nodes(input(link)).filter { it.checked && it.kind in setOf(DossierNodeKind.ENTITY, DossierNodeKind.AGGREGATE, DossierNodeKind.RULE) }.map { it.title }
+        assertEquals(listOf("Thing", "Part"), nodes(input("Thing")).filter { it.kind == DossierNodeKind.ENTITY }.map { it.title })
+        for (link in listOf("Thing", "Thing.a", "T.save", "T.touch")) assertEquals(listOf("Thing", "Thing.ofThing"), chosen(link), link)
+        assertEquals(listOf("Order"), chosen("T.find"))
+
+        val dossier = docs.dossier(input("Thing"))
+        // The validator wants the rules on an aggregate; the link is right.
+        assertEquals(listOf("m.zdl: line 7:15: Thing is not an aggregate"), messages(dossier))
+        assertContains(dossier.content, "- **Model:** [`Thing`](#entity-thing), in [m.zdl](#mzdl)")
+        assertContains(dossier.content, "Left out: `save`, `touch`, `find`, `Order`, `Part`.")
+        val thing = section(dossier.content, "#### Entity `Thing`")
+        assertContains(thing, "On its own.\n\n<details>\n<summary>Fields of Thing (2)</summary>")
+        assertContains(thing, "`Part`\n\n| Field |")
+        // With its own entry it is a link.
+        val both = docs.dossier(input("T").full("m.zdl", true)).content
+        assertContains(section(both, "#### Entity `Thing`"), "| `part` | [`Part`](#entity-part) |  |  |")
+        assertEquals(1, both.lines().count { it.startsWith("| `b` ") })
+        assertContains(section(both, "##### `save`"), "- Output: [`Thing`](#entity-thing)")
+        assertFalse(nodes(architects(alpha)).any { it.id.endsWith("#entities") })
+    }
+
+    @Test
+    fun aRelationshipHasItsDescription() {
+        val model = zdl(
+            "m.zdl",
+            """
+            @aggregate entity Order { code String }
+            entity Item { sku String }
+            entity Note { text String }
+            relationship OneToMany {
+                /** What was
+                 * bought. */
+                Order{items required} to
+                /** Where it is. */
+                Item{order}
+                /** Of the client. */
+                Order to Note{of}
+            }
+            """,
+        )
+        val page = docs.dossier(architects(model)).content
+        assertContains(page, "| `items` | `Item[]` | yes | What was bought. |")
+        assertContains(page, "| `order` | [`Order`](#aggregate-order) |  | Where it is. |")
+        assertContains(page, "| `of` | [`Order`](#aggregate-order) |  | Of the client. |")
     }
 
     // ---- use cases, dos-r2 -------------------------------------------------------------------
@@ -689,8 +844,10 @@ class DossierReviewTest {
             flow G { start Go { a String } when Go do nope { service Alpha.S emits Done } end { ok: Done } }
         """
         val found = messages(docs.dossier(architects(useCase("u.md", "[g](f.zfl#G)"), zfl("f.zfl", flow), alpha, alpha)))
-        for (text in listOf("more than once", "only the first flow, F, is shown", "Gamma", "has no command nope", "f.zfl#G")) assertTrue(found.any { text in it }, "$text in $found")
+        for (text in listOf("more than once", "Gamma", "has no command nope")) assertTrue(found.any { text in it }, "$text in $found")
         assertFalse(found.any { "finds nothing" in it }, "the second flow exists")
+        // What is wrong in the file is told once, not once per flow.
+        assertEquals(found.distinct(), found)
     }
 
     // ---- the aggregates of a command, dos-r7 -------------------------------------------------
@@ -749,7 +906,7 @@ class DossierReviewTest {
         val outline = Json.encodeToJsonElement(DossierOutline.serializer(), docs.dossierOutline(input)).jsonObject
         fun items(nodes: JsonElement?): JsonElement = JsonArray(
             nodes?.jsonArray.orEmpty().map { it.jsonObject }.map { node ->
-                JsonObject(listOfNotNull("id" to node.getValue("id"), "checked" to node.getValue("checked"), node["full"]?.let { "full" to it }, "items" to items(node["children"])).toMap())
+                JsonObject(listOf("id", "checked", "full", "new", "byHand", "stale").mapNotNull { name -> node[name]?.let { name to it } }.toMap() + ("items" to items(node["children"])))
             },
         )
         val file = JsonObject(mapOf("version" to JsonPrimitive(1), "preset" to JsonPrimitive("architects"), "items" to items(outline["parts"])))

@@ -125,7 +125,8 @@ class DslDocs {
 
     /**
      * Experimental. The selection after checking or unchecking the element [id]. A use case brings, or takes away, what only it
-     * reaches; any other element also checks what is above it, and one with nothing checked inside checks all of it.
+     * reaches; any other element also checks what is above it, and one with nothing checked inside checks all of it. This, and the
+     * other operations, keep what is new as new, except [id] and what is inside it: [DossierSelection.saved] gives the one for the file.
      */
     fun dossierCheck(input: DossierInput, id: String, checked: Boolean): DossierSelection = DossierOutlines(normalize(input)).check(id, checked)
 
@@ -137,7 +138,7 @@ class DslDocs {
 
     /**
      * Experimental. The selection with another [preset]: its order and its checks, with the same use cases, the same full blueprints
-     * and every element that was not as the preset of [input] has it, which someone set by hand (spec:flows/dossier#dos-r8).
+     * and everything someone set or ordered by hand, so going back gives the same selection (spec:flows/dossier#dos-r8).
      */
     fun dossierPreset(input: DossierInput, preset: DossierPreset): DossierSelection = DossierOutlines(normalize(input)).withPreset(preset)
 
@@ -147,11 +148,33 @@ class DslDocs {
      *
      * What the user wrote is escaped as in [previewZdl], and only its `http(s)` and `mailto` links stay, because the others depend on
      * where each source is. It never throws on a bad source or a bad selection: [Dossier.problems] tells them and the rest is written.
+     * With [DossierInput.since] it starts with what changed since then, and marks it (spec:flows/dossier#dos-r14).
      * Reads no file and gives the same text for the same input on every platform.
      */
     fun dossier(input: DossierInput): Dossier = DossierPage(normalize(input)).render()
 
-    private fun normalize(input: DossierInput): DossierInput = input.copy(sources = input.sources.map { normalize(it) })
+    /**
+     * Experimental. What a screen needs after one [action], or none: the selection, its outline and, unless [document] is false, the
+     * Markdown. The same as the operations above, one after the other, but it reads the models only once (spec:flows/dossier#dos-r24).
+     */
+    fun dossierRequest(input: DossierInput, action: DossierAction? = null, document: Boolean = true): DossierResult {
+        val given = normalize(input)
+        val before = DossierOutlines(given)
+        val selection = when (action) {
+            null -> given.selection
+            is DossierAction.Check -> before.check(action.id, action.checked)
+            is DossierAction.Full -> before.full(action.id, action.full)
+            is DossierAction.Preset -> before.withPreset(action.preset)
+        }
+        val now = given.copy(selection = selection)
+        val after = if (action == null) before else DossierOutlines(now, before.model)
+        return DossierResult(selection, after.outline, if (document) DossierPage(now, after).render() else null)
+    }
+
+    private fun normalize(input: DossierInput): DossierInput = input.copy(
+        sources = input.sources.map { normalize(it) },
+        since = input.since?.let { since -> since.copy(sources = since.sources.map { normalize(it) }) },
+    )
 
     private fun normalize(source: DocsSource): DocsSource = source.copy(content = normalize(source.content))
 

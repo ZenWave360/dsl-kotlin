@@ -256,7 +256,7 @@ class DossierTest {
     @Test
     fun eachPresetHasItsOrderAndItsFirstChecks() {
         fun parts(input: DossierInput) = docs.dossierOutline(input).parts.map { it.id to it.checked }
-        fun blocks(input: DossierInput) = nodes(input).filter { it.kind == DossierNodeKind.BLOCK && it.checked && it.id.startsWith("flows/") }.map { it.id.substringAfter('#') }
+        fun blocks(input: DossierInput) = nodes(input).filter { it.kind == DossierNodeKind.BLOCK && it.checked && it.id.startsWith("flows/") }.map { it.id.substringAfterLast('#') }
         val adr = DocsSource(SourceKind.ADR, "adr/1.md", "# Use one database\n")
         val stakeholders = shop("[f](../flows/buy.zfl)", preset = DossierPreset.STAKEHOLDERS, extra = listOf(adr))
         val architects = shop("[f](../flows/buy.zfl)", extra = listOf(adr))
@@ -524,7 +524,7 @@ class DossierTest {
     @Test
     fun brokenSourcesAreWarningsAndTheRestIsWritten() {
         for (source in shop("[f](../flows/buy.zfl)").sources) {
-            for (length in 0..source.content.length step 7) {
+            for (length in 0..source.content.length step cutStep) {
                 val input = shop("[f](../flows/buy.zfl)")
                 val dossier = docs.dossier(input.copy(sources = input.sources.map { if (it.path == source.path) it.copy(content = source.content.take(length)) else it }))
                 assertTrue(dossier.content.startsWith("# "), "${source.path} cut at $length")
