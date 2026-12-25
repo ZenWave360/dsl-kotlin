@@ -90,7 +90,8 @@ object ZdlCommandOutcomes {
         else -> listOf(value.toString())
     }
 
-    private fun events(method: Map<*, *>): List<String> = (method["withEvents"] as? List<*>).orEmpty()
+    /** The events of `withEvents` of a method, each alternative included. */
+    fun withEventsOf(method: Map<*, *>): List<String> = (method["withEvents"] as? List<*>).orEmpty()
         .flatMap { if (it is List<*>) it.filterNotNull() else listOfNotNull(it) }.map { it.toString() }.distinct()
 
     private fun findings(command: Command): List<Pair<String, String>> {
@@ -98,7 +99,7 @@ object ZdlCommandOutcomes {
         if (outcomes.isEmpty()) return emptyList()
         val name = command.name
         val rows = rows(command.method)
-        val events = events(command.method)
+        val events = withEventsOf(command.method)
         val errors = (command.method["errors"] as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.get("name") as? String }
         val commitOn = (command.method["commitOn"] as? List<*>).orEmpty().map { it.toString() }
         val returnType = command.method["returnType"] as? String

@@ -1,0 +1,348 @@
+/** Citizens, clubs, roles and consent. */
+config {
+    id "urn:io.zenwave360.examples.sportslot:accounts"
+    version "0.1.0"
+    title "SportSlot - Accounts"
+    moduleBasePackage "io.zenwave360.examples.sportslot.accounts"
+    persistence jpa
+    layout LayeredProjectLayout
+
+    plugins {
+        /** Generates an OpenAPI 3.0 specification from this ZDL model. */
+        ZDLToOpenAPIPlugin {
+            idType integer
+            idTypeFormat int64
+            targetFile "src/main/resources/public/apis/accounts-openapi.yml"
+        }
+    }
+}
+
+apis {
+    zdl client BookingsZdl "./bookings-domain-model.zdl"
+}
+
+/** Citizen. Person with an account. Global to all the municipalities of the deployment. */
+@aggregate
+@lifecycle(field: status, initial: ACTIVE)
+entity Citizen {
+    /** Identifier from the OIDC provider. */
+    subject String required unique maxlength(255)
+    email String required unique maxlength(254) pattern(/^[^@ ]+@[^@ ]+[.][^@ ]+$/)
+    displayName String required maxlength(120)
+    phone String maxlength(20)
+    /** Language of the notices. */
+    preferredLanguage PreferredLanguage required
+    /**
+     * Registered municipality. Optional, and declared by the citizen, who is told what it is for: the indicator of
+     * residents, and showing whether the resident tariff applies.
+     */
+    registeredMunicipalityId String
+    status CitizenStatus required
+    /** When the citizen declared to be of the minimum age. */
+    minimumAgeDeclaredAt Instant required
+    erasureRequestedAt Instant
+}
+
+rules (Citizen) {
+    minimumAge "Citizen. Has to declare to be 14 or older. The date of birth is not stored."
+    registeredMunicipalityIsDeclared "Registered municipality. Declared and not verified. Gives no priority and no extra advance."
+}
+
+/** Only English for now. Every text comes from message bundles, so that languages can be added. */
+enum PreferredLanguage {
+    EN(1)
+}
+
+enum CitizenStatus {
+    ACTIVE(1)
+    ERASURE_REQUESTED(2)
+}
+
+/** Consent. Acceptance by the citizen of one version of a legal text. */
+@aggregate
+entity Consent {
+    purpose ConsentPurpose required
+    policyVersion String required maxlength(20)
+    grantedAt Instant required
+    revokedAt Instant
+}
+
+enum ConsentPurpose {
+    PRIVACY_POLICY(1)
+    REGISTERED_MUNICIPALITY(2)
+}
+
+relationship ManyToOne {
+    Consent{citizen required} to Citizen
+}
+
+/** Club. Organisation of a municipality, registered by the municipal manager. */
+@aggregate
+entity Club {
+    municipalityId String required
+    name String required maxlength(120)
+    active Boolean required
+}
+
+/** Club membership. An account can be in several clubs. */
+@aggregate
+@lifecycle(field: status, initial: REQUESTED)
+entity ClubMembership {
+    status ClubMembershipStatus required
+    requestedAt Instant required
+    decidedAt Instant
+}
+
+rules (ClubMembership) {
+    managerApprovesMembership "Club membership. Approved by the municipal manager."
+}
+
+enum ClubMembershipStatus {
+    REQUESTED(1)
+    APPROVED(2)
+    REJECTED(3)
+    REMOVED(4)
+}
+
+relationship ManyToOne {
+    ClubMembership{club required} to Club
+    ClubMembership{citizen required} to Citizen
+}
+
+/** Role assignment. Role of an account in a municipality and, for the staff, in facilities. */
+@aggregate
+entity RoleAssignment {
+    role AccountRole required
+    /** Empty only for the platform administrator. */
+    municipalityId String
+    /** Facilities of the staff member. Empty for the other roles. */
+    facilityIds String[]
+}
+
+enum AccountRole {
+    FACILITY_STAFF(1)
+    MUNICIPAL_MANAGER(2)
+    PLATFORM_ADMIN(3)
+}
+
+relationship ManyToOne {
+    RoleAssignment{citizen required} to Citizen
+}
+
+input RegisterCitizenInput {
+    subject String required maxlength(255)
+    email String required maxlength(254) pattern(/^[^@ ]+@[^@ ]+[.][^@ ]+$/)
+    displayName String required maxlength(120)
+    phone String maxlength(20)
+    preferredLanguage PreferredLanguage required
+    registeredMunicipalityId String
+    minimumAgeDeclared Boolean required
+    privacyPolicyVersion String required
+}
+
+input UpdateCitizenProfileInput {
+    displayName String required maxlength(120)
+    phone String maxlength(20)
+    preferredLanguage PreferredLanguage required
+    registeredMunicipalityId String
+}
+
+input CheckBookingHolderInput {
+    /** Empty if the holder has no account. */
+    citizenId String
+    clubId String
+}
+
+output HolderEligibleResult {
+    citizenId String
+    /** For the indicator of residents and non-residents. */
+    registeredMunicipalityId String
+}
+
+output HolderNotEligible {
+    citizenId String
+    reason HolderNotEligibleReason
+}
+
+enum HolderNotEligibleReason {
+    CITIZEN_NOT_ACTIVE(1)
+    NOT_CLUB_MEMBER(2)
+}
+
+/** What is needed to write a notice. No email if the account no longer exists. */
+output NotificationContact {
+    citizenId String
+    email String
+    displayName String
+    preferredLanguage PreferredLanguage
+}
+
+/** The citizen's data as JSON, for data portability. */
+output CitizenDataExport {
+    citizenId String
+    generatedAt Instant
+    file Blob
+}
+
+input EraseAccountInput {
+    citizenId String required
+}
+
+input ConsentInput {
+    purpose ConsentPurpose required
+    policyVersion String required maxlength(20)
+}
+
+@ui("/account")
+@rest("/accounts")
+service AccountService for (Citizen, Consent) {
+
+    @post
+    @rules(minimumAge)
+    @rules(registeredMunicipalityIsDeclared)
+    @transition(to: ACTIVE)
+    registerCitizen(RegisterCitizenInput) Citizen withEvents CitizenRegistered
+
+    @put("/{id}")
+    updateCitizenProfile(id, UpdateCitizenProfileInput) Citizen?
+
+    @get("/{id}")
+    getCitizen(id) Citizen?
+
+    /** Called from bookings when booking. */
+    checkBookingHolder(CheckBookingHolderInput) HolderEligibleResult | HolderNotEligible
+
+    /** Called from notifications before sending a notice. */
+    @entityForId(Citizen)
+    getNotificationContact(id) NotificationContact?
+
+    @post("/{id}/consents")
+    grantConsent(id, ConsentInput) Consent
+
+    @post("/{id}/consent-revocations")
+    revokeConsent(id, ConsentInput) Consent
+
+    @get("/{id}/exports")
+    @entityForId(Citizen)
+    @filedownload("file")
+    exportCitizenData(id) CitizenDataExport
+
+    /** Removes the citizen's roles and club memberships, and confirms on screen. */
+    @post("/{id}/erasures")
+    @transition(from: ACTIVE, to: ERASURE_REQUESTED)
+    requestAccountErasure(id) Citizen withEvents AccountErasureRequested
+
+    /** Erases the account and its consent. No record with personal data is left. */
+    @listener(zdl: BookingsZdl, event: AccountBookingsReleased)
+    eraseAccount(EraseAccountInput) withEvents AccountErased
+}
+
+input FindCitizenBySubjectInput {
+    /** Subject of the signed-in session. */
+    subject String required maxlength(255)
+}
+
+input CheckFacilityStaffInput {
+    /** Subject of the signed-in session. */
+    subject String required maxlength(255)
+    facilityId String required
+}
+
+output FacilityStaffResult {
+    citizenId String
+    facilityId String
+}
+
+output NotFacilityStaff {
+    facilityId String
+}
+
+/** Who is acting. Internal. The subject always comes from the session, never from the request. */
+service ActorService for (Citizen, RoleAssignment) {
+
+    /** Empty if nobody has opened an account with that subject. */
+    findCitizenBySubject(FindCitizenBySubjectInput) Citizen?
+
+    checkFacilityStaff(CheckFacilityStaffInput) FacilityStaffResult | NotFacilityStaff
+}
+
+input ClubInput {
+    municipalityId String required
+    name String required maxlength(120)
+}
+
+input RequestClubMembershipInput {
+    clubId String required
+    citizenId String required
+}
+
+@ui("/{municipalitySlug}/manage/clubs")
+@rest("/clubs")
+service ClubService for (Club, ClubMembership) {
+
+    @post
+    createClub(ClubInput) Club
+
+    @put("/{id}")
+    updateClub(id, ClubInput) Club?
+
+    @get("/{id}")
+    getClub(id) Club?
+
+    @get
+    listClubs() Club[]
+
+    @post("/memberships")
+    @transition(to: REQUESTED)
+    requestClubMembership(RequestClubMembershipInput) ClubMembership
+
+    @post("/memberships/{id}/approvals")
+    @rules(managerApprovesMembership)
+    @transition(from: REQUESTED, to: APPROVED)
+    approveClubMembership(id) ClubMembership
+
+    @post("/memberships/{id}/rejections")
+    @rules(managerApprovesMembership)
+    @transition(from: REQUESTED, to: REJECTED)
+    rejectClubMembership(id) ClubMembership
+
+    @delete("/memberships/{id}")
+    @transition(from: APPROVED, to: REMOVED)
+    removeClubMembership(id) ClubMembership
+}
+
+input RoleAssignmentInput {
+    citizenId String required
+    role AccountRole required
+    municipalityId String
+    facilityIds String[]
+}
+
+@ui("/{municipalitySlug}/manage/roles")
+@rest("/role-assignments")
+service RoleAssignmentService for (RoleAssignment) {
+
+    @post
+    assignRole(RoleAssignmentInput) RoleAssignment
+
+    @delete("/{id}")
+    removeRoleAssignment(id)
+
+    @get
+    listRoleAssignments() RoleAssignment[]
+}
+
+event CitizenRegistered {
+    citizenId String
+    registeredAt Instant
+}
+
+event AccountErasureRequested {
+    citizenId String
+    requestedAt Instant
+}
+
+event AccountErased {
+    citizenId String
+    erasedAt Instant
+}

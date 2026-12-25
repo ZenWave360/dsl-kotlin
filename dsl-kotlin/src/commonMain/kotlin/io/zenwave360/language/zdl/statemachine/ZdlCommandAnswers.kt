@@ -1,5 +1,6 @@
 package io.zenwave360.language.zdl.statemachine
 
+import io.zenwave360.language.zdl.ZdlLookup
 import io.zenwave360.language.zdl.ZdlModel
 
 /** What an answer of a command is, from the method of its ZDL (spec:dsl-kotlin/zfl-language#zfl-x8). */
@@ -106,11 +107,8 @@ data class ZdlCommandAnswers(
          */
         internal fun methodOf(zdls: Map<String, ZdlModel>, system: String?, service: String?, command: String): Pair<Map<*, *>, ZdlModel>? {
             val models = if (system == null) zdls.entries.sortedBy { it.key }.map { it.value } else listOfNotNull(zdls[system])
-            val found = models.flatMap { model ->
-                (model["services"] as? Map<*, *>).orEmpty().filterKeys { service == null || it == service }.values
-                    .mapNotNull { ((it as? Map<*, *>)?.get("methods") as? Map<*, *>)?.get(command) as? Map<*, *> }.map { it to model }
-            }
-            return found.firstOrNull { (method, _) -> (method["optionsList"] as? List<*>).orEmpty().any { (it as? Map<*, *>)?.get("name") == "transition" } } ?: found.firstOrNull()
+            val found = models.flatMap { model -> ZdlLookup(model).methods(service, command).map { it to model } }
+            return (found.firstOrNull { (method, _) -> method.hasTransition } ?: found.firstOrNull())?.let { (method, model) -> method.definition to model }
         }
     }
 }

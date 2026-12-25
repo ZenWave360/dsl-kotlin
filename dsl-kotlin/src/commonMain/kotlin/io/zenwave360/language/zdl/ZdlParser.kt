@@ -1,6 +1,7 @@
 package io.zenwave360.language.zdl
 
 import io.zenwave360.language.antlr.ZdlLexer
+import io.zenwave360.language.zdl.internal.ConfigIdReader
 import io.zenwave360.language.zdl.internal.ZdlListenerImpl
 import io.zenwave360.language.zdl.internal.ZdlModelPostProcessor
 import io.zenwave360.language.zdl.internal.ZdlModelValidator
@@ -82,6 +83,16 @@ class ZdlParser {
             tokens = tokens,
             syntaxProblems = syntaxProblems
         )
+    }
+
+    /**
+     * The `id` of the `config` of a ZDL, null when it has none, without parsing the rest: to choose one of many files. It also
+     * works on a text with syntax errors.
+     */
+    fun readId(input: String): String? {
+        val lexer = ZdlLexer(CharStreams.fromString(input))
+        lexer.removeErrorListeners()
+        return ConfigIdReader(lexer).read()
     }
 
     fun parseModel(model: String): ZdlModel {
