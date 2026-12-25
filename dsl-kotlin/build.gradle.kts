@@ -66,7 +66,10 @@ val generateJavaGrammarSource by tasks.registering(JavaExec::class) {
         "-Xexact-output-dir",
         "-o", outputDir.absolutePath,
         "-package", "io.zenwave360.language.antlr.java"
-    ) + fileTree("build/generated/antlr-java") { include("**/*.g4") }.files.map { it.absolutePath }
+    )
+    // listed when the task runs: in a clean checkout prepareJavaGrammar has not copied them yet at configuration time
+    val grammars = fileTree("build/generated/antlr-java") { include("**/*.g4") }
+    argumentProviders.add(CommandLineArgumentProvider { grammars.files.map { it.absolutePath }.sorted() })
 
     inputs.dir("src/commonMain/antlr")
     outputs.dir(layout.buildDirectory.dir("generated/antlr/jvmMain/java/").get().asFile)
