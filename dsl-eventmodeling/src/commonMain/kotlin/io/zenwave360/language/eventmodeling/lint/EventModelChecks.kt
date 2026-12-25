@@ -12,6 +12,7 @@ import io.zenwave360.language.eventmodeling.model.EventModelPattern
 import io.zenwave360.language.eventmodeling.model.EventModelPlace
 import io.zenwave360.language.eventmodeling.model.ZdlReference
 import io.zenwave360.language.zdl.ZdlMethod
+import io.zenwave360.language.zdl.ZdlShownData
 import io.zenwave360.language.zfl.semantic.Severity
 
 /**
@@ -25,13 +26,14 @@ internal class EventModelChecks(private val model: EventModel, private val refer
     private val matches = mutableMapOf<String, ModuleMatch>()
     private val findings = mutableListOf<EventModelFinding>()
 
-    private class Method(val ref: CommandRef, val zdl: ZdlMethod) {
-        val shown by lazy { zdl.shown }
-    }
+    private class Method(val ref: CommandRef, val zdl: ZdlMethod)
 
     /** What the blocks are in the ZDLs, by id. A block that is not here is not in any, or has its error already. */
     private val methods = mutableMapOf<String, Method>()
     private val events = mutableMapOf<String, EventRef>()
+
+    /** What each view shows. */
+    private val shownBy = mutableMapOf<CommandRef?, ZdlShownData>()
 
     fun findings(): List<EventModelFinding> {
         model.timelines.flatMap { it.entries }.filter { it.slice == null }.forEach { error("em.slice-missing", "There is no slice '${it.name}'.", it.place) }
@@ -54,7 +56,10 @@ internal class EventModelChecks(private val model: EventModel, private val refer
                 else error("em.event-missing", "Event '${reference.name}' is not in ${reference.module}.", block.place)
             }
             is Command -> method(reference, "command", block.place)?.let { methods[block.id] = it }
-            is View -> method(reference, "view", block.place)?.let { methods[block.id] = it }
+            is View -> method(reference, "view", block.place)?.let {
+                methods[block.id] = it
+                shownBy.getOrPut(it.ref) { it.zdl.shown }
+            }
         }
     }
 
@@ -171,13 +176,17 @@ internal class EventModelChecks(private val model: EventModel, private val refer
     private fun checkShown() {
         val missing = linkedMapOf<Command, MutableSet<String>>()
         model.allTimelines.forEach { timeline ->
-            val seen = mutableListOf<View>()
+            // by what they are in the ZDLs: a long timeline shows the same few views again and again
+            val seen = linkedSetOf<CommandRef?>()
             timeline.entries.mapNotNull { it.slice }.forEach { slice ->
+                // the commands of one screen have the same views
+                val leading = mutableMapOf<Set<String>, List<CommandRef?>>()
                 slice.blocks.filterIsInstance<Command>().filter { graph.patternOf(it) == EventModelPattern.STATE_CHANGE }.forEach { command ->
-                    val notShown = notShown(command, (seen + graph.viewsLeadingTo(command)).distinct())
+                    val from = graph.flowsTo(command).map { (_, block) -> block.id }.toSet()
+                    val notShown = notShown(command, seen + leading.getOrPut(from) { graph.viewsLeadingTo(command, slice).map { methods[it.id]?.ref }.distinct() })
                     if (notShown.isNotEmpty()) missing.getOrPut(command) { linkedSetOf() } += notShown
                 }
-                seen += slice.blocks.filterIsInstance<View>()
+                seen += slice.blocks.filterIsInstance<View>().map { methods[it.id]?.ref }
             }
         }
         missing.forEach { (command, data) ->
@@ -186,10 +195,10 @@ internal class EventModelChecks(private val model: EventModel, private val refer
         }
     }
 
-    private fun notShown(command: Command, views: List<View>): List<String> {
+    private fun notShown(command: Command, views: Set<CommandRef?>): List<String> {
         val method = methods[command.id]?.zdl ?: return emptyList()
         // a view with an error, or without a ZDL, may show anything
-        val shown = views.map { view -> methods[view.id]?.shown?.takeIf { it.complete } ?: return emptyList() }
+        val shown = views.map { view -> shownBy[view]?.takeIf { it.complete } ?: return emptyList() }
         return method.input.filter { field -> field.required && shown.none { it.shows(field.name, method.idOf) } }.map { it.name }
     }
 

@@ -30,6 +30,9 @@ class MarkdownReaderTest {
         assertEquals(listOf("a 3:12-18"), commands(lines(">```mermaid", command.prependIndent(">"), ">```")))
         assertEquals(listOf("a 3:15-21"), commands(lines("> - ```mermaid", command.prependIndent(">   "), ">   ```")))
         assertEquals(listOf("a 3:12-18"), commands(lines("-\t```mermaid", command.prependIndent("\t"), "\t```")))
+        // more marks than those that open it close it too, and fewer or others do not
+        assertEquals(listOf("a 3:11-17", "a 9:11-17"), commands(lines("```mermaid", command, "`````", "text", "", "```mermaid", command, "```")))
+        assertEquals(listOf("a 5:11-17"), commands(lines("````mermaid", "eventmodeling", "```", "~~~~", "tf 01 cmd Shop.a", "````")))
         // one never closed ends with the file, or with what it is in
         assertEquals(listOf("a 3:11-17"), commands(lines("```mermaid", command)))
         assertEquals(listOf("a 3:13-19", "a 6:11-17"), commands(lines("> ```mermaid", command.prependIndent("> "), "```mermaid", command, "```")))

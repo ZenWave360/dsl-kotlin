@@ -17,12 +17,21 @@ internal inline fun String.pass(from: Int, skipped: (Char) -> Boolean): Int {
     return at
 }
 
+/** The YAML before a diagram, without the [indent] of its lines. It starts at [start] of the text. */
+internal class FrontMatter(source: String, val start: Int, end: Int, val indent: Int) {
+    val yaml: String = source.substring(start, end).let { yaml -> if (indent == 0) yaml else yaml.lines().joinToString("\n") { it.drop(minOf(indent, it.pass(0, ::isBlank))) } }
+}
+
 /**
  * What Mermaid reads before the diagram: its front matter and its directives `%%{init: …}%%`, which are blank in [text], so every
  * offset is one of the original. [start] is where the diagram begins, after the front matter.
  */
 internal class MermaidText(source: String) {
-    val start: Int = endOfFrontMatter(source)
+    private val block: Block? = frontMatter(source)
+    val start: Int = block?.after ?: 0
+
+    /** Null when there is none, or when Mermaid passes it without reading it. */
+    val frontMatter: FrontMatter? = block?.close?.let { FrontMatter(source, block.start, it, block.indent) }
     val text: String = withoutDirectives(source, start)
 
     /** Whether it says it is an event model; it may still be a wrong one. */
@@ -44,6 +53,9 @@ internal class MermaidText(source: String) {
         while (line < text.length && !isFence(text, line, "")) line = nextLine(text, line)
         return if (line < text.length) nextLine(text, line) else null
     }
+
+    /** The front matter of a text, from the line [start] to the line [close], and the diagram is [after] it. [close] is null when it is not read. */
+    private class Block(val start: Int, val close: Int?, val after: Int, val indent: Int)
 
     private companion object {
         fun endOfLine(text: String, at: Int) = text.pass(at) { !isBreak(it) }
@@ -70,18 +82,19 @@ internal class MermaidText(source: String) {
         }
 
         /** The front matter ends at the first `---` with the indent of the one that opens it, or at one without indent. Unclosed, it takes all the text. */
-        fun endOfFrontMatter(text: String): Int {
+        fun frontMatter(text: String): Block? {
             var open = 0
             while (open < text.length && isPassed(text, open)) open = nextLine(text, open)
             val indent = text.substring(open, text.pass(open) { isSpace(it) && !isBreak(it) })
-            if (!isFence(text, open, indent)) return 0
+            if (!isFence(text, open, indent)) return null
+            val start = nextLine(text, open)
             var onlyBlank = true
             var empty = -1
             var unindented = -1
-            var line = nextLine(text, open)
+            var line = start
             while (line < text.length) {
                 if (isFence(text, line, indent)) {
-                    if (!onlyBlank) return nextLine(text, line)
+                    if (!onlyBlank) return Block(start, line, nextLine(text, line), indent.length)
                     // one with nothing before it closes the block only when there is no other
                     empty = line
                     onlyBlank = false
@@ -91,7 +104,8 @@ internal class MermaidText(source: String) {
                 }
                 line = nextLine(text, line)
             }
-            return listOf(empty, unindented).firstOrNull { it >= 0 }?.let { nextLine(text, it) } ?: text.length
+            val close = if (empty >= 0) empty else unindented
+            return Block(start, null, if (close >= 0) nextLine(text, close) else text.length, indent.length)
         }
 
         fun withoutDirectives(text: String, start: Int): String {

@@ -27,13 +27,14 @@ class EventModelGraph(model: EventModel) {
         flowsTo(command).flatMap { (flow, block) -> if (block is Trigger && block.kind == EventModelTriggerKind.AUTOMATION) flowsTo(block) else listOf(flow to block) }
             .mapNotNull { (flow, block) -> (block as? Event)?.let { flow to it } }
 
-    /** The views that lead to [block], through any number of flows. */
-    fun viewsLeadingTo(block: EventModelBlock): List<View> {
+    /** The views of [slice] that lead to [block], one of its blocks, through any number of flows in the slice. */
+    fun viewsLeadingTo(block: EventModelBlock, slice: EventModelSlice): List<View> {
+        val own = slice.blocks.map { it.id }.toSet()
         val visited = linkedMapOf<String, EventModelBlock>()
-        val pending = ArrayDeque(before(block))
+        val pending = ArrayDeque(before(block).filter { it.id in own })
         while (pending.isNotEmpty()) {
             val next = pending.removeFirst()
-            if (visited.put(next.id, next) == null) pending += before(next)
+            if (visited.put(next.id, next) == null) pending += before(next).filter { it.id in own }
         }
         return visited.values.filterIsInstance<View>()
     }

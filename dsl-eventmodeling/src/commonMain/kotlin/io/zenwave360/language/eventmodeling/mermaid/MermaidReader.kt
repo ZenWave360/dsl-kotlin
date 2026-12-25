@@ -11,8 +11,11 @@ import io.zenwave360.language.eventmodeling.model.EventModelReading
 import io.zenwave360.language.eventmodeling.model.EventModelSlice
 import io.zenwave360.language.eventmodeling.model.EventModelTriggerKind
 import io.zenwave360.language.eventmodeling.model.ZdlReference
+import io.zenwave360.language.eventmodeling.yaml.problem
+import io.zenwave360.language.eventmodeling.yaml.yamlDocuments
 import io.zenwave360.language.source.SourceRef
 import io.zenwave360.language.zfl.semantic.Severity
+import it.krzeminski.snakeyaml.engine.kmp.exceptions.YamlEngineException
 
 /** The `eventmodeling` diagram of Mermaid, https://mermaid.js.org/syntax/eventmodeling.html (spec:flows/event-modeling#em-r17). */
 class MermaidReader : EventModelReader {
@@ -39,7 +42,7 @@ private class DiagramModel(private val format: String, private val file: String,
     private val findings = mutableListOf<EventModelFinding>()
 
     /** Without the module of anything, there is nothing to look for in a ZDL. */
-    private val isSketch = diagram.frames.none { it.kind.band > 0 && '.' in it.name.text && !it.isExternal }
+    private val isSketch = diagram.frames.none { it.hasModule }
     private val references = mutableMapOf<String, ZdlReference>()
 
     /** Those of each data, which several frames may share. */
@@ -70,8 +73,8 @@ private class DiagramModel(private val format: String, private val file: String,
         val blocks = frames.mapIndexed { index, frame -> block("$index", frame) }
         val arrows = diagram.arrows()
         if (!isSketch) checkEvents(arrows)
-        val flows = arrows.filter { FLOWS[frames[it.from].kind]!!.contains(frames[it.to].kind) }
-            .groupBy({ it.to }) { EventModelFlow("${it.from}", "${it.to}", it.stated?.let(::place)) }
+        checkFrontMatter()
+        val flows = flows(arrows).groupBy({ maxOf(it.from, it.to) }) { EventModelFlow("${it.from}", "${it.to}", it.stated?.let(::place)) }
         // the diagram has no slices: each one starts where someone, or something, acts
         val starts = frames.indices.filter { it == 0 || frames[it].isReset || frames[it].kind.band == 0 }
         val slices = starts.mapIndexed { index, start ->
@@ -81,15 +84,47 @@ private class DiagramModel(private val format: String, private val file: String,
         return EventModelReading(EventModel(format, file, slices, emptyList()), references, findings)
     }
 
-    /** An arrow between two events is no flow, so no check would say that the second is not looked at. */
-    private fun checkEvents(arrows: List<Arrow>) {
-        val frames = diagram.frames
-        arrows.filter { it.from != it.to && frames[it.to].kind == FrameKind.EVENT && !frames[it.to].isExternal }.groupBy({ it.to }, { frames[it.from].kind }).forEach { (event, from) ->
-            if (FrameKind.EVENT in from && FrameKind.COMMAND !in from) {
-                val message = "This event comes from another event, so nobody can check who emits it. If a command does, write `->> <number of the command>`."
-                findings += EventModelFinding("em.event-from-event", Severity.WARNING, message, format, place(frames[event].name))
-            }
+    /** Mermaid does not draw a diagram with a front matter that it cannot read. */
+    private fun checkFrontMatter() {
+        val front = diagram.source.frontMatter ?: return
+        try {
+            yamlDocuments(front.yaml)
+        } catch (e: YamlEngineException) {
+            val problem = e.problem()
+            val column = problem.column + 1 + front.indent
+            error("em.syntax", problem.message, EventModelPlace(SourceRef(file, lines[front.start] + problem.line, column), column + 1))
         }
+    }
+
+    /** An event that no command has an arrow to is in no flow from one, so the checks would pass it without a word. */
+    private fun checkEvents(arrows: List<Arrow>) {
+        val emitted = arrows.filter { diagram.frames[it.from].kind == FrameKind.COMMAND }.map { it.to }.toSet()
+        diagram.frames.forEachIndexed { at, frame ->
+            val hadHappened = at == 0 || frame.isReset
+            if (frame.kind != FrameKind.EVENT || !frame.hasModule || hadHappened || at in emitted || diagram.isMissingArrows(at)) return@forEachIndexed
+            val message = "No command has an arrow to this event, so nobody can check who emits it. Write `->> <number of the command>`, or `rf` instead of `tf` if it had already happened."
+            findings += EventModelFinding("em.event-without-command", Severity.WARNING, message, format, place(frame.name))
+        }
+    }
+
+    /** The arrows that join two blocks as Event Modeling does, each once. */
+    private fun flows(arrows: List<Arrow>): List<Arrow> {
+        val frames = diagram.frames
+        // the screens that show each view: the ones it is drawn after, by itself or after another view of theirs
+        val screens = mutableMapOf<Int, Set<Int>>()
+        return arrows.flatMap { arrow ->
+            val from = frames[arrow.from].kind
+            val to = frames[arrow.to].kind
+            val shownIn = if (from == FrameKind.UI) setOf(arrow.from) else screens[arrow.from].orEmpty()
+            when {
+                to == FrameKind.VIEW && from != FrameKind.EVENT -> {
+                    screens[arrow.to] = screens[arrow.to].orEmpty() + shownIn
+                    shownIn.map { Arrow(arrow.to, it, arrow.stated) }
+                }
+                to == FrameKind.COMMAND && from == FrameKind.VIEW -> shownIn.map { Arrow(it, arrow.to, arrow.stated) }
+                else -> listOf(arrow).filter { to in FLOWS.getValue(from) }
+            }
+        }.distinctBy { it.from to it.to }
     }
 
     private fun block(id: String, frame: Frame): EventModelBlock {
@@ -163,10 +198,6 @@ private class DataFields(data: Piece) {
         while (at < end) {
             at = text.pass(at) { isSpace(it) || it == ',' }
             if (at >= end) break
-            if (text.startsWith("%%", at) || text.startsWith("//", at)) {
-                at = text.pass(at) { !isBreak(it) }
-                continue
-            }
             val name = name()
             at = text.pass(at, ::isBlank)
             if (name != null && at < end && text[at] == ':') {
@@ -186,23 +217,39 @@ private class DataFields(data: Piece) {
         return Piece(text.substring(start, close), offset + start, offset + close)
     }
 
-    /** Up to the comma or the end of the line that ends it. */
+    /** Up to the comma or the end of the line that ends it, without its comments. */
     private fun value(): String {
-        val start = at
+        val value = StringBuilder()
         var depth = 0
         var quote: Char? = null
         while (at < end) {
             val c = text[at]
             if (depth <= 0 && (isBreak(c) || (quote == null && c == ','))) break
+            val comment = if (quote == null) endOfComment() else at
+            if (comment > at) {
+                at = comment
+                continue
+            }
             when {
                 quote != null -> if (c == quote || isBreak(c)) quote = null
                 c == '"' || c == '\'' -> quote = c
                 c == '{' || c == '[' || c == '(' -> depth++
                 c == '}' || c == ']' || c == ')' -> depth--
             }
+            value.append(c)
             at++
         }
-        return text.substring(start, at)
+        return value.toString()
+    }
+
+    /** The end of the comment that starts here, or here: `//` and `%%`, but not the one of an address, `#` after a blank and `/* … */`. */
+    private fun endOfComment(): Int {
+        val before = text[at - 1]
+        return when {
+            text.startsWith("/*", at) -> text.indexOf("*/", at + 2).let { if (it < 0) end else minOf(it + 2, end) }
+            text.startsWith("%%", at) || (text.startsWith("//", at) && before != ':') || (text[at] == '#' && isSpace(before)) -> minOf(text.pass(at) { !isBreak(it) }, end)
+            else -> at
+        }
     }
 
     private companion object {

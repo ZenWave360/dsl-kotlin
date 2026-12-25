@@ -13,15 +13,10 @@ import io.zenwave360.language.eventmodeling.model.EventModelTimeline
 import io.zenwave360.language.eventmodeling.model.EventModelTimelineEntry
 import io.zenwave360.language.eventmodeling.model.EventModelTriggerKind
 import io.zenwave360.language.eventmodeling.model.ZdlReference
+import io.zenwave360.language.eventmodeling.yaml.problem
+import io.zenwave360.language.eventmodeling.yaml.yamlDocuments
 import io.zenwave360.language.source.SourceRef
 import io.zenwave360.language.zfl.semantic.Severity
-import it.krzeminski.snakeyaml.engine.kmp.api.LoadSettings
-import it.krzeminski.snakeyaml.engine.kmp.api.lowlevel.Compose
-import it.krzeminski.snakeyaml.engine.kmp.api.lowlevel.Parse
-import it.krzeminski.snakeyaml.engine.kmp.events.CollectionEndEvent
-import it.krzeminski.snakeyaml.engine.kmp.events.CollectionStartEvent
-import it.krzeminski.snakeyaml.engine.kmp.exceptions.MarkedYamlEngineException
-import it.krzeminski.snakeyaml.engine.kmp.exceptions.ParserException
 import it.krzeminski.snakeyaml.engine.kmp.exceptions.YamlEngineException
 import it.krzeminski.snakeyaml.engine.kmp.nodes.MappingNode
 import it.krzeminski.snakeyaml.engine.kmp.nodes.Node
@@ -41,7 +36,7 @@ class EmlangReader : EventModelReader {
     override fun read(fileName: String, text: String): EventModelReading = EmlangDocument(format, fileName, withoutBom(text)).read()
 
     private fun rootKeys(text: String): List<String> = try {
-        documents(withoutBom(text)).filterNot { it.isNull() }.flatMap { root ->
+        yamlDocuments(withoutBom(text)).filterNot { it.isNull() }.flatMap { root ->
             (root as? MappingNode)?.value?.map { (it.keyNode as? ScalarNode)?.value ?: "" } ?: listOf("")
         }
     } catch (e: YamlEngineException) {
@@ -54,22 +49,6 @@ class EmlangReader : EventModelReader {
 private val ROOT_KEYS = setOf("slices", "timelines", "imports")
 
 private fun withoutBom(text: String) = text.removePrefix("\uFEFF")
-
-private const val MAX_DEPTH = 100
-
-private fun documents(text: String): List<Node> {
-    checkDepth(text)
-    return Compose(LoadSettings()).composeAll(text).toList()
-}
-
-/** The composer calls itself for each level, and thousands of them overflow the stack. The events come one by one. */
-private fun checkDepth(text: String) {
-    var depth = 0
-    Parse(LoadSettings()).parse(text).forEach { event ->
-        if (event is CollectionStartEvent && ++depth > MAX_DEPTH) throw ParserException("it has more than $MAX_DEPTH levels", event.startMark)
-        if (event is CollectionEndEvent) depth--
-    }
-}
 
 private fun Node.isNull() = this is ScalarNode && tag == Tag.NULL
 
@@ -89,11 +68,11 @@ private class EmlangDocument(private val format: String, private val file: Strin
 
     fun read(): EventModelReading {
         val roots = try {
-            documents(text)
+            yamlDocuments(text)
         } catch (e: YamlEngineException) {
-            val mark = (e as? MarkedYamlEngineException)?.let { it.problemMark ?: it.contextMark }
-            val at = SourceRef(file, (mark?.line ?: 0) + 1, (mark?.column ?: 0) + 1)
-            error("em.syntax", "This is not YAML: ${(e as? MarkedYamlEngineException)?.problem ?: e.message}.", EventModelPlace(at, at.column + 1))
+            val problem = e.problem()
+            val at = SourceRef(file, problem.line + 1, problem.column + 1)
+            error("em.syntax", problem.message, EventModelPlace(at, at.column + 1))
             return EventModelReading(null, emptyMap(), findings)
         }
         val slices = mutableListOf<EventModelSlice>()

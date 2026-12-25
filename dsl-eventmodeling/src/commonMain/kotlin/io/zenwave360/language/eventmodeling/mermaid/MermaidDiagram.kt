@@ -35,13 +35,16 @@ internal class Frame(
 
     /** An event from outside, which is in no module. */
     val isExternal: Boolean get() = kind == FrameKind.EVENT && name.text.startsWith("External.")
+
+    /** Whether it says what module it is in: a screen or an automation is in none. */
+    val hasModule: Boolean get() = kind.band > 0 && '.' in name.text && !isExternal
 }
 
 /** An arrow that Mermaid draws, between two frames by their order; [stated] is null when no `->>` says it. */
 internal class Arrow(val from: Int, val to: Int, val stated: Piece?)
 
 /** Reads an `eventmodeling` diagram as Mermaid 13 does. What is wrong is an error, and the rest is read. */
-internal class MermaidDiagram(source: MermaidText) {
+internal class MermaidDiagram(val source: MermaidText) {
     private val text = source.text
     private val tokens = MermaidLexer(text, source.start).tokens()
     private var next = 0
@@ -49,6 +52,9 @@ internal class MermaidDiagram(source: MermaidText) {
     private val found = mutableListOf<Frame>()
     private val numbers = mutableMapOf<String, Int>()
     private val failed = mutableSetOf<String>()
+
+    /** The order that each frame that is wrong would have. */
+    private val failedAt = mutableSetOf<Int>()
     private val data = mutableMapOf<String, Piece>()
     private val problems = mutableListOf<Pair<String, Piece>>()
 
@@ -100,6 +106,18 @@ internal class MermaidDiagram(source: MermaidText) {
                 else -> listOf(Arrow(other[to], to, null))
             }
         }
+    }
+
+    /** The frames whose inferred arrow may not be the one meant: one that is wrong is nearer than where it comes from. */
+    private val afterFailed: BooleanArray by lazy {
+        val after = BooleanArray(found.size)
+        found.indices.forEach { at -> after[at] = at in failedAt || (at > 0 && after[at - 1] && found[at - 1].lane == found[at].lane) }
+        after
+    }
+
+    /** Whether an arrow of a frame is not drawn, or may be another, because of something that is an error already. */
+    fun isMissingArrows(at: Int): Boolean = found[at].sources.let { sources ->
+        if (sources.isEmpty()) afterFailed[at] else sources.any { source -> numbers[source.text].let { it == null || it > at } }
     }
 
     private fun checkSources(index: Int, frame: Frame) = frame.sources.forEach { source ->
@@ -157,6 +175,7 @@ internal class MermaidDiagram(source: MermaidText) {
             found += Frame(number.text, isReset, kind, name, sources, dataName, inline)
         } catch (e: Unexpected) {
             failed += number.text
+            failedAt += found.size
             throw e
         }
     }
