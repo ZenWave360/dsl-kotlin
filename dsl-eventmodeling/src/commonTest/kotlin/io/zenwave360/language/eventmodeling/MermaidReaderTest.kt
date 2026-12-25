@@ -97,6 +97,31 @@ class MermaidReaderTest {
     )
 
     @Test
+    fun aDiagramWithoutModulesIsASketch() {
+        fun rules(text: String) = EventModeling().check("a.mmd", text, Fixture.zdls).findings.map { it.at.replace(" mermaid a.mmd:", " ") }
+        val sketch = "eventmodeling\ntf 01 ui Clerk.Orders\ntf 02 cmd Place { sku: Nothing }\ntf 03 evt Placed\ntf 04 evt Paid ->> 03\ntf 05 rmo Orders\ntf 06 pcr Shop.Payer\n"
+        assertEquals(emptyList(), rules(sketch))
+        assertEquals(6, read(sketch).model!!.slices.sumOf { it.blocks.size })
+        // what comes from outside says no module
+        assertEquals(emptyList(), rules(sketch + "rf 07 evt External.Paid"))
+        assertEquals(listOf("ERROR em.syntax 8:4-6"), rules(sketch + "tf 07"))
+        val withOne = listOf("ERROR em.name 3:11-16", "ERROR em.name 4:11-17", "ERROR em.name 5:11-15", "WARNING em.event-from-event 5:11-15", "ERROR em.name 6:11-17")
+        listOf("evt Shop.OrderPlaced", "cmd Shop.countOrder", "rmo Shop.listOrders").forEach { assertEquals(withOne, rules(sketch + "rf 07 $it")) }
+    }
+
+    @Test
+    fun anEventThatComesFromAnotherEventIsNotChecked() {
+        val start = "eventmodeling\ntf 01 ui A.S\ntf 02 cmd M.c\ntf 03 evt M.E\n"
+        val warning = "WARNING em.event-from-event 5:11-14 This event comes from another event, so nobody can check who emits it. If a command does, write `->> <number of the command>`."
+        listOf("tf 04 evt N.F", "tf 04 evt N.F ->> 03", "rf 04 evt N.F ->> 01 ->> 03").forEach { assertEquals(listOf(warning), findings(start + it)) }
+        // from the command, also besides an event; and what does not come from an event
+        listOf("tf 04 evt N.F ->> 02", "tf 04 evt N.F ->> 03 ->> 02", "tf 04 evt M.F", "rf 04 evt N.F", "tf 04 evt N.F ->> 01", "tf 04 evt N.F ->> 04", "tf 04 rmo N.v\ntf 05 evt M.F", "tf 04 pcr P\ntf 05 evt M.F")
+            .forEach { assertEquals(emptyList(), findings(start + it), it) }
+        // no command of ours emits it
+        assertEquals(emptyList(), findings(start + "tf 04 evt External.Paid"))
+    }
+
+    @Test
     fun theFlowsAreTheArrowsBetweenWhatEventModelingJoins() {
         val inferred = "eventmodeling\ntf 01 ui A.S\ntf 02 cmd M.c\ntf 03 evt M.E\ntf 04 evt M.F\ntf 05 rmo M.v\n"
         // the second event is in the lane of the first, so it comes from the command too
@@ -200,7 +225,7 @@ class MermaidReaderTest {
 
     @Test
     fun thePlacesCountCharactersAndNotTheirHalves() {
-        val lines = listOf("eventmodeling", "/* 😀😀 */ tf 01 cmd place", "tf 02 evt Placed")
+        val lines = listOf("eventmodeling", "/* 😀😀 */ tf 01 cmd place", "tf 02 evt Placed", "rf 03 rmo M.v")
         val expected = listOf("ERROR em.name 2:20-25", "ERROR em.name 3:11-17")
         listOf("\n", "\r\n").forEach { end -> assertEquals(expected, findings(lines.joinToString(end)).map { it.split(" ").take(3).joinToString(" ") }) }
         assertEquals(expected, findings("\uFEFF" + lines.joinToString("\n")).map { it.split(" ").take(3).joinToString(" ") })

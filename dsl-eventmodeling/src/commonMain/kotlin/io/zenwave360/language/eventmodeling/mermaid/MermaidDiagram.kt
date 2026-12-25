@@ -32,6 +32,9 @@ internal class Frame(
 ) {
     /** Mermaid draws a lane for each module, and sees one only in a name of two parts. */
     val lane: Pair<Int, String?> = kind.band to name.text.split('.').let { if (it.size == 2) it[0] else null }
+
+    /** An event from outside, which is in no module. */
+    val isExternal: Boolean get() = kind == FrameKind.EVENT && name.text.startsWith("External.")
 }
 
 /** An arrow that Mermaid draws, between two frames by their order; [stated] is null when no `->>` says it. */

@@ -37,6 +37,9 @@ class MermaidReader : EventModelReader {
 /** The model that a diagram says. */
 private class DiagramModel(private val format: String, private val file: String, private val text: String, private val diagram: MermaidDiagram) {
     private val findings = mutableListOf<EventModelFinding>()
+
+    /** Without the module of anything, there is nothing to look for in a ZDL. */
+    private val isSketch = diagram.frames.none { it.kind.band > 0 && '.' in it.name.text && !it.isExternal }
     private val references = mutableMapOf<String, ZdlReference>()
 
     /** Those of each data, which several frames may share. */
@@ -65,7 +68,9 @@ private class DiagramModel(private val format: String, private val file: String,
         diagram.errors.forEach { (message, piece) -> error("em.syntax", message, place(piece)) }
         val frames = diagram.frames
         val blocks = frames.mapIndexed { index, frame -> block("$index", frame) }
-        val flows = diagram.arrows().filter { FLOWS[frames[it.from].kind]!!.contains(frames[it.to].kind) }
+        val arrows = diagram.arrows()
+        if (!isSketch) checkEvents(arrows)
+        val flows = arrows.filter { FLOWS[frames[it.from].kind]!!.contains(frames[it.to].kind) }
             .groupBy({ it.to }) { EventModelFlow("${it.from}", "${it.to}", it.stated?.let(::place)) }
         // the diagram has no slices: each one starts where someone, or something, acts
         val starts = frames.indices.filter { it == 0 || frames[it].isReset || frames[it].kind.band == 0 }
@@ -74,6 +79,17 @@ private class DiagramModel(private val format: String, private val file: String,
             EventModelSlice("${frames[start].number} ${frames[start].name.text}", blocks.slice(own), own.flatMap { flows[it].orEmpty() }, blocks[start].place)
         }
         return EventModelReading(EventModel(format, file, slices, emptyList()), references, findings)
+    }
+
+    /** An arrow between two events is no flow, so no check would say that the second is not looked at. */
+    private fun checkEvents(arrows: List<Arrow>) {
+        val frames = diagram.frames
+        arrows.filter { it.from != it.to && frames[it.to].kind == FrameKind.EVENT && !frames[it.to].isExternal }.groupBy({ it.to }, { frames[it.from].kind }).forEach { (event, from) ->
+            if (FrameKind.EVENT in from && FrameKind.COMMAND !in from) {
+                val message = "This event comes from another event, so nobody can check who emits it. If a command does, write `->> <number of the command>`."
+                findings += EventModelFinding("em.event-from-event", Severity.WARNING, message, format, place(frames[event].name))
+            }
+        }
     }
 
     private fun block(id: String, frame: Frame): EventModelBlock {
@@ -94,9 +110,8 @@ private class DiagramModel(private val format: String, private val file: String,
                 EventModelBlock.View(id, name, lane, fields, place)
             }
             FrameKind.EVENT -> {
-                val isExternal = lane == "External"
-                if (!isExternal) refer(id, written, 2..2, "An event is written Module.Event, not '$written'.", place)
-                EventModelBlock.Event(id, name, lane, isExternal, fields, place)
+                if (!frame.isExternal) refer(id, written, 2..2, "An event is written Module.Event, not '$written'.", place)
+                EventModelBlock.Event(id, name, lane, frame.isExternal, fields, place)
             }
         }
     }
@@ -104,7 +119,7 @@ private class DiagramModel(private val format: String, private val file: String,
     private fun refer(id: String, written: String, size: IntRange, problem: String, place: EventModelPlace) {
         val parts = written.split('.')
         if (parts.size in size) references[id] = ZdlReference(parts.first(), parts.getOrNull(1)?.takeIf { parts.size == 3 }, parts.last())
-        else error("em.name", problem, place)
+        else if (!isSketch) error("em.name", problem, place)
     }
 
     private fun fieldsOf(data: Piece): List<EventModelField> = DataFields(data).read().map { (name, type) ->

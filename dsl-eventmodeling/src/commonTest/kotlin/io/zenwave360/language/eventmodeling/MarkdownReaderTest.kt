@@ -100,6 +100,15 @@ class MarkdownReaderTest {
         assertEquals(reading.findings, windows.findings)
     }
 
+    /** spec:flows/event-modeling#em-r17: a sketch is one diagram, not the file. */
+    @Test
+    fun aSketchBesideAnotherDiagramIsStillOne() {
+        val sketch = "```mermaid\neventmodeling\ntf 01 cmd Place\ntf 02 evt Placed\n```\n"
+        val other = "```mermaid\neventmodeling\ntf 01 cmd Shop.cancelOrder\ntf 02 evt Cancelled\n```\n"
+        val findings = EventModeling().check("a.md", sketch + other + sketch, Fixture.zdls).findings
+        assertEquals(listOf("ERROR em.name mermaid a.md:9:11-20"), findings.map { it.at })
+    }
+
     @Test
     fun halfWrittenIsReadWithoutFailing() {
         val texts = listOf(twoFences, readTestFile("arcadia-monolith/eventmodeling/mermaid/customer-order.md"))
