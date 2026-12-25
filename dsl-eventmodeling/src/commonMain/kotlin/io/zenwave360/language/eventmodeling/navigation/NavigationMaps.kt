@@ -1,6 +1,7 @@
 package io.zenwave360.language.eventmodeling.navigation
 
 import io.zenwave360.language.eventmodeling.EventModeling
+import io.zenwave360.language.eventmodeling.lint.ModuleMatch
 import io.zenwave360.language.eventmodeling.lint.Modules
 import io.zenwave360.language.eventmodeling.lint.Paths
 import io.zenwave360.language.eventmodeling.lint.Reactions
@@ -11,7 +12,7 @@ import kotlin.jvm.JvmOverloads
 /** An event model that the host has. */
 data class EventModelFile(val path: String, val text: String)
 
-/** A file that could not be read, or not whole. */
+/** A file that could not be read, or not whole: an event model, or a ZDL or a ZFL that the map uses. */
 data class NavigationProblem(val file: String, val message: String)
 
 data class NavigationReading(val graph: NavigationGraph, val problems: List<NavigationProblem>)
@@ -48,7 +49,21 @@ class NavigationMaps(private val modeling: EventModeling = EventModeling()) {
             if (isSketch) null else NavigationModel(model, reading.references, modules)
         }
         val graph = NavigationBuilder(models, NavigationZdls(modules, models, Reactions(modules, zfls.sortedBy { Paths.key(it.path) }))).build(files)
+        problems += brokenZdls(models, modules) + zfls.sortedBy { Paths.key(it.path) }.distinctBy { Paths.key(it.path) }.mapNotNull { zfl -> zfl.syntaxError?.let { NavigationProblem(zfl.path, it) } }
         return NavigationReading(graph, problems)
+    }
+
+    /** Those of the modules that the event models name, and the ones in a folder with them: the host may offer those of other systems. */
+    private fun brokenZdls(models: List<NavigationModel>, modules: Modules): List<NavigationProblem> {
+        val named = models.flatMap { model -> model.references.values.map { it.module } }.distinct().mapNotNull { name ->
+            when (val match = modules.find(name)) {
+                is ModuleMatch.Found -> match.module
+                is ModuleMatch.Failed -> match.module
+            }
+        }
+        val folders = named.mapNotNull { it.file?.path }.map(::folder).toSet()
+        return modules.all.mapNotNull { it.file }.filter { folder(it.path) in folders }.sortedBy { Paths.key(it.path) }
+            .mapNotNull { zdl -> zdl.syntaxError?.let { NavigationProblem(zdl.path, it) } }
     }
 
     private fun folder(path: String): String = Paths.key(path).substringBeforeLast('/', "")

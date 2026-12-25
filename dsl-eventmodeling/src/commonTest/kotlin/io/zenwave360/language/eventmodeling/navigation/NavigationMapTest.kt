@@ -142,6 +142,22 @@ class NavigationMapTest {
     }
 
     @Test
+    fun aBrokenZdlOrZflOfTheMapIsAProblem() {
+        val frames = mermaid("rmo Shop.listOrders", "ui Client.Orders", "cmd Shop.closeOrder", "cmd Shop.payOrder")
+        val broken = SHOP.replace("service OrderService", "service {{")
+        fun other(path: String) = ZdlFile(path, broken.replace("urn:acme:shop", "urn:acme:${path.substringAfter('/')}"))
+        val files = listOf(EventModelFile("em/a.mmd", frames), EventModelFile("em/b.mmd", frames))
+        val zfls = listOf(ZflFile("flows/bad.zfl", "flow {{"), ZflFile("flows/good.zfl", "flow F {\n}"))
+        val reading = NavigationMaps().read(files, listOf(ZdlFile("models/shop.zdl", broken), other("models/bank.zdl"), other("elsewhere/bakery.zdl")), zfls)
+        assertEquals(listOf("models/bank.zdl", "models/shop.zdl", "flows/bad.zfl"), reading.problems.map { it.file })
+        val line = broken.lines().indexOfFirst { "service {{" in it } + 1
+        assertTrue(reading.problems.take(2).all { it.message.startsWith("Line $line: ") }, reading.problems.toString())
+        assertEquals(NavigationMaps().read(files, emptyList()).graph, reading.graph)
+        // one that is right is no problem, and what it says is used
+        assertEquals(emptyList(), NavigationMaps().read(files, listOf(shop, other("elsewhere/bakery.zdl"))).problems)
+    }
+
+    @Test
     fun nothingGivesAnEmptyMap() {
         val empty = NavigationMaps().read(emptyList(), listOf(shop)).graph
         assertEquals("""{"screens":[],"actions":[],"views":[],"edges":[],"unused":[],"findings":[],"files":[]}""", empty.toJson())

@@ -23,8 +23,13 @@ class ZdlFile private constructor(val path: String, private val text: (() -> Str
     /** The `id` of its `config`, read without parsing the rest. */
     internal val id: String? by lazy { (if (parsed != null) ZdlLookup(parsed).id else ZdlParser().readId(content.orEmpty()))?.takeIf { it.isNotBlank() } }
 
+    private val source: ZdlModel by lazy { parsed ?: ZdlParser().parseModel(content.orEmpty()) }
+
     /** Null when it has syntax errors. */
-    internal val zdl: ZdlLookup? by lazy { ZdlLookup(parsed ?: ZdlParser().parseModel(content.orEmpty())).takeUnless { it.hasSyntaxErrors } }
+    internal val zdl: ZdlLookup? by lazy { ZdlLookup(source).takeUnless { it.hasSyntaxErrors } }
+
+    /** The first one, with its line. */
+    internal val syntaxError: String? get() = syntaxError(source.getProblems())
 
     /** False when it surely has no `@listener` of [event], without parsing it. */
     internal fun mayListenTo(event: String): Boolean = content?.let { "@listener" in it && event in it } ?: true
@@ -36,6 +41,10 @@ class ZdlFile private constructor(val path: String, private val text: (() -> Str
     }
 }
 
+private fun syntaxError(problems: List<Map<String, Any?>>): String? =
+    problems.filter { it["path"] == "syntax" || it["path"] == "parser" }.map { (it["location"] as? IntArray)?.getOrNull(2) to it["message"] }
+        .minByOrNull { (line, _) -> line ?: 1 }?.let { (line, message) -> "Line ${line ?: 1}: $message" }
+
 /** A ZFL that the host has, parsed at most once and only if a check needs it, as a [ZdlFile]. */
 class ZflFile private constructor(val path: String, private val text: (() -> String)?, parsed: ZflModel?) {
     constructor(path: String, text: String) : this(path, { text }, null)
@@ -44,10 +53,11 @@ class ZflFile private constructor(val path: String, private val text: (() -> Str
 
     private val source: ZflModel by lazy { parsed ?: ZflParser().parseModel(text?.invoke().orEmpty(), path) }
 
+    /** The first one, with its line. */
+    internal val syntaxError: String? get() = syntaxError(source.getProblems())
+
     /** Null when it cannot be parsed. */
-    internal val model: ZflSemanticModel? by lazy {
-        if (source.getProblems().any { it["path"] == "syntax" || it["path"] == "parser" }) null else ZflSemanticAnalyzer().analyze(source)
-    }
+    internal val model: ZflSemanticModel? by lazy { if (syntaxError != null) null else ZflSemanticAnalyzer().analyze(source) }
 
     /** The files in the `@zdl` of [system], as they are written. */
     internal fun zdlsOf(system: String): List<String> {
