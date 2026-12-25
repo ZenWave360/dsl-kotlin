@@ -1,5 +1,6 @@
 package io.zenwave360.language.zfl.lint
 
+import io.zenwave360.language.zdl.ZdlModel
 import io.zenwave360.language.zdl.ZdlParser
 import io.zenwave360.language.zfl.semantic.Severity
 import io.zenwave360.language.zfl.walk.ZflFlowWalk
@@ -72,6 +73,50 @@ class ZflZdlUsageTest {
     }
 
     private fun usage(zdl: String, flow: String = this.flow) = check(zdl, flow).usage
+
+    /** The ZDLs of the flow, which fail at the read [failsAt] of one of them by its system. */
+    private class ReadZdls(zdl: ZdlModel, private val failsAt: Int? = null, private val zdls: Map<String, ZdlModel> = mapOf("Shop" to zdl)) : Map<String, ZdlModel> by zdls {
+        var reads = 0
+
+        override fun get(key: String): ZdlModel? = if (++reads == failsAt) error("broken") else zdls[key]
+    }
+
+    @Test
+    fun aFailureOfTheUsageIsAFindingAndLeavesThoseOfTheLinter() {
+        val model = ZflLinter().lint(flow.replace("Order: CONFIRMED", "Order: SHIPPED"), "order.zfl").model
+        val all = ReadZdls(ZdlParser().parseModel(zdl))
+        val right = ZflZdlLinter().check(model, all)
+        assertEquals(emptyList(), right.usage)
+        assertTrue(right.diagnostics.isNotEmpty())
+
+        // the usage is what reads them last
+        val result = ZflZdlLinter().check(model, ReadZdls(ZdlParser().parseModel(zdl), failsAt = all.reads))
+        assertEquals(right.diagnostics, result.diagnostics)
+        assertEquals(right.walks, result.walks)
+        val failure = result.usage.single()
+        assertEquals("zfl.zdl.check-failed", failure.ruleId)
+        assertEquals("What the flows use of their ZDLs could not be checked: broken.", failure.message)
+        assertEquals(Severity.WARNING, failure.severity)
+        assertEquals("order.zfl", failure.sourceRef.file)
+    }
+
+    @Test
+    fun aFailureOfTheLinterIsAFindingAndLeavesTheUsage() {
+        // the usage of a command of a service that is missing never looks for an entity
+        val zdl = ZdlParser().parseModel(zdl.replace("service OrderService", "service OtherService"))
+        zdl["entities"] = object : MutableMap<String, Any?> by mutableMapOf() {
+            override val entries get() = error("broken")
+            override val keys get() = error("broken")
+            override val values get() = error("broken")
+            override fun get(key: String) = error("broken")
+        }
+        val result = ZflZdlLinter().check(ZflLinter().lint(flow, "order.zfl").model, mapOf("Shop" to zdl))
+        assertEquals(
+            listOf("Flow 'OrderFlow' could not be checked against its ZDLs: broken.", "The flows could not be walked over the lifecycles of their views: broken."),
+            result.diagnostics.map { it.message },
+        )
+        assertEquals(listOf("zfl.zdl.service-missing"), result.usage.map { it.ruleId }.distinct())
+    }
 
     @Test
     fun aFlowThatIsRightHasNoFinding() {

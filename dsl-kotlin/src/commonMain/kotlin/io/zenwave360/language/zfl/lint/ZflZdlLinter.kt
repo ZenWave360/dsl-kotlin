@@ -50,10 +50,28 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
             result += ZflSemanticDiagnostic("System '$it' has no ZDL: its aggregates, events and commands are not checked.", Severity.INFO, null)
         }
         val index = ZdlIndex(zdls)
-        model.flows.forEach { flow -> result += FlowLint(flow, index).run() }
-        val walks = walker.walk(model, zdls)
+        fun failed(what: String, at: SourceRef?) = { reason: String -> result += ZflSemanticDiagnostic("$what: $reason.", Severity.WARNING, at) }
+        model.flows.forEach { flow ->
+            guarded(failed("Flow '${flow.name}' could not be checked against its ZDLs", flow.sourceRef)) { FlowLint(flow, index).run() }?.let { result += it }
+        }
+        val at = model.flows.firstNotNullOfOrNull { it.sourceRef }
+        val walks = guarded(failed("The flows could not be walked over the lifecycles of their views", at)) { walker.walk(model, zdls) }.orEmpty()
         result += zflWalkDiagnostics(walks)
-        return ZflZdlLintResult(result, walks, zflZdlUsage(model, zdls, walks))
+        var usage = emptyList<ZflZdlUsageFinding>()
+        guarded({ usage = listOf(usageFailed(it, at)) }) { usage = zflZdlUsage(model, zdls, walks) }
+        return ZflZdlLintResult(result, walks, usage)
+    }
+
+    private fun usageFailed(reason: String, at: SourceRef?) = ZflZdlUsageFinding(
+        "zfl.zdl.check-failed", "What the flows use of their ZDLs could not be checked: $reason.", Severity.WARNING, at ?: SourceRef("<unknown>", 1, 1),
+    )
+
+    /** One part that fails is a finding, and does not take the others with it. */
+    private fun <T : Any> guarded(failed: (String) -> Unit, part: () -> T): T? = try {
+        part()
+    } catch (e: Throwable) {
+        failed((e.message ?: e.toString()).removeSuffix("."))
+        null
     }
 
     private class FlowLint(val flow: ZflFlow, val zdl: ZdlIndex) {
