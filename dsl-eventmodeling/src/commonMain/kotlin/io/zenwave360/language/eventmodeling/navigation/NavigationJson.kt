@@ -25,7 +25,7 @@ import kotlinx.serialization.json.put
  *             journeys: [string], sources: [place], zdl?: place }]
  * views    [{ id, module?, service?, name, title, description?, kind?: "list" | "detail", type?, input: [field], output: [field], sources: [place], zdl?: place }]
  * edges    [{ from: id, to: id, kind: "action" | "success" | "failure" | "open" | "next", names: [string] }]
- * unused   [{ module, service, description?, operations: [{ name, title, description?, isQuery, isAutomatic }], zdl?: place }]
+ * unused   [{ module, service, description?, operations: [{ name, title, description?, isQuery }], zdl?: place }]
  * findings [{ ruleId, severity: "error" | "warning" | "info", message, screen?: id, action?: id, file, line, column, endColumn }]
  * files    [{ file, state: "read" | "sketch" | "failed" }]
  * ```
@@ -105,7 +105,6 @@ private fun json(graph: NavigationGraph): JsonObject = buildJsonObject {
             put("title", operation.title)
             put("description", operation.description)
             put("isQuery", operation.isQuery)
-            put("isAutomatic", operation.isAutomatic)
         }
         zdl(it.zdl)
     }

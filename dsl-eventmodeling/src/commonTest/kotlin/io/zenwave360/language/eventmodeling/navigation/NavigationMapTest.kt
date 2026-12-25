@@ -1,6 +1,7 @@
 package io.zenwave360.language.eventmodeling.navigation
 
 import io.zenwave360.language.eventmodeling.lint.ZdlFile
+import io.zenwave360.language.eventmodeling.lint.ZflFile
 import io.zenwave360.language.eventmodeling.navigation.NavigationDatumOrigin.MISSING
 import io.zenwave360.language.eventmodeling.navigation.NavigationDatumOrigin.SHOWN
 import io.zenwave360.language.eventmodeling.navigation.NavigationDatumOrigin.TYPED
@@ -253,6 +254,15 @@ class NavigationMapTest {
     }
 
     @Test
+    fun anEventLeadsWhereTheFirstJourneySays() {
+        val list = mermaid("ui Client.Cart", "cmd Shop.placeOrder", "evt Shop.OrderPlaced", "rmo Shop.listOrders")
+        val detail = list.replace("listOrders", "getOrder")
+        fun destination(first: String, second: String) = map("b.mmd" to second, "a.mmd" to first).graph.edges(SUCCESS)
+        assertEquals(listOf("placeOrder -> Client.?$order.listOrders [OrderPlaced]"), destination(list, detail))
+        assertEquals(listOf("placeOrder -> Client.?$order.getOrder [OrderPlaced]"), destination(detail, list))
+    }
+
+    @Test
     fun whatAnotherPersonSeesLeadsNowhereAndIsNoFinding() {
         val graph = graph("ui Client.Cart", "cmd Shop.placeOrder", "evt Shop.OrderPlaced", "rmo Shop.listOrders", "ui Clerk.Desk", "cmd Shop.closeOrder", "evt Shop.OrderClosed", "rmo Shop.listOrders")
         assertNull(graph.action("placeOrder").results.first().to)
@@ -373,6 +383,30 @@ class NavigationMapTest {
     }
 
     @Test
+    fun whatIsInsideANestedInputIsNotLookedAt() {
+        val nested = ZdlFile("models/shop.zdl", SHOP.replace("input OrderInput {", "input Line { productId String required }\ninput OrderInput {\n    lines Line[] required"))
+        assertEquals(TYPED, graph("ui Client.Cart", "cmd Shop.placeOrder", zdls = listOf(nested)).action("placeOrder").origins()["lines"])
+    }
+
+    @Test
+    fun aChoiceIsNeverMissingWhateverItsName() {
+        val named = ZdlFile("models/shop.zdl", SHOP.replace("urgent Boolean", "isLastVersion Boolean").replace("kind OrderStatus", "statusId OrderStatus"))
+        val origins = graph("ui Client.Cart", "cmd Shop.placeOrder", zdls = listOf(named)).action("placeOrder").origins()
+        assertEquals(listOf(TYPED, TYPED), listOf(origins["isLastVersion"], origins["statusId"]))
+    }
+
+    @Test
+    fun whatAnotherScreenOfTheSamePersonShowsIsShownToo() {
+        val closing = mermaid("ui Client.Close", "cmd Shop.closeOrder", "evt Shop.OrderClosed")
+        fun listing(actor: String) = mermaid("rmo Shop.listOrders", "ui $actor.Orders", "cmd Shop.payOrder", "evt Shop.OrderPaid")
+        assertEquals(emptyList(), map("a.mmd" to closing, "b.mmd" to listing("Client")).graph.found("input-missing"))
+        assertEquals(1, map("a.mmd" to closing, "b.mmd" to listing("Clerk")).graph.found("input-missing").size)
+        // in one file there is an order: what comes after is not known yet
+        val later = mermaid("ui Client.Close", "cmd Shop.closeOrder", "evt Shop.OrderClosed", "rmo Shop.listOrders")
+        assertEquals(1, map("a.mmd" to later).graph.found("input-missing").size)
+    }
+
+    @Test
     fun whatTheScreenShowsInAnotherFileIsShownToo() {
         val closing = mermaid("ui Client.MyOrders", "cmd Shop.closeOrder", "evt Shop.OrderClosed")
         assertEquals(1, map("a.mmd" to closing).graph.found("input-missing").size)
@@ -429,8 +463,8 @@ class NavigationMapTest {
         val graph = graph("rmo Shop.listOrders", "ui Client.MyOrders", "cmd Shop.closeOrder", "evt Shop.OrderClosed")
         assertEquals(
             listOf(
-                "No event model uses getOrder, placeOrder, payOrder of OrderService, which has @ui.",
-                "No event model uses listCoupons, takeCoupon, expireCoupon of CouponService, which has @ui.",
+                "No event model uses placeOrder, payOrder of OrderService, which has @ui.",
+                "No event model uses listCoupons, takeCoupon of CouponService, which has @ui.",
             ),
             graph.found("not-in-a-journey"),
         )
@@ -438,9 +472,26 @@ class NavigationMapTest {
         assertEquals("models/shop.zdl" to "OrderService", place.file to SHOP.lines()[place.line - 1].substring(place.column - 1, place.endColumn - 1))
         assertEquals("Orders of a client.", graph.unused.first().description)
         assertEquals(
-            listOf("listCoupons query", "takeCoupon", "expireCoupon automatic"),
-            graph.unused.last().operations.map { it.name + (if (it.isQuery) " query" else "") + if (it.isAutomatic) " automatic" else "" },
+            listOf("listCoupons" to true, "takeCoupon" to false),
+            graph.unused.last().operations.map { it.name to it.isQuery },
         )
+        // the detail of a list that no screen shows is not on the map
+        assertTrue("getOrder" in graph("ui Client.Orders", "cmd Shop.closeOrder").found("not-in-a-journey").first())
+    }
+
+    @Test
+    fun whatRunsByItselfIsNotUnused() {
+        val frames = mermaid("rmo Shop.listCoupons", "ui Client.Coupons", "cmd Shop.closeOrder", "evt Shop.OrderClosed", "rmo Shop.listOrders", "ui Client.Orders", "cmd Shop.placeOrder")
+        fun unused(command: String, service: String) = NavigationMaps().read(
+            listOf(EventModelFile("em/a.mmd", frames)), listOf(shop),
+            listOf(ZflFile("flows/a.zfl", "systems { Shop { service OrderService { commands: payOrder } service CouponService { commands: takeCoupon } } }\nflow F {\n when OrderClosed do $command { service Shop.$service }\n}")),
+        ).graph.unused.flatMap { service -> service.operations.map { it.name } }
+        assertEquals(listOf("takeCoupon"), unused("payOrder", "OrderService"))
+        assertEquals(listOf("payOrder"), unused("takeCoupon", "CouponService"))
+        // a service with nothing else gives no finding
+        val taking = arrayOf("rmo Shop.listCoupons", "ui Client.Coupons", "cmd Shop.takeCoupon")
+        assertEquals(listOf("OrderService"), graph(*taking).unused.map { it.service })
+        assertEquals(1, graph(*taking).found("not-in-a-journey").size)
     }
 
     @Test

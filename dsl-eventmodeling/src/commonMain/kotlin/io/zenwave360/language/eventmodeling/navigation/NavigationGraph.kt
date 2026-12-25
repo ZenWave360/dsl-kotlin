@@ -146,11 +146,13 @@ enum class NavigationEdgeKind {
 /** [from] and [to] are ids of screens and actions. There is one edge at most of a kind between two. */
 data class NavigationEdge(val from: String, val to: String, val kind: NavigationEdgeKind, val names: List<String>)
 
-/** What no event model uses of a service with `@ui`, which is at [zdl]. */
+/**
+ * What no event model uses of a service with `@ui`, which is at [zdl]. Neither what runs by itself, which has no screen, nor the detail
+ * of a list, which has one.
+ */
 data class NavigationUnused(val module: String, val service: String, val description: String?, val operations: List<NavigationUnusedOperation>, val zdl: NavigationPlace?)
 
-/** [isAutomatic] when a `@listener`, a `@timer` or a flow runs it, so perhaps no person does. */
-data class NavigationUnusedOperation(val name: String, val title: String, val description: String?, val isQuery: Boolean, val isAutomatic: Boolean)
+data class NavigationUnusedOperation(val name: String, val title: String, val description: String?, val isQuery: Boolean)
 
 /** Something to look at in the map (spec:flows/navigation-map#nav-r8), about [screen], [action], or the service at [place]. */
 data class NavigationFinding(

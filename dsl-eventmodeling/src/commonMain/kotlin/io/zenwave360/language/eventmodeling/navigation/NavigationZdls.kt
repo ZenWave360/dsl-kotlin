@@ -151,7 +151,7 @@ internal class NavigationZdls(private val modules: Modules, models: List<Navigat
     fun descriptionOfError(operation: Operation, error: String): String? = text((operation.ownedBy?.zdl?.model?.getOutputs()?.get(error) as? Map<*, *>)?.get("javadoc"))
 
     /**
-     * What no event model uses of the services with `@ui` (spec:flows/navigation-map#nav-r8). The host may offer the ZDLs of several
+     * What is not in [used] of the services with `@ui`, without what runs by itself (spec:flows/navigation-map#nav-r8). The host may offer the ZDLs of several
      * systems, so the modules are those that the event models use and the ones in a folder with them.
      */
     fun unused(used: Set<Operation>): List<NavigationUnused> {
@@ -162,10 +162,9 @@ internal class NavigationZdls(private val modules: Modules, models: List<Navigat
                 (zdl.model["services"] as? Map<*, *>).orEmpty().keys.map { Service(module, zdl, it.toString()) }.filter { it.hasUi }
             }
             .mapNotNull { service ->
-                val others = service.methods.map { operation(service, it) }.filter { it !in used }.map { operation ->
-                    val isAutomatic = reactions.runsByItself(CommandRef(service.module, service.name, operation.name))
-                    NavigationUnusedOperation(operation.name, Names.title(operation.name), operation.description, operation.isQuery, isAutomatic)
-                }
+                val others = service.methods.map { operation(service, it) }
+                    .filter { it !in used && !reactions.runsByItself(CommandRef(service.module, service.name, it.name)) }
+                    .map { NavigationUnusedOperation(it.name, Names.title(it.name), it.description, it.isQuery) }
                 if (others.isEmpty()) null else NavigationUnused(nameOf(service.module), service.name, service.description, others, place(service, "services.${service.name}.name"))
             }
             .sortedWith(compareBy({ it.module }, { it.zdl?.line }))
