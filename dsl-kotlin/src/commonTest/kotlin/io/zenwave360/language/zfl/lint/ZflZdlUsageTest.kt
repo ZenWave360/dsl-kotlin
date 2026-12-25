@@ -62,7 +62,7 @@ class ZflZdlUsageTest {
         }
     """.trimIndent()
 
-    private val withoutView = flow.replace(Regex("view OrderView by Order.orderId \\{[^}]*}"), "")
+    private val withoutView = flow.replace(Regex("view OrderView by Order.orderId \\{[^}]*\\}"), "")
 
     private fun lineOf(text: String, fragment: String) = text.lines().indexOfFirst { fragment in it } + 1
 
