@@ -79,7 +79,8 @@ private class DiagramModel(private val format: String, private val file: String,
         val starts = frames.indices.filter { it == 0 || frames[it].isReset || frames[it].kind.band == 0 }
         val slices = starts.mapIndexed { index, start ->
             val own = start until (starts.getOrNull(index + 1) ?: frames.size)
-            EventModelSlice("${frames[start].number} ${frames[start].name.text}", blocks.slice(own), own.flatMap { flows[it].orEmpty() }, blocks[start].place, isSketch = isSketch)
+            EventModelSlice("${frames[start].number} ${frames[start].name.text}", blocks.slice(own), own.flatMap { flows[it].orEmpty() }, blocks[start].place,
+                isSketch = isSketch, startsAgain = start != 0 && frames[start].isReset)
         }
         return EventModelReading(EventModel(format, file, slices, emptyList()), references, findings)
     }

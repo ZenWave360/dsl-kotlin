@@ -22,8 +22,9 @@ internal data class Journey(val file: String, val name: String)
 /**
  * A slice in a timeline. Only the flows join one with another (spec:flows/navigation-map#nav-r4). [previous] is the one before in the
  * timeline, maybe of another journey. The timeline [isWritten] when the author says what goes after what.
+ * It [startsAgain] when it does not go on from the one before.
  */
-internal class Stretch(val model: NavigationModel, val journey: Journey, val blocks: List<EventModelBlock>, val previous: Stretch?, val isWritten: Boolean) {
+internal class Stretch(val model: NavigationModel, val journey: Journey, val blocks: List<EventModelBlock>, val previous: Stretch?, val isWritten: Boolean, val startsAgain: Boolean) {
     var next: Stretch? = null
         private set
 
@@ -65,7 +66,7 @@ internal class NavigationModel(source: EventModel, val references: Map<String, Z
         var previous: Stretch? = null
         timeline.entries.mapNotNull { it.slice }.map { slice ->
             val journey = Journey(file, slice.task ?: timeline.name ?: Paths.name(file).substringBefore('.'))
-            Stretch(this, journey, slice.blocks, previous, isWritten = timeline.name != null).also { previous = it }
+            Stretch(this, journey, slice.blocks, previous, isWritten = timeline.name != null, startsAgain = slice.startsAgain).also { previous = it }
         }
     }
 

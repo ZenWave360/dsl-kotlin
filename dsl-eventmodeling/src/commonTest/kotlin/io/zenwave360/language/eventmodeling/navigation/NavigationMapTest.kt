@@ -376,6 +376,20 @@ class NavigationMapTest {
     }
 
     @Test
+    fun aResetStartsAgainAndTheOtherCutsGoOn() {
+        val list = listOf("rmo Shop.listOrders", "ui Client.Orders", "cmd Shop.closeOrder", "evt Shop.OrderClosed")
+        val coupons = listOf("rmo Shop.listCoupons", "ui Client.Coupons", "cmd Shop.takeCoupon")
+        val next = cut(list, coupons).mapValues { (_, graph) -> graph.edges(NEXT).size }
+        assertEquals(mapOf("rf" to 0, "fences" to 1, "one heading" to 1, "headings" to 0, "slices" to 1), next)
+        // what goes on after the reset does so from there
+        val both = graph(*list.toTypedArray(), "rf ${coupons[0]}", *coupons.drop(1).toTypedArray(), "ui Client.Help", "cmd Shop.payOrder")
+        assertEquals(listOf("Coupons -> Client.Help [a]"), both.edges(NEXT))
+        // the first frame of a fence is no reset of the one before
+        val fences = listOf(list, coupons).joinToString("\n") { "```mermaid\n${mermaid("rf ${it[0]}", *it.drop(1).toTypedArray())}\n```\n" }
+        assertEquals(1, map("a.md" to fences).graph.edges(NEXT).size)
+    }
+
+    @Test
     fun aChangeAndItsViewInTwoSlicesOfATimeline() {
         fun graph(view: String, timelines: String = "timelines:\n  Buy:\n    - A\n    - B\n", after: String = "") = map(
             "a.em.yaml" to "slices:\n  A:\n    - t: Client/Pay\n    - c: Shop/OrderService.payOrder\n    - e: Shop/OrderPaid\n    - e: Shop/OrderRefused\n$after  B:\n$view$timelines",

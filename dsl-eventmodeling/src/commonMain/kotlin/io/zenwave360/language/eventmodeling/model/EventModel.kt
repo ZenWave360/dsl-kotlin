@@ -26,10 +26,11 @@ data class EventModelPlace(val sourceRef: SourceRef, val endColumn: Int)
 /**
  * A group of blocks and their flows, as the author cut it. It may have any number of patterns. [task] is what the person is doing, in
  * the formats that say it apart from the timelines. It [isSketch] when it has no module of anything yet (spec:flows/event-modeling#em-r17).
+ * It [startsAgain] when the author says that it does not go on from the slice before.
  */
 data class EventModelSlice(
     val name: String, val blocks: List<EventModelBlock>, val flows: List<EventModelFlow>, val place: EventModelPlace,
-    val task: String? = null, val isSketch: Boolean = false,
+    val task: String? = null, val isSketch: Boolean = false, val startsAgain: Boolean = false,
 )
 
 data class EventModelTimeline(val name: String?, val entries: List<EventModelTimelineEntry>, val place: EventModelPlace)

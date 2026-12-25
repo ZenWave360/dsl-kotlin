@@ -345,10 +345,11 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         return place(action.times.first { time -> seenAt(action, time).any { seen -> inputs.any { seen.shows(it, method) == false } } }.second.place)
     }
 
-    /** The order that the author wrote in a journey, where no action goes that way. */
+    /** The order that the author wrote in a journey, where no action goes that way (spec:flows/navigation-map#nav-r4). */
     private fun joinJourneys() {
         val last = mutableMapOf<Pair<Journey, String?>, Screen>()
         stretches.forEach { stretch ->
+            if (stretch.startsAgain) last.clear()
             stretch.blocks.filter { it.isPerson }.map { screen(it as Trigger) }.forEach { screen ->
                 val before = last.put(stretch.journey to screen.actor, screen) ?: return@forEach
                 if (before != screen && !leads(before, screen)) join(before.id, screen.id, NavigationEdgeKind.NEXT, stretch.journey.name)
