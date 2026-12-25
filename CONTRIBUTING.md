@@ -12,7 +12,7 @@
 # Build the project
 ./gradlew clean build
 
-# Run tests (all three modules: dsl-kotlin, dsl-views, dsl-docs)
+# Run tests (all four modules: dsl-kotlin, dsl-views, dsl-docs, dsl-eventmodeling)
 ./gradlew jvmTest
 
 # Run the tests of one module (JVM only, or JVM + JS)

@@ -1,0 +1,120 @@
+config {
+    version "0.0.0"
+}
+
+systems {
+
+    @zdl("../models/bookings-domain-model.zdl")
+    Bookings {
+        service BookingService for (Booking, SlotOccupancy, PendingGuestCall) {
+            commands: completeBooking, getBooking
+        }
+        service StaffDeskService for (Booking) {
+            commands: markBookingNoShow
+        }
+    }
+
+    @zdl("../models/accounts-domain-model.zdl")
+    Accounts {
+        service AccountService for (Citizen, Consent) {
+            commands: getNotificationContact
+        }
+        service ActorService for (Citizen, RoleAssignment) {
+            commands: checkFacilityStaff
+        }
+    }
+
+    @zdl("../models/notifications-domain-model.zdl")
+    Notifications {
+        service NotificationService for (Notification) {
+            commands: sendNotification
+        }
+    }
+
+    @zdl("../models/analytics-domain-model.zdl")
+    Analytics {
+        service AnalyticsService for (BookingRecord) {
+            commands: recordBookingCompletion, recordBookingNoShow
+        }
+    }
+}
+
+/**
+ * Lifecycle of a booking after it is confirmed.
+ *
+ * Covers the reminder, the completion and the no-show mark.
+ *
+ * Completed does not guarantee that anyone came. It means that nobody is known to have been missing. The staff do
+ * not mark who came, so the no-show figure is incomplete.
+ */
+flow BookingLifecycleFlow {
+
+    /** The reminder is only sent if the booking is still confirmed. */
+    @actor(Scheduler)
+    @time("24 hours before the slot starts and Booking is CONFIRMED")
+    start BookingReminderDue {
+        bookingId String
+    }
+
+    /** Reminder email. A guest without an account does not get it. If the email fails, the booking does not change. */
+    when BookingReminderDue do sendNotification {
+        service Notifications.NotificationService
+        call Bookings.BookingService.getBooking
+        call Accounts.AccountService.getNotificationContact
+        @outcome(sent)
+        emits NotificationSent
+        @outcome("no-account")
+        emits NotificationSkipped
+        @failure @outcome(failed)
+        emits NotificationFailed
+    }
+
+    /** When the slot ends, the confirmed booking becomes completed. */
+    @actor(Scheduler)
+    @time("when the slot ends and Booking is CONFIRMED")
+    start BookingSlotEnded {
+        bookingId String
+    }
+
+    when BookingSlotEnded do completeBooking {
+        service Bookings.BookingService
+        emits BookingCompleted
+    }
+
+    /** Indicators. Records the booking as used. */
+    when BookingCompleted do recordBookingCompletion {
+        service Analytics.AnalyticsService
+        emits BookingCompletionRecorded
+    }
+
+    /**
+     * No-show. The facility staff can mark it during the 24 hours after the slot ends. It is recorded with no
+     * automatic penalty.
+     */
+    @actor(FacilityStaff)
+    when BookingCompleted do markBookingNoShow {
+        service Bookings.StaffDeskService
+        call Accounts.ActorService.checkFacilityStaff
+        @outcome("not-staff")
+        on NotFacilityStaff response StaffNotAllowed
+        @outcome(marked)
+        emits response BookingMarkedNoShow
+        @outcome("window-closed")
+        response NoShowRejected
+    }
+
+    /** Indicators. Records the booking as a no-show. */
+    when BookingMarkedNoShow do recordBookingNoShow {
+        service Analytics.AnalyticsService
+        emits BookingNoShowRecorded
+    }
+
+    end {
+        completed: BookingCompletionRecorded
+        noShow: BookingNoShowRecorded
+        rejected: NoShowRejected
+        notAllowed: StaffNotAllowed
+        reminderHandled: NotificationSent, NotificationSkipped
+        reminderNotSent: NotificationFailed
+    }
+}
