@@ -1,0 +1,176 @@
+package io.zenwave360.language.eventmodeling.navigation
+
+import io.zenwave360.language.zfl.semantic.Severity
+
+/**
+ * The screens of a system, what each one shows, what a person can do there and where each result leads (spec:flows/navigation-map).
+ * [toJson] writes it with these same names (spec:flows/navigation-map#nav-r9): a list is always there, what is not known is `null`,
+ * and an enum is its name in lower case.
+ *
+ * The ids: `Citizen.MyBookings` a screen, `Citizen.?Module.Service.query` one without name, `Citizen.#Module.Service.query` the detail
+ * of a list; `<screen>/<Module.Service.command>` an action; `Module.Service.query` a view. Without its service, what is in no ZDL. An
+ * event model that names no actor gives a screen without it, `MyBookings`.
+ */
+data class NavigationGraph(
+    val screens: List<NavigationScreen>,
+    val actions: List<NavigationAction>,
+    val views: List<NavigationView>,
+    val edges: List<NavigationEdge>,
+    val unused: List<NavigationUnused>,
+    val findings: List<NavigationFinding>,
+    val files: List<NavigationFile>,
+)
+
+/** Where something is in a file. Lines and columns are 1-based and [endColumn] is the one after the last. */
+data class NavigationPlace(val file: String, val line: Int, val column: Int, val endColumn: Int)
+
+/** Why there is a screen (spec:flows/navigation-map#nav-r2). */
+enum class NavigationScreenOrigin {
+    /** The event model names it. */
+    MODEL,
+
+    /** A view that a person sees and that no screen of that actor shows. */
+    UNNAMED,
+
+    /** The detail of a list, from the ZDL (spec:flows/navigation-map#nav-r5). */
+    ZDL,
+}
+
+/**
+ * [actor] is the part of the id before the dot, and [actorTitle] and [title] are for a person: `FacilityStaff`, `Facility staff`,
+ * `My bookings`. [isEntry] when it opens a journey. [views] and [actions] are ids. [sources] are where the event models name it, or
+ * where they have the view of one without name. One of the ZDL has none: its place is that of its view.
+ */
+data class NavigationScreen(
+    val id: String,
+    val actor: String?,
+    val actorTitle: String?,
+    val title: String,
+    val origin: NavigationScreenOrigin,
+    val isEntry: Boolean,
+    val views: List<String>,
+    val actions: List<String>,
+    val journeys: List<String>,
+    val sources: List<NavigationPlace>,
+)
+
+/**
+ * A command on a screen (spec:flows/navigation-map#nav-r3). [isInZdl] is false when it is in no ZDL, and then nobody knows its input or
+ * its errors. [states] are the ones where it can be used, none when it is in any. [zdl] is where the ZDL has it.
+ */
+data class NavigationAction(
+    val id: String,
+    val screen: String,
+    val module: String?,
+    val service: String?,
+    val name: String,
+    val title: String,
+    val description: String?,
+    val isInZdl: Boolean,
+    val states: List<String>,
+    val input: List<NavigationDatum>,
+    val results: List<NavigationResult>,
+    val journeys: List<String>,
+    val sources: List<NavigationPlace>,
+    val zdl: NavigationPlace?,
+)
+
+/** A field of what a command takes or a view returns. [type] is as in the ZDL, null for an `id`, and [values] are those of an enum. */
+data class NavigationField(
+    val name: String,
+    val title: String,
+    val type: String?,
+    val isList: Boolean,
+    val required: Boolean,
+    val values: List<String>,
+    val description: String?,
+)
+
+/** Where a datum comes from (spec:flows/navigation-map#nav-r7). */
+enum class NavigationDatumOrigin { SHOWN, TYPED, MISSING }
+
+/** In the JSON, a field with one more property: [origin], null when it is not known because a view before it is not. */
+data class NavigationDatum(val field: NavigationField, val origin: NavigationDatumOrigin?)
+
+enum class NavigationResultKind { EVENT, ERROR }
+
+/**
+ * An event or an error of a command (spec:flows/navigation-map#nav-r4). [to] is the screen it leads to, null when it leads to none. An
+ * error [staysOnForm] when its `@ui` does not say a page; [page] is the one it says, which may be on no screen.
+ */
+data class NavigationResult(
+    val kind: NavigationResultKind,
+    val name: String,
+    val title: String,
+    val description: String?,
+    val to: String?,
+    val staysOnForm: Boolean,
+    val page: String?,
+)
+
+enum class NavigationViewKind { LIST, DETAIL }
+
+/** A query. [kind] is null when it is in no ZDL, [type] what it returns, [output] its fields and [input] what it asks for. */
+data class NavigationView(
+    val id: String,
+    val module: String?,
+    val service: String?,
+    val name: String,
+    val title: String,
+    val description: String?,
+    val kind: NavigationViewKind?,
+    val type: String?,
+    val input: List<NavigationField>,
+    val output: List<NavigationField>,
+    val sources: List<NavigationPlace>,
+    val zdl: NavigationPlace?,
+)
+
+enum class NavigationEdgeKind {
+    /** From a screen to one of its actions. */
+    ACTION,
+
+    /** From an action to a screen, by the events in `names`. */
+    SUCCESS,
+
+    /** From an action to a screen, by the errors in `names`. One that stays on the form has no edge. */
+    FAILURE,
+
+    /** From a screen with a list to the one with its detail. `names` are the ids of the lists. */
+    OPEN,
+
+    /** From a screen to the next one of a journey, without an action that leads to it. `names` are the journeys. */
+    NEXT,
+}
+
+/** [from] and [to] are ids of screens and actions. There is one edge at most of a kind between two. */
+data class NavigationEdge(val from: String, val to: String, val kind: NavigationEdgeKind, val names: List<String>)
+
+/** What no event model uses of a service with `@ui`, which is at [zdl]. */
+data class NavigationUnused(val module: String, val service: String, val description: String?, val operations: List<NavigationUnusedOperation>, val zdl: NavigationPlace?)
+
+/** [isAutomatic] when a `@listener`, a `@timer` or a flow runs it, so perhaps no person does. */
+data class NavigationUnusedOperation(val name: String, val title: String, val description: String?, val isQuery: Boolean, val isAutomatic: Boolean)
+
+/** Something to look at in the map (spec:flows/navigation-map#nav-r8), about [screen], [action], or the service at [place]. */
+data class NavigationFinding(
+    val ruleId: String,
+    val severity: Severity,
+    val message: String,
+    val screen: String?,
+    val action: String?,
+    val place: NavigationPlace,
+)
+
+enum class NavigationFileState {
+    READ,
+
+    /** It has no module yet, so it takes no part. */
+    SKETCH,
+
+    /** It is no event model that can be read. */
+    FAILED,
+}
+
+/** An event model of the folder. */
+data class NavigationFile(val file: String, val state: NavigationFileState)

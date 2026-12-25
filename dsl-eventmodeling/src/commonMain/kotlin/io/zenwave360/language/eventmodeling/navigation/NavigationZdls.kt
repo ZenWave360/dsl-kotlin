@@ -1,0 +1,189 @@
+package io.zenwave360.language.eventmodeling.navigation
+
+import io.zenwave360.language.eventmodeling.lint.CommandRef
+import io.zenwave360.language.eventmodeling.lint.EventRef
+import io.zenwave360.language.eventmodeling.lint.Module
+import io.zenwave360.language.eventmodeling.lint.ModuleMatch
+import io.zenwave360.language.eventmodeling.lint.Modules
+import io.zenwave360.language.eventmodeling.lint.Paths
+import io.zenwave360.language.eventmodeling.lint.Reactions
+import io.zenwave360.language.eventmodeling.model.EventModelBlock
+import io.zenwave360.language.zdl.ZdlLookup
+import io.zenwave360.language.zdl.ZdlMethod
+import io.zenwave360.language.zdl.ZdlShownData
+
+/** A service of a ZDL. */
+internal class Service(val module: Module, val zdl: ZdlLookup, val name: String) {
+    private val definition = (zdl.model["services"] as Map<*, *>)[name] as? Map<*, *> ?: emptyMap<Any, Any>()
+    private val options = (definition["options"] as? Map<*, *>).orEmpty()
+
+    val description: String? get() = text(definition["javadoc"])
+    val aggregates: List<String> get() = (definition["aggregates"] as? List<*>).orEmpty().map { it.toString() }
+    val methods: List<ZdlMethod> get() = (definition["methods"] as? Map<*, *>).orEmpty().keys.mapNotNull { zdl.method(name, it.toString()) }
+    val hasUi: Boolean get() = "ui" in options
+
+    /** The path of its pages, `/account/bookings`, in parts. */
+    val uiPath: List<String>? get() = (options["ui"] as? String)?.let(::pathParts)
+
+    override fun equals(other: Any?) = other is Service && other.module === module && other.name == name
+
+    override fun hashCode() = name.hashCode()
+}
+
+/** A command or a query of an event model or a ZDL. [method] and [ownedBy] are null when it is in no ZDL. */
+internal class Operation(val module: String?, val name: String, val method: ZdlMethod?, val ownedBy: Service?) {
+    val service: String? get() = ownedBy?.name
+    val id: String = listOfNotNull(module, service, name).joinToString(".")
+    val description: String? get() = text(method?.definition?.get("javadoc"))
+    val shown: ZdlShownData? by lazy { method?.shown?.takeIf { it.complete } }
+
+    val isList: Boolean get() = method?.definition?.get("returnTypeIsArray") == true
+    val takesId: Boolean get() = method != null && (method.definition["paramId"] != null || method.definition["naturalId"] == true)
+    val errors: List<String> get() = (method?.definition?.get("errors") as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.get("name")?.toString() }
+
+    private fun annotations(name: String): List<Any?> =
+        (method?.definition?.get("optionsList") as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.filter { it["name"] == name }.map { it["value"] }
+
+    private fun annotation(name: String, key: String): List<Any?> = annotations(name).mapNotNull { (it as? Map<*, *>)?.get(key) }
+
+    /** The states in the `from` of its `@transition`. */
+    val states: List<String> get() = annotation("transition", "from").flatMap { if (it is List<*>) it else listOf(it) }.map { it.toString() }.distinct()
+
+    val onSuccess: String? get() = annotation("ui", "onSuccess").firstOrNull()?.toString()
+
+    fun onFailure(error: String): String? = annotation("ui", "onFailure").firstNotNullOfOrNull { (it as? Map<*, *>)?.get(error) }?.toString()
+
+    /**
+     * Whether it only reads. A ZDL does not say it, so it is what changes nothing by its events, its states or its verb. One with an
+     * input that returns an entity is taken as the command that makes it, unless it is a `@get`.
+     */
+    val isQuery: Boolean get() {
+        val returned = method?.returnType ?: return false
+        if (method.events.isNotEmpty() || method.hasTransition || method.listensTo.isNotEmpty()) return false
+        if (listOf("put", "patch", "delete").any { annotations(it).isNotEmpty() }) return false
+        if (annotations("get").isNotEmpty() || isList || ownedBy?.zdl?.isEntity(returned) != true) return true
+        return annotations("post").isEmpty() && method.definition["parameter"] == null
+    }
+
+    override fun equals(other: Any?) = other is Operation && other.id == id
+
+    override fun hashCode() = id.hashCode()
+}
+
+/** Everything that the map takes from the ZDLs. */
+internal class NavigationZdls(private val modules: Modules, models: List<NavigationModel>, private val reactions: Reactions) {
+
+    /**
+     * The name of each module that the event models use: the longest that they write, so that `Checkout` in one format and
+     * `OrdersCheckout` in another are one.
+     */
+    private val names: Map<Module, String> = models.flatMap { it.references.values }.map { it.module }.distinct()
+        .mapNotNull { written -> (modules.find(written) as? ModuleMatch.Found)?.let { it.module to Names.id(written) } }
+        .groupBy({ it.first }, { it.second }).mapValues { (_, written) -> written.sorted().maxBy { it.length } }
+
+    private val operations = mutableMapOf<CommandRef, Operation>()
+
+    private fun nameOf(module: Module): String = names[module]
+        ?: module.name.split(':').filter { it.isNotEmpty() }.map(Names::id).ifEmpty { listOf(module.name) }.let { parts -> parts.last().takeIf { it !in names.values } ?: parts.joinToString("") }
+
+    /** What a command or a view is, in a ZDL or as it is written. */
+    fun operation(model: NavigationModel, block: EventModelBlock, context: String?): Operation {
+        val method = model.blocks.methods[block.id]
+        if (method != null) return operations.getOrPut(method.ref) { operation(Service(method.ref.module, method.ref.module.zdl!!, method.zdl.owner), method.zdl) }
+        val reference = model.references[block.id]
+        return Operation((reference?.module ?: context)?.let { known(it) }, reference?.name ?: block.name, null, null)
+    }
+
+    private fun operation(service: Service, method: ZdlMethod) = Operation(nameOf(service.module), method.name, method, service)
+
+    private fun known(module: String): String = (modules.find(module) as? ModuleMatch.Found)?.let { names[it.module] } ?: Names.id(module)
+
+    /** An event, by its module and its name. */
+    fun event(model: NavigationModel, block: EventModelBlock.Event): String {
+        val module = model.blocks.events[block.id]?.let { nameOf(it.module) } ?: (model.references[block.id]?.module ?: block.context)?.let(::known)
+        return listOfNotNull(module, model.references[block.id]?.name ?: block.name).joinToString(".")
+    }
+
+    /** False when neither [command] nor anything after it emits [event]. */
+    fun mayLeadTo(command: CommandRef?, event: EventRef?): Boolean = command == null || event == null || reactions.leadsTo(command, event) != false
+
+    /** The query of the detail of a list (spec:flows/navigation-map#nav-r5). */
+    fun detailOf(list: Operation): Operation? {
+        val service = list.ownedBy?.takeIf { it.hasUi && list.isList } ?: return null
+        return service.methods.map { operation(service, it) }
+            .filter { it.takesId && !it.isList && it.isQuery && it.method?.returnType == list.method?.returnType }
+            .minByOrNull { if (it.method?.definition?.get("parameter") == null) 0 else 1 }
+    }
+
+    fun placeOf(operation: Operation): NavigationPlace? = operation.ownedBy?.let { place(it, "services.${it.name}.methods.${operation.name}.name") }
+
+    private fun place(service: Service, location: String): NavigationPlace? {
+        val at = service.zdl.model.getLocations()[location] as? IntArray ?: return null
+        return NavigationPlace(service.module.file!!.path, at[2], at[3] + 1, at[5] + 1)
+    }
+
+    fun inputOf(operation: Operation): List<NavigationField> {
+        val method = operation.method ?: return emptyList()
+        val zdl = operation.ownedBy!!.zdl
+        val definitions = (method.definition["parameter"] as? String)?.let(zdl::fieldsOf).orEmpty().associate { it.name to it.definition }
+        return method.input.map { field(zdl, it.name, it.type, it.isArray, it.required, definitions[it.name]) }
+    }
+
+    fun outputOf(operation: Operation): List<NavigationField> {
+        val zdl = operation.ownedBy?.zdl ?: return emptyList()
+        return operation.method?.returnType?.let(zdl::fieldsOf).orEmpty().map { (name, definition) ->
+            field(zdl, name, definition["type"] as? String, definition["isArray"] == true, (definition["validations"] as? Map<*, *>)?.containsKey("required") == true, definition)
+        }
+    }
+
+    private fun field(zdl: ZdlLookup, name: String, type: String?, isList: Boolean, required: Boolean, definition: Map<*, *>?): NavigationField {
+        val values = ((zdl.model.getEnums()[type] as? Map<*, *>)?.get("values") as? Map<*, *>).orEmpty().keys.map { it.toString() }
+        return NavigationField(name, Names.title(name), type, isList, required, values, text(definition?.get("javadoc")))
+    }
+
+    /** Whether nobody can know [field] by heart (spec:flows/navigation-map#nav-r7). What is chosen among a few is not so, whatever its name. */
+    fun hasToBeShown(operation: Operation, field: NavigationField): Boolean = when {
+        field.values.isNotEmpty() || field.type == "Boolean" -> false
+        field.name == "id" || KEY.containsMatchIn(field.name) -> true
+        else -> field.type != null && operation.ownedBy?.zdl?.isEntity(field.type) == true
+    }
+
+    fun descriptionOfError(operation: Operation, error: String): String? = text((operation.ownedBy?.zdl?.model?.getOutputs()?.get(error) as? Map<*, *>)?.get("javadoc"))
+
+    /**
+     * What no event model uses of the services with `@ui` (spec:flows/navigation-map#nav-r8). The host may offer the ZDLs of several
+     * systems, so the modules are those that the event models use and the ones in a folder with them.
+     */
+    fun unused(used: Set<Operation>): List<NavigationUnused> {
+        val folders = names.keys.mapNotNull { it.file?.path }.map(::folder).toSet()
+        return modules.all.filter { module -> module in names || module.file?.path?.let(::folder) in folders && modules.find(module.name) is ModuleMatch.Found }
+            .flatMap { module ->
+                val zdl = module.zdl ?: return@flatMap emptyList()
+                (zdl.model["services"] as? Map<*, *>).orEmpty().keys.map { Service(module, zdl, it.toString()) }.filter { it.hasUi }
+            }
+            .mapNotNull { service ->
+                val others = service.methods.map { operation(service, it) }.filter { it !in used }.map { operation ->
+                    val isAutomatic = reactions.runsByItself(CommandRef(service.module, service.name, operation.name))
+                    NavigationUnusedOperation(operation.name, Names.title(operation.name), operation.description, operation.isQuery, isAutomatic)
+                }
+                if (others.isEmpty()) null else NavigationUnused(nameOf(service.module), service.name, service.description, others, place(service, "services.${service.name}.name"))
+            }
+            .sortedWith(compareBy({ it.module }, { it.zdl?.line }))
+    }
+
+    private fun folder(path: String): String = Paths.key(path).substringBeforeLast('/', "")
+
+    private companion object {
+        val KEY = Regex("[a-z0-9](Id|Ids|Version)$")
+    }
+}
+
+internal fun text(value: Any?): String? = value?.toString()?.trim()?.ifEmpty { null }
+
+internal fun pathParts(path: String): List<String> = path.substringBefore('?').split('/').filter { it.isNotEmpty() }
+
+/** One with an id of its own, not written inside a field. */
+private fun ZdlLookup.isEntity(type: String): Boolean {
+    val entity = model.getEntities()[type] as? Map<*, *> ?: return false
+    return (entity["options"] as? Map<*, *>)?.get("embedded") != true
+}

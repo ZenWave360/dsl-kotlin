@@ -1,0 +1,55 @@
+package io.zenwave360.language.eventmodeling.navigation
+
+import io.zenwave360.language.eventmodeling.EventModeling
+import io.zenwave360.language.eventmodeling.lint.Modules
+import io.zenwave360.language.eventmodeling.lint.Paths
+import io.zenwave360.language.eventmodeling.lint.Reactions
+import io.zenwave360.language.eventmodeling.lint.ZdlFile
+import io.zenwave360.language.eventmodeling.lint.ZflFile
+import kotlin.jvm.JvmOverloads
+
+/** An event model that the host has. */
+data class EventModelFile(val path: String, val text: String)
+
+/** A file that could not be read, or not whole. */
+data class NavigationProblem(val file: String, val message: String)
+
+data class NavigationReading(val graph: NavigationGraph, val problems: List<NavigationProblem>)
+
+/** Makes the navigation map of a folder (spec:flows/navigation-map): the host finds and reads the files and shows the result. */
+class NavigationMaps(private val modeling: EventModeling = EventModeling()) {
+
+    /**
+     * Whether the file at [path] is asked for in the map of [eventModelFile]: it is directly in the same folder and may be an event model
+     * by its name (spec:flows/navigation-map#nav-r1). The host gives the text of all of them to [read], which leaves out the sketches and
+     * the files that turn out to be something else.
+     */
+    fun isInMap(path: String, eventModelFile: String): Boolean = folder(path) == folder(eventModelFile) && modeling.isEventModel(Paths.name(path))
+
+    /** The map of some event models of one folder. The paths of all the files are of the same kind, as in [EventModeling.check]. */
+    @JvmOverloads
+    fun read(eventModels: List<EventModelFile>, zdls: List<ZdlFile>, zfls: List<ZflFile> = emptyList()): NavigationReading {
+        val problems = mutableListOf<NavigationProblem>()
+        val files = mutableListOf<NavigationFile>()
+        val sorted = eventModels.sortedWith(compareBy({ Paths.key(it.path) }, { it.path })).distinctBy { Paths.key(it.path) }
+        // in a fixed order too, so the map is the same whatever the order they are given in
+        val modules = Modules(sorted.firstOrNull()?.path.orEmpty(), zdls.sortedBy { Paths.key(it.path) })
+        val models = sorted.mapNotNull { file ->
+            val reading = modeling.read(file.path, file.text)
+            reading.findings.firstOrNull { it.ruleId == "em.syntax" || it.ruleId == "em.format-unknown" }
+                ?.let { problems += NavigationProblem(file.path, "Line ${it.sourceRef.line}: ${it.message}") }
+            val model = reading.model
+            if (model == null) {
+                if (reading.findings.isNotEmpty()) files += NavigationFile(file.path, NavigationFileState.FAILED)
+                return@mapNotNull null
+            }
+            val isSketch = model.slices.isNotEmpty() && model.slices.all { it.isSketch }
+            files += NavigationFile(file.path, if (isSketch) NavigationFileState.SKETCH else NavigationFileState.READ)
+            if (isSketch) null else NavigationModel(model, reading.references, modules)
+        }
+        val graph = NavigationBuilder(models, NavigationZdls(modules, models, Reactions(modules, zfls.sortedBy { Paths.key(it.path) }))).build(files)
+        return NavigationReading(graph, problems)
+    }
+
+    private fun folder(path: String): String = Paths.key(path).substringBeforeLast('/', "")
+}
