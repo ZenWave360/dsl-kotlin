@@ -1,0 +1,20 @@
+eventmodeling
+
+%% From a paid order to a parcel ready for the carrier.
+tf 01 evt FulfillmentShipping.FulfillmentReleased
+tf 02 rmo FulfillmentShipping.listFulfillmentsToPick
+
+tf 03 ui WarehouseOperator.OrdersToPrepare
+tf 04 cmd FulfillmentShipping.createPickingWave
+tf 05 evt FulfillmentShipping.PickingWaveCreated
+tf 06 rmo FulfillmentShipping.getPickingWave
+
+tf 07 ui WarehouseOperator.PickingList
+tf 08 cmd FulfillmentShipping.completePickingWave
+tf 09 evt FulfillmentShipping.PickingWaveCompleted
+tf 10 rmo FulfillmentShipping.listFulfillmentsToPack
+
+tf 11 ui WarehouseOperator.PackingTable
+tf 12 cmd FulfillmentShipping.markReadyToShip { id: String, carrierCode: String, trackingNumber: String }
+tf 13 evt FulfillmentShipping.FulfillmentReadyToShip
+tf 14 rmo FulfillmentShipping.listFulfillmentsToPack

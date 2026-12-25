@@ -7,7 +7,7 @@ plugins {
 mavenPublishing {
     pom {
         name.set("ZenWave DSL Event Modeling")
-        description.set("Reads event models (Emlang) and checks them against ZDL and ZFL models, for Kotlin Multiplatform (JVM and JS)")
+        description.set("Reads event models (Mermaid, Markdown, Emlang) and checks them against ZDL and ZFL models, for Kotlin Multiplatform (JVM and JS)")
     }
 }
 
