@@ -20,6 +20,10 @@ internal class Service(val module: Module, val zdl: ZdlLookup, val name: String)
     val description: String? get() = text(definition["javadoc"])
     val aggregates: List<String> get() = (definition["aggregates"] as? List<*>).orEmpty().map { it.toString() }
     val methods: List<ZdlMethod> get() = (definition["methods"] as? Map<*, *>).orEmpty().keys.mapNotNull { zdl.method(name, it.toString()) }
+
+    /** `Coupons`, as the generator names the page of its list. */
+    fun pluralOf(aggregate: String): String = (zdl.model.getEntities()[aggregate] as? Map<*, *>)?.get("classNamePlural")?.toString() ?: aggregate
+
     val hasUi: Boolean get() = "ui" in options
 
     /** The path of its pages, `/account/bookings`, in parts. */
@@ -55,15 +59,18 @@ internal class Operation(val module: String?, val name: String, val method: ZdlM
 
     /**
      * Whether it only reads. A ZDL does not say it, so it is what changes nothing by its events, its states or its verb. One with an
-     * input that returns an entity is taken as the command that makes it, unless it is a `@get`.
+     * input that returns an entity is taken as the command that makes it, unless it is a `@get`, and so is one that is not named as a
+     * query, `approveOrder(id) Order`.
      */
     val isQuery: Boolean get() {
         val returned = method?.returnType ?: return false
         if (method.events.isNotEmpty() || method.hasTransition || method.listensTo.isNotEmpty()) return false
         if (listOf("put", "patch", "delete").any { annotations(it).isNotEmpty() }) return false
-        if (annotations("get").isNotEmpty() || isList || ownedBy?.zdl?.isEntity(returned) != true) return true
-        return annotations("post").isEmpty() && method.definition["parameter"] == null
+        if (isGet || isList || ownedBy?.zdl?.isEntity(returned) != true) return true
+        return annotations("post").isEmpty() && method.definition["parameter"] == null && Names.isQuery(name)
     }
+
+    val isGet: Boolean get() = annotations("get").isNotEmpty()
 
     override fun equals(other: Any?) = other is Operation && other.id == id
 
@@ -111,8 +118,8 @@ internal class NavigationZdls(private val modules: Modules, models: List<Navigat
     fun detailOf(list: Operation): Operation? {
         val service = list.ownedBy?.takeIf { it.hasUi && list.isList } ?: return null
         return service.methods.map { operation(service, it) }
-            .filter { it.takesId && !it.isList && it.isQuery && it.method?.returnType == list.method?.returnType }
-            .minByOrNull { if (it.method?.definition?.get("parameter") == null) 0 else 1 }
+            .filter { it.takesId && !it.isList && it.isQuery && (it.isGet || Names.isQuery(it.name)) && it.method?.returnType == list.method?.returnType }
+            .minWithOrNull(compareBy({ !it.isGet }, { it.method?.definition?.get("parameter") != null }))
     }
 
     fun placeOf(operation: Operation): NavigationPlace? = operation.ownedBy?.let { place(it, "services.${it.name}.methods.${operation.name}.name") }
@@ -165,7 +172,7 @@ internal class NavigationZdls(private val modules: Modules, models: List<Navigat
                 val others = service.methods.map { operation(service, it) }
                     .filter { it !in used && !reactions.runsByItself(CommandRef(service.module, service.name, it.name)) }
                     .map { NavigationUnusedOperation(it.name, Names.title(it.name), it.description, it.isQuery) }
-                if (others.isEmpty()) null else NavigationUnused(nameOf(service.module), service.name, service.description, others, place(service, "services.${service.name}.name"))
+                if (others.isEmpty()) null else NavigationUnused("${nameOf(service.module)}.${service.name}", nameOf(service.module), service.name, service.description, others, place(service, "services.${service.name}.name"))
             }
             .sortedWith(compareBy({ it.module }, { it.zdl?.line }))
     }

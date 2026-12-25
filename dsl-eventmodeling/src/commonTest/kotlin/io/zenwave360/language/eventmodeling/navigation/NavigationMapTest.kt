@@ -204,6 +204,22 @@ class NavigationMapTest {
         assertEquals(listOf("placeOrder"), graph.actions.map { it.name })
     }
 
+    @Test
+    fun theViewsOfAnotherPersonAreNotThoseOfTheNextTask() {
+        val seeing = listOf("ui Clerk.Desk", "cmd Shop.closeOrder", "evt Shop.OrderClosed", "rmo Shop.listOrders")
+        cut(seeing, listOf("ui Client.MyOrders", "cmd Shop.payOrder")).forEach { (kind, graph) -> assertEquals(emptyList(), graph.screen("Client.MyOrders").views, kind) }
+        cut(seeing, listOf("ui Clerk.Orders", "cmd Shop.payOrder")).forEach { (kind, graph) -> assertEquals(listOf("$order.listOrders"), graph.screen("Clerk.Orders").views, kind) }
+    }
+
+    @Test
+    fun aHalfWrittenNameGivesNoScreen() = listOf("Client/", "", "|", "/", "' - '", "Client/ -").forEach { name ->
+        val text = "slices:\n  A:\n    - t: Client/Orders\n    - c: Shop/OrderService.closeOrder\n    - e: Shop/OrderClosed\n    - v: Shop/OrderService.listOrders\n    - t: $name\n    - c: Shop/OrderService.payOrder\n"
+        val graph = map("a.em.yaml" to text).graph
+        assertEquals(listOf("Client.Orders"), graph.screens.filter { it.origin == NavigationScreenOrigin.MODEL }.map { it.id }, name)
+        assertEquals(listOf("closeOrder"), graph.actions.map { it.name }, name)
+        assertFalse("\"\"" in graph.toMermaid(), name)
+    }
+
     // --- nav-r3
 
     @Test
@@ -290,15 +306,89 @@ class NavigationMapTest {
     @Test
     fun theOrderOfAJourney() {
         val slices = { separator: String -> "slices:\n  A:\n    - t: Client/One\n    - c: Shop/OrderService.closeOrder\n    - e: Shop/OrderClosed\n$separator    - t: Client/Two\n    - c: Shop/OrderService.payOrder\n" }
-        // the second screen comes after the event of the first
-        assertEquals(emptyList(), map("a.em.yaml" to slices("")).graph.edges(NEXT))
+        // no flow joins the event of the first screen and the second
+        val apart = map("a.em.yaml" to slices("")).graph
+        assertEquals(listOf("One -> Client.Two [a]"), apart.edges(NEXT))
+        assertEquals(emptyList(), apart.edges(SUCCESS))
         val seen = slices("    - v: Shop/OrderService.listOrders\n  B:\n    - e: Shop/OrderPlaced\n    - v: Shop/CouponService.listCoupons\n") + "timelines:\n  Buy:\n    - A\n    - B\n"
         val graph = map("a.em.yaml" to seen).graph
         assertEquals(listOf("One -> Client.Two [Buy]"), graph.edges(NEXT))
         assertEquals(listOf("Client.One"), graph.screens.filter { it.isEntry }.map { it.id })
     }
 
+    private val orderAndOrders = listOf(
+        listOf("rmo Shop.getOrder", "ui Client.Order", "cmd Shop.placeOrder", "evt Shop.OrderPlaced", "rmo Shop.getOrder"),
+        listOf("rmo Shop.listOrders", "ui Client.Orders", "cmd Shop.closeOrder"),
+    )
+
+    /** The same tasks one after the other, cut as each format does. */
+    private fun cut(vararg tasks: List<String>): Map<String, NavigationGraph> {
+        fun fence(task: List<String>) = "```mermaid\n${mermaid(*task.toTypedArray())}\n```\n"
+        val kinds = mapOf("ui" to "t", "cmd" to "c", "evt" to "e", "rmo" to "v")
+        val services = mapOf("listCoupons" to "CouponService.", "takeCoupon" to "CouponService.")
+        fun element(frame: String) = frame.split(" ").let { (kind, name) ->
+            val own = name.substringAfter('.')
+            "    - ${kinds[kind]}: ${name.substringBefore('.')}/${if (kind == "cmd" || kind == "rmo") services[own] ?: "OrderService." else ""}$own"
+        }
+        return mapOf(
+            "rf" to graph(*tasks.flatMapIndexed { at, task -> if (at == 0) task else listOf("rf ${task.first()}") + task.drop(1) }.toTypedArray()),
+            "fences" to map("a.md" to tasks.joinToString("\n", transform = ::fence)).graph,
+            "one heading" to map("a.md" to tasks.joinToString("\n", prefix = "# All\n", transform = ::fence)).graph,
+            "headings" to map("a.md" to tasks.withIndex().joinToString("\n") { (at, task) -> "# Task $at\n${fence(task)}" }).graph,
+            "slices" to map("a.em.yaml" to "slices:\n" + tasks.withIndex().joinToString("\n") { (at, task) -> "  S$at:\n${task.joinToString("\n", transform = ::element)}" }).graph,
+        )
+    }
+
+    @Test
+    fun nothingIsJoinedAcrossACut() = cut(*orderAndOrders.toTypedArray()).forEach { (kind, graph) ->
+        assertEquals(listOf("placeOrder -> Client.Order [OrderPlaced]"), graph.edges(SUCCESS), kind)
+        assertEquals(listOf("$order.listOrders"), graph.screen("Client.Orders").views, kind)
+        assertEquals(listOf("$order.getOrder"), graph.screen("Client.Order").views, kind)
+        assertEquals(listOf("Orders -> Client.Order [$order.listOrders]"), graph.edges(OPEN), kind)
+    }
+
+    @Test
+    fun aTaskWithNothingAfterDoesNotLeadToTheNextOne() {
+        val pay = listOf("rmo Shop.listOrders", "ui Client.Pay", "cmd Shop.payOrder", "evt Shop.OrderPaid")
+        cut(pay, listOf("ui Client.Coupons", "cmd Shop.takeCoupon")).forEach { (kind, graph) ->
+            assertNull(graph.action("payOrder").results.first().to, kind)
+            assertEquals(emptyList(), graph.edges(SUCCESS) + graph.found("destination-conflict"), kind)
+            assertEquals(1, graph.found("nothing-after").size, kind)
+        }
+        // nor when the next one begins with a view
+        cut(pay, listOf("rmo Shop.listCoupons", "ui Client.Coupons", "cmd Shop.takeCoupon")).forEach { (kind, graph) -> assertNull(graph.action("payOrder").results.first().to, kind) }
+    }
+
+    @Test
+    fun aChangeAndItsViewInTwoSlicesOfATimeline() {
+        fun graph(view: String, timelines: String = "timelines:\n  Buy:\n    - A\n    - B\n", after: String = "") = map(
+            "a.em.yaml" to "slices:\n  A:\n    - t: Client/Pay\n    - c: Shop/OrderService.payOrder\n    - e: Shop/OrderPaid\n    - e: Shop/OrderRefused\n$after  B:\n$view$timelines",
+        ).graph
+        val list = "    - v: Shop/OrderService.listOrders\n"
+        assertEquals(listOf("payOrder -> Client.?$order.listOrders [OrderPaid, OrderRefused]"), graph(list).edges(SUCCESS))
+        assertEquals(emptyList(), graph("    - e: Shop/OrderPlaced\n$list").edges(SUCCESS))
+        assertEquals(emptyList(), graph(list, timelines = "").edges(SUCCESS))
+        val seen = graph(list, after = "    - v: Shop/CouponService.listCoupons\n")
+        assertEquals(listOf("payOrder -> Client.?Shop.CouponService.listCoupons [OrderPaid, OrderRefused]"), seen.edges(SUCCESS))
+    }
+
+    @Test
+    fun onlyTheEndingsWithAnArrowToTheViewLeadToIt() {
+        fun ends(view: String) = graph("rmo Shop.listCoupons", "ui Client.Pay", "cmd Shop.payOrder", "evt Shop.OrderPaid ->> 03", "evt Shop.OrderRefused ->> 03", view)
+        assertEquals(listOf(null, "Client.?$order.listOrders"), ends("rmo Shop.listOrders").action("payOrder").results.map { it.to })
+        assertEquals(2, ends("rmo Shop.listOrders ->> 04 ->> 05").action("payOrder").results.mapNotNull { it.to }.size)
+    }
+
     // --- nav-r5
+
+    @Test
+    fun aMethodThatLooksLikeACommandIsNoDetail() {
+        val frames = arrayOf("rmo Shop.listOrders", "ui Client.MyOrders", "cmd Shop.payOrder")
+        fun detail(replacement: String) = graph(*frames, zdls = listOf(ZdlFile("models/shop.zdl", SHOP.replace("@get(\"/{id}\") getOrder(id) Order\n", replacement + "\n")))).edges(OPEN)
+        assertEquals(listOf("MyOrders -> Client.#$order.getOrder [$order.listOrders]"), detail("approveOrder(id) Order\n    findOrder(id) Order\n    @get(\"/{id}\") getOrder(id) Order"))
+        assertEquals(listOf("MyOrders -> Client.#$order.findOrder [$order.listOrders]"), detail("approveOrder(id) Order\n    findOrder(id) Order"))
+        assertEquals(emptyList(), detail("approveOrder(id) Order"))
+    }
 
     @Test
     fun aListOpensItsDetail() {
@@ -344,6 +434,21 @@ class NavigationMapTest {
         assertEquals(1, conflicts("takeCoupon", "CouponTaken", "rmo Shop.listOrders").size)
         // nothing to compare
         assertEquals(emptyList(), conflicts("placeOrder", "OrderPlaced"))
+    }
+
+    @Test
+    fun aPageThatFitsNoAggregateOfTheServiceIsNotCompared() {
+        val zdl = ZdlFile("models/shop.zdl", SHOP.replace("OutOfStock: \"redirect:ordersList\"", "OutOfStock: \"redirect:couponsList\"").replace("@ui(onSuccess: \"redirect:ordersList\")", "@ui(onSuccess: \"redirect:couponsList\")"))
+        val frames = arrayOf("rmo Shop.listOrders", "ui Client.MyOrders", "cmd Shop.placeOrder", "evt Shop.OrderPlaced", "rmo Shop.getOrder", "rf ui Client.MyOrders", "cmd Shop.closeOrder", "evt Shop.OrderClosed", "rmo Shop.getOrder")
+        val graph = graph(*frames, zdls = listOf(zdl))
+        assertEquals(emptyList(), graph.edges(FAILURE) + graph.found("destination-conflict"))
+        assertEquals("redirect:couponsList" to null, graph.action("placeOrder").results.first { it.name == "OutOfStock" }.let { it.page to it.to })
+    }
+
+    @Test
+    fun theScreensOfAConflictWithTheSameNameSayWhatTheyShow() {
+        val message = graph("rmo Shop.listOrders", "ui Client.Order", "cmd Shop.placeOrder", "evt Shop.OrderPlaced", "rmo Shop.listOrders").found("destination-conflict").single()
+        assertEquals("After 'placeOrder' the event model goes to 'Order' (listOrders), and the ZDL to 'Order' (getOrder) (by default, as it has no @ui(onSuccess)).", message)
     }
 
     @Test
@@ -402,6 +507,15 @@ class NavigationMapTest {
         assertEquals(emptyList(), graph(*listing, "rf ${closing[0]}", *closing.drop(1).toTypedArray()).found("input-missing"))
         assertEquals(1, graph(*closing, "rf ${listing[0]}", *listing.drop(1).toTypedArray()).found("input-missing").size)
         assertEquals(1, map("a.mmd" to mermaid(*listing), "b.mmd" to mermaid(*closing)).graph.found("input-missing").size)
+    }
+
+    @Test
+    fun theFindingIsWhereTheDatumIsMissing() {
+        fun task(name: String, vararg frames: String) = "  $name:\n" + frames.joinToString("") { "    - $it\n" }
+        val slices = "slices:\n" + task("See", "v: Shop/OrderService.listOrders", "t: Client/List", "c: Shop/OrderService.payOrder") +
+            task("Close", "t: Client/Close", "c: Shop/OrderService.closeOrder") + task("Again", "t: Client/Close", "c: Shop/OrderService.closeOrder")
+        val graph = map("a.em.yaml" to "${slices}timelines:\n  One:\n    - See\n    - Close\n  Two:\n    - Again\n").graph
+        assertEquals(listOf(11), graph.findings.filter { it.ruleId == "nav.input-missing" }.map { it.place.line })
     }
 
     @Test
@@ -466,6 +580,10 @@ class NavigationMapTest {
             ),
             graph.found("not-in-a-journey"),
         )
+        assertEquals(listOf("Shop.OrderService", "Shop.CouponService"), graph.unused.map { it.id })
+        assertEquals(graph.unused.map { it.id }, graph.findings.mapNotNull { it.unused })
+        assertTrue(graph.findings.all { (it.unused != null) == (it.ruleId == "nav.not-in-a-journey") })
+        assertEquals(1, Regex("\"unused\":\"Shop.OrderService\"").findAll(graph.toJson()).count())
         val place = graph.findings.first { it.ruleId == "nav.not-in-a-journey" }.place
         assertEquals("models/shop.zdl" to "OrderService", place.file to SHOP.lines()[place.line - 1].substring(place.column - 1, place.endColumn - 1))
         assertEquals("Orders of a client.", graph.unused.first().description)
@@ -558,8 +676,8 @@ class NavigationMapTest {
             "views":[],
             "edges":[{"from":"Client.Order","to":"Client.Order/Shop.S.close","kind":"action","names":[]}],
             "unused":[],
-            "findings":[{"ruleId":"nav.input-missing","severity":"warning","message":"'close' needs id, which no screen shows before and nobody knows by heart.","screen":"Client.Order","action":"Client.Order/Shop.S.close","file":"a.mmd","line":4,"column":11,"endColumn":21},
-            {"ruleId":"nav.nothing-after","severity":"info","message":"Nobody sees anything after 'Closed' of 'close'.","screen":"Client.Order","action":"Client.Order/Shop.S.close","file":"a.mmd","line":5,"column":11,"endColumn":22}],
+            "findings":[{"ruleId":"nav.input-missing","severity":"warning","message":"'close' needs id, which no screen shows before and nobody knows by heart.","screen":"Client.Order","action":"Client.Order/Shop.S.close","unused":null,"file":"a.mmd","line":4,"column":11,"endColumn":21},
+            {"ruleId":"nav.nothing-after","severity":"info","message":"Nobody sees anything after 'Closed' of 'close'.","screen":"Client.Order","action":"Client.Order/Shop.S.close","unused":null,"file":"a.mmd","line":5,"column":11,"endColumn":22}],
             "files":[{"file":"a.mmd","state":"read"}]}
         """.trimIndent().replace("\n", "")
         assertEquals(expected, json)

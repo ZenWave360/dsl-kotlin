@@ -8,7 +8,7 @@ import io.zenwave360.language.zfl.semantic.Severity
  * and an enum is its name in lower case.
  *
  * The ids: `Citizen.MyBookings` a screen, `Citizen.?Module.Service.query` one without name, `Citizen.#Module.Service.query` the detail
- * of a list; `<screen>/<Module.Service.command>` an action; `Module.Service.query` a view. Without its service, what is in no ZDL. An
+ * of a list; `<screen>/<Module.Service.command>` an action; `Module.Service.query` a view; `Module.Service` one of [unused]. Without its service, what is in no ZDL. An
  * event model that names no actor gives a screen without it, `MyBookings`.
  */
 data class NavigationGraph(
@@ -150,17 +150,18 @@ data class NavigationEdge(val from: String, val to: String, val kind: Navigation
  * What no event model uses of a service with `@ui`, which is at [zdl]. Neither what runs by itself, which has no screen, nor the detail
  * of a list, which has one.
  */
-data class NavigationUnused(val module: String, val service: String, val description: String?, val operations: List<NavigationUnusedOperation>, val zdl: NavigationPlace?)
+data class NavigationUnused(val id: String, val module: String, val service: String, val description: String?, val operations: List<NavigationUnusedOperation>, val zdl: NavigationPlace?)
 
 data class NavigationUnusedOperation(val name: String, val title: String, val description: String?, val isQuery: Boolean)
 
-/** Something to look at in the map (spec:flows/navigation-map#nav-r8), about [screen], [action], or the service at [place]. */
+/** Something to look at in the map (spec:flows/navigation-map#nav-r8), about [screen], [action] or [unused], by their ids. */
 data class NavigationFinding(
     val ruleId: String,
     val severity: Severity,
     val message: String,
     val screen: String?,
     val action: String?,
+    val unused: String?,
     val place: NavigationPlace,
 )
 

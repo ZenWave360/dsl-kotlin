@@ -7,13 +7,17 @@ internal class UiPage(val written: String?, private val service: Service, privat
     fun among(views: List<Operation>): List<Operation> {
         if (page.startsWith("/")) return onPath(views)
         val own = views.filter { it.ownedBy == service }
-        // a service of several aggregates has a list and a detail of each
-        fun ofPage(some: List<Operation>) = some.groupBy { page.commonPrefixWith(it.method!!.returnType.orEmpty(), ignoreCase = true).length }.maxByOrNull { it.key }?.value.orEmpty()
         return when {
-            page.endsWith("List") -> ofPage(own.filter { it.isList })
-            page.endsWith("Details") -> ofPage(own.filter { !it.isList && it.takesId })
+            page.endsWith("List") -> ofAggregate(own.filter { it.isList }, service.aggregates.firstOrNull { page.equals("${service.pluralOf(it)}List", ignoreCase = true) })
+            page.endsWith("Details") -> ofAggregate(own.filter { !it.isList && it.takesId }, service.aggregates.firstOrNull { page.equals("${it}Details", ignoreCase = true) })
             else -> emptyList()
         }
+    }
+
+    /** Those that return [aggregate], or else something that is no other aggregate of the service: a summary of it. */
+    private fun ofAggregate(views: List<Operation>, aggregate: String?): List<Operation> {
+        if (aggregate == null) return emptyList()
+        return views.filter { it.method?.returnType == aggregate }.ifEmpty { views.filter { it.method?.returnType !in service.aggregates } }
     }
 
     /** `/customers/{customerId}` is the detail of the service with `@ui("/customers")`. */
@@ -31,7 +35,8 @@ internal class UiPage(val written: String?, private val service: Service, privat
             val service = command.ownedBy?.takeIf { it.hasUi } ?: return null
             command.onSuccess?.let { return of(it, service) }
             val aggregate = command.method?.returnType?.takeIf { it in service.aggregates && !command.isList }
-            return UiPage(null, service, if (aggregate != null) "${aggregate}Details" else "${service.aggregates.firstOrNull().orEmpty()}List")
+            val changed = command.method?.entity?.takeIf { it in service.aggregates } ?: service.aggregates.firstOrNull()
+            return UiPage(null, service, if (aggregate != null) "${aggregate}Details" else "${changed?.let(service::pluralOf)}List")
         }
 
         fun afterFailure(command: Operation, error: String): UiPage? = command.ownedBy?.let { service -> command.onFailure(error)?.let { of(it, service) } }
