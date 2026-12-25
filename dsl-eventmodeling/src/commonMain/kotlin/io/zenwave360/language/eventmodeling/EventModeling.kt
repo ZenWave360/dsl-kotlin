@@ -5,6 +5,8 @@ import io.zenwave360.language.eventmodeling.lint.EventModelChecks
 import io.zenwave360.language.eventmodeling.lint.Paths
 import io.zenwave360.language.eventmodeling.lint.ZdlFile
 import io.zenwave360.language.eventmodeling.lint.ZflFile
+import io.zenwave360.language.eventmodeling.markdown.MarkdownReader
+import io.zenwave360.language.eventmodeling.mermaid.MermaidReader
 import io.zenwave360.language.eventmodeling.model.EventModelFinding
 import io.zenwave360.language.eventmodeling.model.EventModelReader
 import io.zenwave360.language.eventmodeling.model.EventModelReading
@@ -14,12 +16,16 @@ import kotlin.jvm.JvmOverloads
 
 /**
  * Reads event models and checks them against ZDLs and ZFLs: all that a host needs, which supplies the texts and shows the
- * findings (spec:flows/event-modeling). [readers] are the formats, asked in order.
+ * findings (spec:flows/event-modeling). [readers] are the formats, asked in order. A Markdown file is read for the fences of those.
  */
-class EventModeling(private val readers: List<EventModelReader> = listOf(EmlangReader())) {
+class EventModeling(private val readers: List<EventModelReader> = listOf(MermaidReader(), EmlangReader())) {
+    private val all = readers + MarkdownReader(readers)
 
-    /** Whether a file with this name is an event model (spec:flows/event-modeling#em-r4). */
-    fun isEventModel(fileName: String): Boolean = readers.any { it.acceptsName(fileName) }
+    /** Whether a file with this name may be an event model. One of Mermaid or Markdown may also be something else, which its text says. */
+    fun isEventModel(fileName: String): Boolean = all.any { it.acceptsName(fileName) }
+
+    /** Whether a file is an event model, or has to be one by its name. It is fast, so a host may ask it of each file that is open. */
+    fun isEventModel(fileName: String, text: String): Boolean = all.any { it.acceptsName(fileName) && (it.ownsName || it.recognises(text)) }
 
     /**
      * Whether to offer a ZDL or a ZFL found in a folder to the event model [eventModelFile] (spec:flows/event-modeling#em-r6): not
@@ -27,10 +33,14 @@ class EventModeling(private val readers: List<EventModelReader> = listOf(EmlangR
      */
     fun isOffered(path: String, eventModelFile: String): Boolean = Paths.isOffered(path, eventModelFile)
 
-    /** The model of a text and the problems found reading it, without checking it against anything. */
+    /**
+     * The model of a text and the problems found reading it, without checking it against anything. A Mermaid or a Markdown file without
+     * an event model has neither.
+     */
     fun read(fileName: String, text: String): EventModelReading {
-        val reader = readers.firstOrNull { it.acceptsName(fileName) && it.recognises(text) }
-        if (reader != null) return reader.read(fileName, text)
+        val named = all.filter { it.acceptsName(fileName) }
+        named.firstOrNull { it.recognises(text) }?.let { return it.read(fileName, text) }
+        if (named.isNotEmpty() && named.none { it.ownsName }) return EventModelReading(null, emptyMap(), emptyList())
         val message = "This is not an event model of a known format. The formats known are: ${readers.joinToString(", ") { it.format }}."
         return EventModelReading(null, emptyMap(), listOf(EventModelFinding("em.format-unknown", Severity.ERROR, message, UNKNOWN_FORMAT, SourceRef(fileName, 1, 1), 2)))
     }

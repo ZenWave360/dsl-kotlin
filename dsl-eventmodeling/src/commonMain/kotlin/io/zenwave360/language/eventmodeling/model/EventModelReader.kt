@@ -11,7 +11,16 @@ interface EventModelReader {
     /** Whether a file with this name may be of this format. */
     fun acceptsName(fileName: String): Boolean
 
-    /** Whether the text of such a file is of this format. */
+    /**
+     * Whether a file with such a name has to be an event model, and it is an error when it is of no format. Other formats share their
+     * names with files that are something else, which give nothing.
+     */
+    val ownsName: Boolean get() = true
+
+    /** The word after the marks of a fence, in the formats that are also written inside documents. */
+    val fence: String? get() = null
+
+    /** Whether the text of such a file is of this format. It is asked of files that are not, so it has to be fast. */
     fun recognises(text: String): Boolean
 
     fun read(fileName: String, text: String): EventModelReading

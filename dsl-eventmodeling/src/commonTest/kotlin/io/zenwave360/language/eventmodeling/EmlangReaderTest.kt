@@ -236,7 +236,7 @@ class EmlangReaderTest {
             val reading = read(text)
             assertNull(reading.model)
             assertEquals(listOf("ERROR em.format-unknown unknown a.em.yaml:1:1-2"), reading.findings.map { it.at }, text)
-            assertTrue(reading.findings.single().message.endsWith("The formats known are: emlang."))
+            assertTrue(reading.findings.single().message.endsWith("The formats known are: mermaid, emlang."))
         }
         assertEquals("em.format-unknown", EventModeling().read("a.yaml", "slices:\n").findings.single().ruleId)
     }
