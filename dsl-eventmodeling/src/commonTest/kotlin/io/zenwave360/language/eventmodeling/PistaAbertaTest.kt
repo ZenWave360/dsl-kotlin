@@ -23,22 +23,13 @@ class PistaAbertaTest {
         "WARNING em.input-not-shown 21:10-45 Command 'bookSlot' needs acceptedUsageRulesVersion, which no earlier view shows. It is right if the person types it.",
         "WARNING em.input-not-shown 36:10-52 Command 'bookAssistedSlot' needs unitId, startsAt, acceptedUsageRulesVersion, which no earlier view shows. It is right if the person types it.",
     )
-    private val inNoFlow = listOf(
-        "WARNING em.belongs-in-zfl 62:10-50 Command 'recordBooking' reacts to an event of another module, and no ZFL runs it on 'BookingConfirmed'.",
-        "WARNING em.belongs-in-zfl 65:10-62 Command 'recordBookingModification' reacts to an event of another module, and no ZFL runs it on 'BookingModified'.",
-    )
 
     @Test
-    fun theWholeModelWithItsFlows() = assertEquals(notShown + inNoFlow, findings(readTestFile(file)))
+    fun theWholeModelWithItsFlows() = assertEquals(notShown, findings(readTestFile(file)))
 
+    /** Its automatic commands are single reactions: the `@listener` of the ZDL says it all. */
     @Test
-    fun withoutTheFlowsEveryAutomaticCommandBelongsInOne() {
-        val expected = notShown +
-            "WARNING em.belongs-in-zfl 54:10-60 Command 'sendNotification' reacts to an event of another module, and no ZFL runs it on 'BookingCancelled'." +
-            inNoFlow +
-            "WARNING em.belongs-in-zfl 68:10-62 Command 'recordBookingCancellation' reacts to an event of another module, and no ZFL runs it on 'BookingCancelled'."
-        assertEquals(expected, findings(readTestFile(file), emptyList()))
-    }
+    fun theWholeModelWithoutThem() = assertEquals(notShown, findings(readTestFile(file), emptyList()))
 
     @Test
     fun theExampleOfTheBriefWithItsInputData() {

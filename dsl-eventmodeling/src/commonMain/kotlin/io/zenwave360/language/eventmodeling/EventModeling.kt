@@ -32,7 +32,7 @@ class EventModeling(private val readers: List<EventModelReader> = listOf(EmlangR
         val reader = readers.firstOrNull { it.acceptsName(fileName) && it.recognises(text) }
         if (reader != null) return reader.read(fileName, text)
         val message = "This is not an event model of a known format. The formats known are: ${readers.joinToString(", ") { it.format }}."
-        return EventModelReading(null, listOf(EventModelFinding("em.format-unknown", Severity.ERROR, message, UNKNOWN_FORMAT, SourceRef(fileName, 1, 1), 2)))
+        return EventModelReading(null, emptyMap(), listOf(EventModelFinding("em.format-unknown", Severity.ERROR, message, UNKNOWN_FORMAT, SourceRef(fileName, 1, 1), 2)))
     }
 
     /**
@@ -43,8 +43,8 @@ class EventModeling(private val readers: List<EventModelReader> = listOf(EmlangR
     fun check(fileName: String, text: String, zdls: List<ZdlFile>, zfls: List<ZflFile> = emptyList()): EventModelReading {
         val reading = read(fileName, text)
         val model = reading.model ?: return reading
-        val findings = reading.findings + EventModelChecks(model, zdls, zfls).findings()
-        return EventModelReading(model, findings.sortedWith(compareBy({ it.sourceRef.line }, { it.sourceRef.column })))
+        val findings = reading.findings + EventModelChecks(model, reading.references, zdls, zfls).findings()
+        return reading.copy(findings = findings.sortedWith(compareBy({ it.sourceRef.line }, { it.sourceRef.column })))
     }
 
     companion object {

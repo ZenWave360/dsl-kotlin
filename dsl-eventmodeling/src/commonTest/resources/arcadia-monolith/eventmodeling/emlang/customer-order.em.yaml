@@ -1,0 +1,31 @@
+# What a customer sees and does to get a piece of an edition.
+# "Place an order" is one step here. Behind it there is a saga: docs/business-flows/place-order-flow.zfl
+slices:
+  See what is on sale:
+    - e: CatalogProducts/ProductPublished
+    - v: CatalogProducts/ProductCatalogService.listProductsOnSale
+  Place an order:
+    - t: Customer/Checkout
+    - c: OrdersCheckout/OrdersCheckoutService.startOrderCheckout
+    - e: PaymentsProcessing/PaymentCaptured
+    - v: OrdersCheckout/OrdersCheckoutService.getOrder
+  Find it sold out:
+    - t: Customer/Checkout
+    - c: OrdersCheckout/OrdersCheckoutService.startOrderCheckout
+    - e: OrdersCheckout/StockUnavailable
+    - v: CatalogProducts/ProductCatalogService.listProductsOnSale
+  See the order cancelled:
+    - t: Customer/Checkout
+    - c: OrdersCheckout/OrdersCheckoutService.startOrderCheckout
+    - e: OrdersCheckout/OrderCancelled
+    - v: OrdersCheckout/OrdersCheckoutService.getOrder
+timelines:
+  Customer gets the piece:
+    - See what is on sale
+    - Place an order
+  Customer is too late:
+    - See what is on sale
+    - Find it sold out
+  Customer gets the order cancelled:
+    - See what is on sale
+    - See the order cancelled

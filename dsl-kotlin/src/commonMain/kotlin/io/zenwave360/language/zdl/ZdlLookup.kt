@@ -80,10 +80,11 @@ data class ZdlShownData(val fields: Set<String>, val identified: Set<String>, va
 
     /**
      * Whether [field] is there. `bookingId` and the `id` of a Booking are the same datum, so for an `id` [idOf] is its entity;
-     * any id will do when it is null.
+     * any id will do when it is null. With `bookingId` there, a list of them, `bookingIds`, can be made.
      */
     fun shows(field: String, idOf: String? = null): Boolean = when {
         field in fields -> true
+        field.endsWith("Ids") -> shows(field.dropLast(1))
         field != "id" -> identified.any { idName(it) == field }
         idOf == null -> identified.isNotEmpty()
         else -> idOf in identified || idName(idOf) in fields

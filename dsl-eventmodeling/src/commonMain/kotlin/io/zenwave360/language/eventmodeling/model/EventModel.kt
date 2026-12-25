@@ -3,10 +3,14 @@ package io.zenwave360.language.eventmodeling.model
 import io.zenwave360.language.source.SourceRef
 
 /**
- * An event model, whatever the format it was written in (spec:flows/event-modeling#em-r1). [format] is the id of the reader
- * that read it. Everything in it has its place in the original text.
+ * An event model in the terms of Event Modeling, whatever the format it was written in (spec:flows/event-modeling#em-r1).
+ * [format] is the id of the reader that read it. What the text does not say is null: a reader never makes it up.
  */
 data class EventModel(val format: String, val file: String, val slices: List<EventModelSlice>, val timelines: List<EventModelTimeline>) {
+
+    val blocks: List<EventModelBlock> get() = slices.flatMap { it.blocks }
+
+    val flows: List<EventModelFlow> get() = slices.flatMap { it.flows }
 
     /** The timelines written, and one more without name for the slices that none of them has. */
     val allTimelines: List<EventModelTimeline> get() {
@@ -19,28 +23,62 @@ data class EventModel(val format: String, val file: String, val slices: List<Eve
 /** Where something is in the original text. Lines and columns are 1-based and count characters, not UTF-16 units; [endColumn] is the one after the last. */
 data class EventModelPlace(val sourceRef: SourceRef, val endColumn: Int)
 
-data class EventModelSlice(val name: String, val elements: List<EventModelElement>, val place: EventModelPlace)
+/** A group of blocks and their flows, as the author cut it. It may have any number of patterns. */
+data class EventModelSlice(val name: String, val blocks: List<EventModelBlock>, val flows: List<EventModelFlow>, val place: EventModelPlace)
 
 data class EventModelTimeline(val name: String?, val entries: List<EventModelTimelineEntry>, val place: EventModelPlace)
 
 /** A slice in a timeline. [slice] is null when the model has none with that name. */
 data class EventModelTimelineEntry(val name: String, val slice: EventModelSlice?, val place: EventModelPlace)
 
-/** An element of a slice. Its module or service is null when the text does not say it: the reader has reported it. */
-sealed interface EventModelElement {
+sealed interface EventModelBlock {
+    /** What the flows call it, unique in the model. The reader gives it: it is not in the text. */
+    val id: String
+
+    /** As it is written, without its context. */
+    val name: String
+
+    /** Null when the text does not give its data. */
+    val fields: List<EventModelField>?
+
     val place: EventModelPlace
 
-    data class Trigger(val actor: String?, val screen: String, override val place: EventModelPlace) : EventModelElement
+    /** What asks for a command. Its [name] is the screen of a person, or the process or the system. */
+    data class Trigger(
+        override val id: String, override val name: String, val kind: EventModelTriggerKind, val actor: String?,
+        override val fields: List<EventModelField>?, override val place: EventModelPlace,
+    ) : EventModelBlock
 
-    /** [input] is null when the model does not declare the input data of the command. */
     data class Command(
-        val module: String?, val service: String?, val name: String, val input: List<EventModelInput>?, override val place: EventModelPlace,
-    ) : EventModelElement
+        override val id: String, override val name: String, val context: String?,
+        override val fields: List<EventModelField>?, override val place: EventModelPlace,
+    ) : EventModelBlock
 
-    data class Event(val module: String?, val name: String, override val place: EventModelPlace) : EventModelElement
+    /** [external] says whether it comes from another system. */
+    data class Event(
+        override val id: String, override val name: String, val context: String?, val external: Boolean?,
+        override val fields: List<EventModelField>?, override val place: EventModelPlace,
+    ) : EventModelBlock
 
-    data class View(val module: String?, val service: String?, val name: String, override val place: EventModelPlace) : EventModelElement
+    data class View(
+        override val id: String, override val name: String, val context: String?,
+        override val fields: List<EventModelField>?, override val place: EventModelPlace,
+    ) : EventModelBlock
 }
 
-/** A datum that a command takes. [type] is null when the text does not give a name of a type. */
-data class EventModelInput(val name: String, val type: String?, val place: EventModelPlace)
+enum class EventModelTriggerKind {
+    PERSON,
+
+    /** A process of ours. */
+    AUTOMATION,
+
+    /** Another system. */
+    EXTERNAL,
+}
+
+data class EventModelField(val name: String, val type: String?, val isList: Boolean?, val isOptional: Boolean?, val place: EventModelPlace)
+
+/** From one block to another, by their ids. [statedAt] is where the text says it, null when the reader infers it. */
+data class EventModelFlow(val from: String, val to: String, val statedAt: EventModelPlace?) {
+    val isStated: Boolean get() = statedAt != null
+}

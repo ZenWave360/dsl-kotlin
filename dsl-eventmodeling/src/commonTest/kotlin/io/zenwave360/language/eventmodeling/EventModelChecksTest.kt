@@ -68,7 +68,6 @@ class EventModelChecksTest {
         assertEquals(
             listOf(
                 "ERROR em.input-required emlang 3:10-38" to "Command 'placeOrder' also requires quantity.",
-                "WARNING em.input-not-shown emlang 3:10-38" to "Command 'placeOrder' needs sku, quantity, which no earlier view shows. It is right if the person types it.",
                 "ERROR em.input-type emlang 5:9-12" to "'sku' of command 'placeOrder' is String, not Long.",
                 "ERROR em.input-unknown emlang 7:9-15" to "Command 'placeOrder' does not take 'colour'.",
             ),
@@ -97,27 +96,40 @@ class EventModelChecksTest {
     @Test
     fun whatNoEarlierViewShowsIsOneWarningPerCommand() {
         assertOne(
-            "WARNING em.input-not-shown emlang 3:10-37", "Command 'shipOrder' needs orderId, address, which no earlier view shows. It is right if the person types it.",
-            slice("c: Shop/OrderService.shipOrder", "v: Shop/OrderService.listOrders"),
+            "WARNING em.input-not-shown emlang 4:10-37", "Command 'shipOrder' needs orderId, address, which no earlier view shows. It is right if the person types it.",
+            slice("t: Clerk/Orders", "c: Shop/OrderService.shipOrder", "v: Shop/OrderService.listOrders"),
         )
         assertOne(
-            "WARNING em.input-not-shown emlang 4:10-37", "Command 'shipOrder' needs address, which no earlier view shows. It is right if the person types it.",
-            slice("v: Shop/OrderService.listOrders", "c: Shop/OrderService.shipOrder"),
+            "WARNING em.input-not-shown emlang 5:10-37", "Command 'shipOrder' needs address, which no earlier view shows. It is right if the person types it.",
+            slice("v: Shop/OrderService.listOrders", "t: Clerk/Orders", "c: Shop/OrderService.shipOrder"),
         )
-        assertEquals(emptyList(), slice("v: Shop/OrderService.listOrders", "c: Shop/OrderService.cancelOrder"))
+        assertEquals(emptyList(), slice("v: Shop/OrderService.listOrders", "t: Clerk/Orders", "c: Shop/OrderService.cancelOrder"))
+    }
+
+    @Test
+    fun whatNobodyAsksForNeedsNoView() {
+        assertEquals(emptyList(), slice("c: Shop/OrderService.shipOrder"))
+        assertEquals(emptyList(), slice("e: Shop/OrderPlaced", "c: Shop/OrderService.shipOrder"))
+    }
+
+    @Test
+    fun aListOfIdsIsShownByAViewWithTheId() {
+        val zdls = listOf(ZdlFile("models/shop.zdl", Fixture.SHOP.replace("orderId String required, address", "orderIds String[] required, address")))
+        val findings = slice("v: Shop/OrderService.listOrders", "t: Clerk/Orders", "c: Shop/OrderService.shipOrder", zdls = zdls)
+        assertEquals("Command 'shipOrder' needs address, which no earlier view shows. It is right if the person types it.", findings.single().message)
     }
 
     @Test
     fun aViewWhoseDataAreNotKnownSilencesTheWarning() {
-        assertEquals(emptyList(), slice("v: Shop/OrderService.searchAnywhere", "c: Shop/OrderService.shipOrder"))
-        assertEquals(listOf("em.view-missing"), slice("v: Shop/OrderService.nothing", "c: Shop/OrderService.shipOrder").map { it.ruleId })
+        assertEquals(emptyList(), slice("v: Shop/OrderService.searchAnywhere", "t: Clerk/Orders", "c: Shop/OrderService.shipOrder"))
+        assertEquals(listOf("em.view-missing"), slice("v: Shop/OrderService.nothing", "t: Clerk/Orders", "c: Shop/OrderService.shipOrder").map { it.ruleId })
     }
 
     @Test
     fun theViewsAreThoseOfTheTimelineAndTheSameCommandInSeveralIsOneFinding() {
-        val slices = "slices:\n  See:\n    - v: Shop/OrderService.listOrders\n  Cancel:\n    - c: Shop/OrderService.cancelOrder\n"
+        val slices = "slices:\n  See:\n    - v: Shop/OrderService.listOrders\n  Cancel:\n    - t: Clerk/Orders\n    - c: Shop/OrderService.cancelOrder\n"
         fun missing(timelines: String) = check(slices + timelines, Fixture.zdls).map { it.at }
-        val finding = "WARNING em.input-not-shown emlang a.em.yaml:5:10-39"
+        val finding = "WARNING em.input-not-shown emlang a.em.yaml:6:10-39"
         assertEquals(emptyList(), missing(""))
         assertEquals(listOf(finding), missing("timelines:\n  A:\n    - Cancel\n    - See\n"))
         assertEquals(listOf(finding), missing("timelines:\n  A:\n    - Cancel\n  B:\n    - Cancel\n    - Cancel\n  C:\n    - See\n    - Cancel\n"))

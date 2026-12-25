@@ -102,6 +102,8 @@ class ZdlLookupTest {
         assertTrue(order.shows("id", "Order"))
         assertTrue(order.shows("id"))
         assertFalse(order.shows("id", "Payment"))
+        assertTrue(order.shows("orderIds") && order.shows("customerIds"))
+        assertFalse(order.shows("orderLineIds") || order.shows("totals"))
 
         val found = zdl.method("OrderService", "optional")!!.shown
         assertTrue(found.shows("id", "Order") && found.shows("quantity"))

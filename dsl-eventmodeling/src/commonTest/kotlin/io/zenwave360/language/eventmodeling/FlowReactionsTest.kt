@@ -133,28 +133,48 @@ class FlowReactionsTest {
     fun anEventBetweenTwoCommandsIsRightWhenAFlowRunsTheSecondOnIt() {
         val elements = arrayOf("t: Someone", "c: Shop/OrderService.cancelOrder", "e: Bank/PaymentTaken", "c: Shop/OrderService.shipOrder")
         assertEquals(emptyList(), ids(*elements, zfls = zfl(flow(steps))))
-        assertEquals(listOf("em.event-not-emitted", "em.belongs-in-zfl"), ids(*elements))
+        assertEquals(listOf("em.event-not-emitted"), ids(*elements))
     }
 
     @Test
-    fun anAutomaticCommandOfAnotherModuleNeedsAZfl() {
-        val elements = arrayOf("e: Shop/OrderPlaced", "c: Bank/PaymentService.takePayment")
-        val finding = errors(*elements).single()
-        assertEquals("WARNING em.belongs-in-zfl emlang flows/a.em.yaml:4:10-41", finding.at)
-        assertEquals("Command 'takePayment' reacts to an event of another module, and no ZFL runs it on 'OrderPlaced'.", finding.message)
-        assertEquals(emptyList(), ids(*elements, zfls = zfl(flow(steps))))
+    fun aSingleReactionNeedsNoZfl() {
+        assertEquals(emptyList(), ids("e: Shop/OrderPlaced", "c: Shop/OrderService.countOrder", "e: Shop/OrderCounted"))
+        assertEquals(emptyList(), ids("e: Shop/OrderPlaced", "c: Bank/PaymentService.takePayment"))
+    }
+
+    private val chain = arrayOf("e: Shop/OrderPlaced", "c: Bank/PaymentService.takePayment", "e: Bank/PaymentTaken", "c: Shop/OrderService.shipOrder", "e: Shop/OrderShipped")
+
+    @Test
+    fun aChainOfAutomaticCommandsNeedsAZfl() {
+        val finding = errors(*chain).single()
+        assertEquals("WARNING em.belongs-in-zfl emlang flows/a.em.yaml:6:10-37", finding.at)
+        assertEquals("Command 'shipOrder' is automatic and follows another automatic command, and no ZFL runs it on 'PaymentTaken'.", finding.message)
+        assertEquals(emptyList(), ids(*chain, zfls = zfl(flow(steps))))
         // a flow that runs it on another event is not enough
-        assertEquals(listOf("em.belongs-in-zfl"), ids("e: Shop/OrderCancelled", "c: Bank/PaymentService.takePayment", zfls = zfl(flow(steps))))
+        val other = steps.replace("when PaymentTaken do shipOrder", "when OrderPlaced do shipOrder")
+        assertEquals(listOf("em.belongs-in-zfl"), ids(*chain, zfls = zfl(flow(other))))
     }
 
     @Test
-    fun severalAutomaticCommandsNeedAZflAndOneInItsModuleDoesNot() {
-        assertEquals(emptyList(), ids("e: Shop/OrderPlaced", "v: Shop/OrderService.listOrders", "c: Shop/OrderService.countOrder", "e: Shop/OrderCounted"))
-        val two = errors("e: Shop/OrderPlaced", "c: Shop/OrderService.countOrder", "e: Shop/OrderCounted", "c: Shop/OrderService.archiveOrder")
-        assertEquals(listOf(4 to "em.belongs-in-zfl", 6 to "em.belongs-in-zfl"), two.map { it.sourceRef.line to it.ruleId })
-        assertEquals("Command 'countOrder' is one of 2 automatic commands in a slice, and no ZFL runs it on 'OrderPlaced'.", two.first().message)
-        // a person in between
-        assertEquals(emptyList(), ids("e: Shop/OrderPlaced", "t: Clerk/Orders", "c: Bank/PaymentService.takePayment"))
+    fun aPersonBreaksAChain() {
+        assertEquals(emptyList(), ids(*chain.take(3).toTypedArray(), "t: Clerk/Orders", *chain.drop(3).toTypedArray()))
+        assertEquals(emptyList(), ids("t: Clerk/Orders", *chain))
+    }
+
+    @Test
+    fun aChainMayBeCutInSlices() {
+        val text = "slices:\n  A:\n    - ${chain[0]}\n    - ${chain[1]}\n    - ${chain[2]}\n  B:\n    - ${chain[2]}\n    - ${chain[3]}\n"
+        assertEquals(listOf("WARNING em.belongs-in-zfl emlang a.em.yaml:8:10-37"), check(text, Fixture.zdls).map { it.at })
+    }
+
+    @Test
+    fun anInferredFlowThatIsNotTrueJoinsNoChain() {
+        // countOrder does not emit OrderCancelled: it is what the last one listens to
+        val shop = Fixture.SHOP.replace("archiveOrder(id)", "@listener(event: OrderCancelled) archiveOrder(id)")
+        val elements = arrayOf("e: Shop/OrderPlaced", "c: Shop/OrderService.countOrder", "e: Shop/OrderCounted", "e: Shop/OrderCancelled", "c: Shop/OrderService.archiveOrder")
+        // nor does OrderCounted go to it, which it does not listen to
+        assertEquals(emptyList(), ids(*elements, zdls = listOf(ZdlFile("models/shop.zdl", shop))))
+        assertEquals(emptyList(), ids(*elements.filter { "OrderCounted" !in it }.toTypedArray(), zdls = listOf(ZdlFile("models/shop.zdl", shop))))
     }
 
     @Test

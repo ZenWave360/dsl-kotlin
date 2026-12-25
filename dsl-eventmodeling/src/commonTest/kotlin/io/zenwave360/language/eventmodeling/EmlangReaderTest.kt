@@ -1,10 +1,10 @@
 package io.zenwave360.language.eventmodeling
 
-import io.zenwave360.language.eventmodeling.model.EventModelElement
-import io.zenwave360.language.eventmodeling.model.EventModelElement.Command
-import io.zenwave360.language.eventmodeling.model.EventModelElement.Event
-import io.zenwave360.language.eventmodeling.model.EventModelElement.Trigger
-import io.zenwave360.language.eventmodeling.model.EventModelElement.View
+import io.zenwave360.language.eventmodeling.model.EventModelBlock
+import io.zenwave360.language.eventmodeling.model.EventModelBlock.Command
+import io.zenwave360.language.eventmodeling.model.EventModelBlock.Trigger
+import io.zenwave360.language.eventmodeling.model.EventModelTriggerKind
+import io.zenwave360.language.eventmodeling.model.ZdlReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -23,11 +23,11 @@ class EmlangReaderTest {
 
     private fun findings(text: String) = read(text).findings.map { it.at }
 
-    private fun EventModelElement.shown() = "${this::class.simpleName} ${place.sourceRef.line}:${place.sourceRef.column}-${place.endColumn}"
+    private fun EventModelBlock.shown() = "${this::class.simpleName} ${place.sourceRef.line}:${place.sourceRef.column}-${place.endColumn}"
 
     @Test
     fun readsTheFourKindsWithTheirPlaces() {
-        val model = model(
+        val reading = read(
             """
             slices:
               Book:
@@ -43,29 +43,55 @@ class EmlangReaderTest {
                 - Book
             """.trimIndent(),
         )
+        assertEquals(emptyList(), reading.findings)
+        val model = reading.model!!
         assertEquals("emlang", model.format)
         val slice = model.slices.single()
         assertEquals("Book 2:3-7", "${slice.name} ${slice.place.sourceRef.line}:${slice.place.sourceRef.column}-${slice.place.endColumn}")
-        val (trigger, command, event, view) = slice.elements
-        assertEquals(listOf("Citizen", "Free slots"), (trigger as Trigger).let { listOf(it.actor, it.screen) })
-        assertEquals(listOf("Bookings", "MyBookings", "book"), (command as Command).let { listOf(it.module, it.service, it.name) })
-        assertEquals(listOf("Bookings", "Booked"), (event as Event).let { listOf(it.module, it.name) })
-        assertEquals(listOf("Bookings", "MyBookings", "list"), (view as View).let { listOf(it.module, it.service, it.name) })
-        assertEquals(listOf("Trigger 3:10-28", "Command 4:10-34", "Event 8:10-25", "View 9:10-34"), slice.elements.map { it.shown() })
+        val (trigger, command, event, view) = slice.blocks
+        assertEquals(listOf(EventModelTriggerKind.PERSON, "Citizen", "Free slots"), (trigger as Trigger).let { listOf(it.kind, it.actor, it.name) })
+        assertEquals(listOf("Bookings", "MyBookings.book"), (command as Command).let { listOf(it.context, it.name) })
         assertEquals(
-            listOf("unitId String 6:9-15", "dates LocalDate[] 7:9-14"),
-            command.input!!.map { "${it.name} ${it.type} ${it.place.sourceRef.line}:${it.place.sourceRef.column}-${it.place.endColumn}" },
+            mapOf(command.id to ZdlReference("Bookings", "MyBookings", "book"), event.id to ZdlReference("Bookings", null, "Booked"), view.id to ZdlReference("Bookings", "MyBookings", "list")),
+            reading.references,
+        )
+        assertEquals(listOf("Trigger 3:10-28", "Command 4:10-34", "Event 8:10-25", "View 9:10-34"), slice.blocks.map { it.shown() })
+        assertEquals(
+            listOf("unitId String false 6:9-15", "dates LocalDate true 7:9-14"),
+            command.fields!!.map { "${it.name} ${it.type} ${it.isList} ${it.place.sourceRef.line}:${it.place.sourceRef.column}-${it.place.endColumn}" },
         )
         val entry = model.timelines.single().entries.single()
         assertEquals("a.em.yaml:12:7", entry.place.sourceRef.toString())
         assertEquals(slice, entry.slice)
     }
 
+    /** The flows of a slice of these blocks, each called as in [blocks]. */
+    private fun flows(vararg blocks: String): List<String> {
+        val slice = model("slices:\n  A:\n" + blocks.joinToString("\n") { "    - ${it.first()}: M/S.$it" }).slices.single()
+        assertTrue(slice.flows.none { it.isStated })
+        val names = slice.blocks.associate { it.id to it.name.removePrefix("S.") }
+        return slice.flows.map { "${names[it.from]}>${names[it.to]}" }.sorted()
+    }
+
+    @Test
+    fun theOrderBecomesFlows() {
+        assertEquals(listOf("c>e", "e>v", "t>c"), flows("t", "c", "e", "v"))
+        // the trigger before the next command, and the view that leads to it
+        assertEquals(listOf("c1>e1", "c2>e2", "e1>v", "t1>c1", "t2>c2", "v>t2"), flows("t1", "c1", "e1", "v", "t2", "c2", "e2"))
+        // an event between two commands has two readings
+        assertEquals(listOf("c1>e1", "c1>e2", "c2>e3", "e1>c2", "e2>c2"), flows("c1", "e1", "e2", "c2", "e3"))
+        assertEquals(listOf("c1>e", "e>c2", "e>v"), flows("c1", "e", "v", "c2"))
+        // a trigger in between leaves one
+        assertEquals(listOf("c1>e", "t>c2"), flows("c1", "e", "t", "c2"))
+        // each view has the events up to the one before
+        assertEquals(listOf("e1>v1", "e2>v2", "e3>v2"), flows("e1", "v1", "e2", "e3", "v2"))
+    }
+
     @Test
     fun readsEverySpellingOfAKind() {
         val kinds = listOf("t", "trg", "trigger", "c", "cmd", "command", "e", "evt", "event", "v", "view", "x", "err", "exception")
         val model = model("slices:\n  A:\n" + kinds.joinToString("\n") { "    - $it: M/S.x" })
-        assertEquals(listOf("Trigger" to 3, "Command" to 3, "Event" to 3, "View" to 2), model.slices.single().elements.groupBy { it::class.simpleName }.map { (kind, all) -> kind to all.size })
+        assertEquals(listOf("Trigger" to 3, "Command" to 3, "Event" to 3, "View" to 2), model.slices.single().blocks.groupBy { it::class.simpleName }.map { (kind, all) -> kind to all.size })
     }
 
     @Test
@@ -86,14 +112,14 @@ class EmlangReaderTest {
                 steps:
             """.trimIndent(),
         )
-        assertEquals(listOf(1, 0, 0), model.slices.map { it.elements.size })
+        assertEquals(listOf(1, 0, 0), model.slices.map { it.blocks.size })
     }
 
     @Test
     fun readsSeveralDocumentsEachTimelineWithTheSlicesOfItsOwn() {
         val model = model("slices:\n  A:\n    - e: M/One\n---\nslices:\n  A:\n    - e: M/Two\n  B:\ntimelines:\n  T:\n    - A\n    - B\n")
         assertEquals(3, model.slices.size)
-        assertEquals("M/Two", (model.timelines.single().entries.first().slice!!.elements.single() as Event).let { "${it.module}/${it.name}" })
+        assertEquals("Two", model.timelines.single().entries.first().slice!!.blocks.single().name)
         // the A of the first document is in no timeline
         assertEquals(listOf("T", null), model.allTimelines.map { it.name })
         assertEquals(1, model.allTimelines.last().entries.size)
@@ -108,19 +134,19 @@ class EmlangReaderTest {
 
     @Test
     fun aQuotedNameHasThePlaceOfItsText() {
-        val element = model("slices:\n  A:\n    - e: \"M/Done\"\n    - e: 'M/Done' # why\n    - e: &done M/Done\n    - e: *done\n").slices.single().elements
+        val element = model("slices:\n  A:\n    - e: \"M/Done\"\n    - e: 'M/Done' # why\n    - e: &done M/Done\n    - e: *done\n").slices.single().blocks
         assertEquals(listOf("Event 3:11-17", "Event 4:11-17", "Event 5:16-22", "Event 5:16-22"), element.map { it.shown() })
     }
 
     @Test
     fun columnsCountCharactersAndNotUtf16Units() {
-        val elements = model("slices:\n  A:\n    - { t: \"\uD83D\uDE00\", props: { a: \uD83D\uDE00 } }\n    - { \"t\": \"\uD83D\uDE00/x\" }\n").slices.single().elements
+        val elements = model("slices:\n  A:\n    - { t: \"\uD83D\uDE00\", props: { a: \uD83D\uDE00 } }\n    - { \"t\": \"\uD83D\uDE00/x\" }\n").slices.single().blocks
         assertEquals(listOf("Trigger 3:13-14", "Trigger 4:15-18"), elements.map { it.shown() })
     }
 
     @Test
     fun aNameOverSeveralLinesHasThePlaceOfTheFirst() {
-        assertEquals(listOf("Trigger 3:10-17", "Event 5:10-11"), model("slices:\n  A:\n    - t: Citizen\n        home\n    - e: |\n        M/Done\n").slices.single().elements.map { it.shown() })
+        assertEquals(listOf("Trigger 3:10-17", "Event 5:10-11"), model("slices:\n  A:\n    - t: Citizen\n        home\n    - e: |\n        M/Done\n").slices.single().blocks.map { it.shown() })
     }
 
     @Test
@@ -133,14 +159,14 @@ class EmlangReaderTest {
 
     @Test
     fun aValueOfPropsThatIsNotTextHasNoType() {
-        val command = model("slices:\n  A:\n    - c: M/S.x\n      props: { a: 3, b: true, c: , d: [x], e: { f: g }, h: 'String', i: null }\n").slices.single().elements.single() as Command
-        assertEquals(listOf("a" to null, "b" to null, "c" to null, "d" to null, "e" to null, "h" to "String", "i" to null), command.input!!.map { it.name to it.type })
+        val command = model("slices:\n  A:\n    - c: M/S.x\n      props: { a: 3, b: true, c: , d: [x], e: { f: g }, h: 'String', i: null }\n").slices.single().blocks.single() as Command
+        assertEquals(listOf("a" to null, "b" to null, "c" to null, "d" to null, "e" to null, "h" to "String", "i" to null), command.fields!!.map { it.name to it.type })
     }
 
     @Test
     fun propsThatAreNotAMappingAreNoInputData() {
         listOf("", "text", "[a, b]").forEach { props ->
-            assertNull((model("slices:\n  A:\n    - c: M/S.x\n      props: $props\n").slices.single().elements.single() as Command).input)
+            assertNull((model("slices:\n  A:\n    - c: M/S.x\n      props: $props\n").slices.single().blocks.single() as Command).fields)
         }
     }
 
@@ -196,7 +222,7 @@ class EmlangReaderTest {
             findings(text),
         )
         val model = read(text).model!!
-        assertEquals(listOf(1, 0, 0), model.slices.map { it.elements.size })
+        assertEquals(listOf(1, 0, 0), model.slices.map { it.blocks.size })
         assertEquals(listOf("ERROR em.syntax emlang a.em.yaml:1:1-7"), findings("slices: [a]\n"))
     }
 
