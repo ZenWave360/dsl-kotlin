@@ -46,9 +46,6 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
 
     /** The screens of each view of an event model, by the block. */
     private val screensOf = mutableMapOf<EventModelBlock, LinkedHashSet<Screen>>()
-
-    /** The views that each actor sees in each file. */
-    private val seenIn = mutableMapOf<String?, MutableMap<String, LinkedHashSet<Operation>>>()
     private val edges = linkedMapOf<Triple<String, String, NavigationEdgeKind>, LinkedHashSet<String>>()
     private val findings = mutableListOf<NavigationFinding>()
 
@@ -138,12 +135,7 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
             val journey = at.stretch.journey
             val screen = when {
                 block.isPerson -> screen(block as Trigger)
-                block is View && !at.stretch.model.isForNobody(block) -> screenOf(block, at, order).also {
-                    it.journeys += journey
-                    screensOf.getValue(block).forEach { screen ->
-                        seenIn.getOrPut(screen.actor) { mutableMapOf() }.getOrPut(at.stretch.model.file) { linkedSetOf() } += at.stretch.view(block)
-                    }
-                }
+                block is View && !at.stretch.model.isForNobody(block) -> screenOf(block, at, order).also { it.journeys += journey }
                 else -> return@forEachBlock
             }
             if (entered.add(journey)) screen.isEntry = true
@@ -320,18 +312,12 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         return own.filter { screen -> screen.views.any { it in found } }
     }
 
-    /**
-     * spec:flows/navigation-map#nav-r7. In a file, what the person has seen before; nobody says which file goes first, so what the
-     * person sees in the others counts too, and so does all that the screen shows.
-     */
+    /** spec:flows/navigation-map#nav-r7: what the person has seen before in the same file, and all that the screen shows in any. */
     private fun data(action: Action): List<NavigationDatum> {
         val command = action.command
         val method = command.method ?: return emptyList()
-        val seen = action.times.flatMap { (stretch, block) ->
-            val elsewhere = seenIn[action.screen.actor].orEmpty().filterKeys { it != stretch.model.file }.values.flatten()
-            val always = (action.screen.views + elsewhere).distinct().map { it.shown }.let { SeenBefore.Data(it.filterNotNull(), isPartial = null in it) }
-            stretch.model.seenBefore[block.id].orEmpty().map { listOf(it, always) }
-        }
+        val onScreen = action.screen.views.map { it.shown }.let { SeenBefore.Data(it.filterNotNull(), isPartial = null in it) }
+        val seen = action.times.flatMap { (stretch, block) -> stretch.model.seenBefore[block.id].orEmpty() }.map { listOf(it, onScreen) }
         return method.input.zip(zdls.inputOf(command)).map { (input, field) ->
             val shown = seen.map { data -> data.map { it.has(input, method) }.let { if (true in it) true else if (null in it) null else false } }
             val isShown = if (shown.all { it == true }) true else if (null in shown) null else false

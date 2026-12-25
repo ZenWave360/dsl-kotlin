@@ -396,14 +396,12 @@ class NavigationMapTest {
     }
 
     @Test
-    fun whatAnotherScreenOfTheSamePersonShowsIsShownToo() {
-        val closing = mermaid("ui Client.Close", "cmd Shop.closeOrder", "evt Shop.OrderClosed")
-        fun listing(actor: String) = mermaid("rmo Shop.listOrders", "ui $actor.Orders", "cmd Shop.payOrder", "evt Shop.OrderPaid")
-        assertEquals(emptyList(), map("a.mmd" to closing, "b.mmd" to listing("Client")).graph.found("input-missing"))
-        assertEquals(1, map("a.mmd" to closing, "b.mmd" to listing("Clerk")).graph.found("input-missing").size)
-        // in one file there is an order: what comes after is not known yet
-        val later = mermaid("ui Client.Close", "cmd Shop.closeOrder", "evt Shop.OrderClosed", "rmo Shop.listOrders")
-        assertEquals(1, map("a.mmd" to later).graph.found("input-missing").size)
+    fun whatAnotherScreenShowsHasToBeEarlierInTheSameFile() {
+        val listing = arrayOf("rmo Shop.listOrders", "ui Client.Orders", "cmd Shop.payOrder", "evt Shop.OrderPaid")
+        val closing = arrayOf("ui Client.Close", "cmd Shop.closeOrder", "evt Shop.OrderClosed")
+        assertEquals(emptyList(), graph(*listing, "rf ${closing[0]}", *closing.drop(1).toTypedArray()).found("input-missing"))
+        assertEquals(1, graph(*closing, "rf ${listing[0]}", *listing.drop(1).toTypedArray()).found("input-missing").size)
+        assertEquals(1, map("a.mmd" to mermaid(*listing), "b.mmd" to mermaid(*closing)).graph.found("input-missing").size)
     }
 
     @Test
