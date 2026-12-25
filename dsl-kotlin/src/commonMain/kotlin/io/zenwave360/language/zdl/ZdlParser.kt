@@ -11,6 +11,7 @@ import org.antlr.v4.kotlinruntime.BaseErrorListener
 import org.antlr.v4.kotlinruntime.CommonTokenStream
 import org.antlr.v4.kotlinruntime.RecognitionException
 import org.antlr.v4.kotlinruntime.Recognizer
+import org.antlr.v4.kotlinruntime.Token
 import org.antlr.v4.kotlinruntime.tree.ParseTreeWalker
 
 data class ZdlParseResult(
@@ -82,6 +83,31 @@ class ZdlParser {
             tokens = tokens,
             syntaxProblems = syntaxProblems
         )
+    }
+
+    /**
+     * The `id` of the `config` of a ZDL, null when it has none, without parsing the rest: to choose one of many files. It also
+     * works on a text with syntax errors.
+     */
+    fun readId(input: String): String? {
+        val lexer = ZdlLexer(CharStreams.fromString(input))
+        lexer.removeErrorListeners()
+        var depth = 0
+        var inConfig = false
+        var afterId = false
+        while (true) {
+            val token = lexer.nextToken()
+            if (token.type == Token.EOF) return null
+            if (token.channel != Token.DEFAULT_CHANNEL || token.type == ZdlLexer.Tokens.JAVADOC) continue
+            val text = token.text.orEmpty()
+            if (afterId) return text.removeSurrounding("\"").removeSurrounding("'")
+            when (token.type) {
+                ZdlLexer.Tokens.LBRACE -> depth++
+                ZdlLexer.Tokens.RBRACE -> if (--depth <= 0 && inConfig) return null
+                ZdlLexer.Tokens.CONFIG -> if (depth == 0) inConfig = true
+                else -> afterId = inConfig && depth == 1 && text == "id"
+            }
+        }
     }
 
     fun parseModel(model: String): ZdlModel {

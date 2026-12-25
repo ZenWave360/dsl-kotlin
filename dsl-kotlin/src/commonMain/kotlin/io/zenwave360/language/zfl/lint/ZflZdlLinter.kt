@@ -1,6 +1,7 @@
 package io.zenwave360.language.zfl.lint
 
 import io.zenwave360.language.source.SourceRef
+import io.zenwave360.language.zdl.ZdlLookup
 import io.zenwave360.language.zdl.ZdlModel
 import io.zenwave360.language.zdl.statemachine.ZdlAnswerKind
 import io.zenwave360.language.zdl.statemachine.ZdlCommandAnswers
@@ -22,8 +23,15 @@ import io.zenwave360.language.zfl.walk.ZflFlowWalk
 import io.zenwave360.language.zfl.walk.ZflLifecycleWalker
 import io.zenwave360.language.zfl.walk.zflWalkDiagnostics
 
-/** The cross-file findings of a ZFL, those of the walks included, and the walks themselves. */
-data class ZflZdlLintResult(val diagnostics: List<ZflSemanticDiagnostic>, val walks: List<ZflFlowWalk>)
+/**
+ * The cross-file findings of a ZFL, those of the walks included, the walks themselves, and what the flows use that their ZDLs lack:
+ * [usage] is not in [diagnostics], and repeats nothing of it.
+ */
+data class ZflZdlLintResult(
+    val diagnostics: List<ZflSemanticDiagnostic>,
+    val walks: List<ZflFlowWalk>,
+    val usage: List<ZflZdlUsageFinding> = emptyList(),
+)
 
 /**
  * Cross-file ZFL linter: checks a flow's view, timers and expected end states against the ZDLs of its systems, and walks
@@ -45,7 +53,7 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
         model.flows.forEach { flow -> result += FlowLint(flow, index).run() }
         val walks = walker.walk(model, zdls)
         result += zflWalkDiagnostics(walks)
-        return ZflZdlLintResult(result, walks)
+        return ZflZdlLintResult(result, walks, zflZdlUsage(model, zdls, walks))
     }
 
     private class FlowLint(val flow: ZflFlow, val zdl: ZdlIndex) {
@@ -398,10 +406,8 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
         fun inputFields(system: String?, command: String): List<String>? {
             val models = listOfNotNull(system?.let(zdls::get)) + zdls.values
             models.forEach { model ->
-                val method = (model["services"] as? Map<*, *>).orEmpty().values
-                    .firstNotNullOfOrNull { (((it as? Map<*, *>)?.get("methods")) as? Map<*, *>)?.get(command) as? Map<*, *> }
-                    ?: return@forEach
-                val parameter = method["parameter"] as? String ?: return emptyList()
+                val method = ZdlLookup(model).methods(null, command).firstOrNull() ?: return@forEach
+                val parameter = method.definition["parameter"] as? String ?: return emptyList()
                 val type = model.getInputs().map(parameter) ?: model.getEntities().map(parameter) ?: return emptyList()
                 return fields(type)
             }
