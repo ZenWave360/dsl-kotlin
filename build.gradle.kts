@@ -70,7 +70,7 @@ subprojects {
 
         // Each module sets its own pom name and description.
         extensions.configure<com.vanniktech.maven.publish.MavenPublishBaseExtension> {
-            publishToMavenCentral(com.vanniktech.maven.publish.SonatypeHost.CENTRAL_PORTAL)
+            publishToMavenCentral()
 
             if (hasSigningCredentials) {
                 signAllPublications()
