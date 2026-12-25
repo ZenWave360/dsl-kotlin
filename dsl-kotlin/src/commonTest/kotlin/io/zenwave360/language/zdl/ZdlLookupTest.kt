@@ -122,4 +122,38 @@ class ZdlLookupTest {
         assertNull(ZdlParser().readId("config { title \"x\" } entity A { id String }"))
         assertNull(ZdlParser().readId(""))
     }
+
+    @Test
+    fun theIdIsReadAsTheParserDoes() {
+        listOf(
+            "config { primaryKey id id \"urn:x\" }", "config { tags [ id, b ] id \"urn:x\" }", "config { tags id, b id 'x' }", "config { a { id: \"no\" } id \"urn:x\" }",
+            "config { a id: \"no\", id: 'no' id x }", "config { id a, b }", "config { id 5 }", "config { id \"a\" id \"b\" }", "config { title x }", "config { --id=5 id y }",
+            "config { id \"\" }", "config { id \"with \\\"quotes\\\"\" }", "config { id \"\"\"many\"\"\" plugins { APlugin { id \"no\" } } }",
+        ).forEach { text ->
+            val parsed = ZdlLookup(ZdlParser().parseModel(text))
+            assertFalse(parsed.hasSyntaxErrors, text)
+            assertEquals(parsed.id, ZdlParser().readId(text), text)
+        }
+        assertNull(ZdlParser().readId("config { id }"))
+        assertNull(ZdlParser().readId("config { id"))
+        assertNull(ZdlParser().readId("config { tags [ id, "))
+    }
+
+    /** `@copy(X)`: the fields of X first, and an own one of the same name in its place. */
+    @Test
+    fun theFieldsOfACopyAreThoseOfTheType() {
+        val copies = ZdlLookup(ZdlParser().parseModel("""
+            @aggregate entity Base { a String required, b String, items Item[] { sku String } }
+            @copy(Base) input Middle { b Long }
+            @copy(Middle) input Taken { c String }
+            @copy(Taken) output Given { }
+            @copy(Loop) input Loop { d String }
+            service S for (Base) { take(Taken) Given  loop(Loop) }
+        """))
+        assertEquals(emptyList(), copies.model.getProblems().map { it["message"] })
+        val take = copies.method("S", "take")!!
+        assertEquals(listOf("a String true", "b Long false", "items Item[] false", "c String false"), take.input.map { "${it.name} ${it.typeName} ${it.required}" })
+        assertEquals(setOf("a", "b", "items", "sku", "c"), take.shown.fields)
+        assertEquals(listOf("d"), copies.method("S", "loop")!!.input.map { it.name })
+    }
 }

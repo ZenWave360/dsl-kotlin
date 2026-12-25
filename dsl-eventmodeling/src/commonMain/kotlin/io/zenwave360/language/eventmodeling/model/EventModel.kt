@@ -78,7 +78,10 @@ enum class EventModelTriggerKind {
 
 data class EventModelField(val name: String, val type: String?, val isList: Boolean?, val isOptional: Boolean?, val place: EventModelPlace)
 
-/** From one block to another, by their ids. [statedAt] is where the text says it, null when the reader infers it. */
-data class EventModelFlow(val from: String, val to: String, val statedAt: EventModelPlace?) {
+/**
+ * From one block to another, by their ids. [statedAt] is where the text says it, null when the reader infers it. It
+ * [hasOtherReading] when the order explains the blocks as well without it, so it may not be true (spec:flows/event-modeling#em-r8).
+ */
+data class EventModelFlow(val from: String, val to: String, val statedAt: EventModelPlace?, val hasOtherReading: Boolean = false) {
     val isStated: Boolean get() = statedAt != null
 }

@@ -181,4 +181,77 @@ class FlowReactionsTest {
     fun theDataOfAnAutomaticCommandComeFromItsEvent() {
         assertEquals(emptyList(), Fixture.slice("e: Shop/OrderPlaced", "c: Shop/OrderService.shipOrder").map { it.ruleId })
     }
+
+    /** spec:flows/event-modeling#em-r8: a path through a ZDL that cannot be read is not known. */
+    @Test
+    fun aPathThroughAZdlHalfWrittenGivesNoFinding() {
+        val bank = Fixture.BANK.replace("config { id \"urn:acme:bank\" }", "config { id \"urn:acme:bank\" }\n apis { zdl client ShopZdl \"./shop.zdl\" }")
+            .replace("takePayment(id)", "@listener(zdl: ShopZdl, event: OrderPlaced)\n takePayment(id)")
+        fun zdls(bank: String) = listOf(ZdlFile("models/shop.zdl", Fixture.SHOP), ZdlFile("models/bank.zdl", bank))
+        val step = arrayOf("c: Shop/OrderService.placeOrder", "e: Shop/OrderConfirmed")
+        assertEquals(emptyList(), ids(*step, zdls = zdls(bank)))
+        assertEquals(emptyList(), ids(*step, zdls = zdls("$bank entity Half {{{")))
+        // one that has nothing to do with the event hides nothing
+        assertEquals(listOf("em.event-not-emitted"), ids(*step, zdls = zdls(Fixture.BANK + " entity Half {{{")))
+        // nor does a command of the flow in it
+        assertEquals(emptyList(), ids(*placedToShipped, zfls = zfl(flow(steps.replace("emits PaymentTaken", ""))), zdls = zdls(Fixture.BANK + " entity Half {{{")))
+    }
+
+    @Test
+    fun aSystemWithoutAZdlIsTheSameInEveryFlow() {
+        fun gateway(name: String, body: String, commands: String) = """
+            systems {
+                Shop { service OrderService { commands: placeOrder, shipOrder } }
+                $name { service PaymentService { commands: $commands } }
+            }
+            flow Part { $body end { completed: PaymentTaken } }
+        """
+        val first = gateway("PayGateway", "when OrderPlaced do takePayment { service PayGateway.PaymentService emits PaymentTaken }", "takePayment")
+        val second = gateway("Pay_gateway", "when PaymentTaken do settle { service Pay_gateway.PaymentService emits PaymentSettled }\n" +
+            "when PaymentSettled do shipOrder { service Shop.OrderService emits OrderShipped }", "settle")
+        assertEquals(emptyList(), ids(*placedToShipped, zfls = zfl(first, "flows/one.zfl") + zfl(second, "flows/two.zfl"), zdls = Fixture.zdls.take(1)))
+    }
+
+    @Test
+    fun aCommandOfAFlowWithoutServiceIsOfAnyThatHasIt() {
+        val desk = "\n service DeskService for (Order) { shipOrder(ShipInput) Order }\n"
+        val shops = listOf(Fixture.SHOP + desk, Fixture.SHOP.replace("service OrderService", "$desk service OrderService"))
+        val body = steps.replace("do shipOrder { service Shop.OrderService", "do shipOrder { service Shop")
+        shops.forEach { shop ->
+            val zdls = listOf(ZdlFile("models/shop.zdl", shop), Fixture.zdls[1])
+            listOf("OrderService", "DeskService").forEach { service ->
+                val elements = arrayOf("e: Shop/OrderPlaced", "c: Bank/PaymentService.takePayment", "e: Bank/PaymentTaken", "c: Shop/$service.shipOrder")
+                assertEquals(emptyList(), ids(*elements, zfls = zfl(flow(body)), zdls = zdls), service)
+            }
+        }
+    }
+
+    @Test
+    fun anEventIsOfItsModuleAndNotOfAnotherWithOneOfTheSameName() {
+        val bank = ZdlFile("models/bank.zdl", Fixture.BANK.replace("withEvents PaymentRefunded", "withEvents OrderPlaced") + "\n event OrderPlaced { paymentId String }")
+        // the flow runs on the OrderPlaced of Shop
+        assertEquals(listOf("em.event-not-emitted"), ids("c: Bank/PaymentService.refund", "e: Shop/OrderShipped", zfls = zfl(flow(steps)), zdls = listOf(Fixture.zdls[0], bank)))
+    }
+
+    @Test
+    fun aStartWithTheNameOfACommandOfAnotherModuleIsNotRunByIt() {
+        val started = "start Refund { orderId String }\n when Refund do shipOrder { service Shop.OrderService emits OrderShipped }"
+        val shopOnly = flow(started).replace(Regex("@zdl\\(\"../models/bank.zdl\"\\)\\s+Bank \\{.*"), "")
+        assertEquals(listOf("em.event-not-emitted"), ids("c: Bank/PaymentService.refund", "e: Shop/OrderShipped", zfls = zfl(shopOnly)))
+        assertEquals(emptyList(), ids("c: Bank/PaymentService.refund", "e: Shop/OrderShipped", zfls = zfl(flow(started))))
+    }
+
+    @Test
+    fun aListenerOfAZdlThatTheHostLacksMayBeOfAnyModule() {
+        val shop = ZdlFile("models/shop.zdl", Fixture.SHOP.replace("./bank.zdl", "./elsewhere.zdl"))
+        assertEquals(emptyList(), ids("c: Bank/PaymentService.takePayment", "e: Shop/OrderConfirmed", zdls = listOf(shop, Fixture.zdls[1])))
+    }
+
+    @Test
+    fun aPathIsTheSameWithItsCharactersEncoded() {
+        val zdls = listOf(ZdlFile("file:///c%3A/my%20models/shop.zdl", Fixture.SHOP), ZdlFile("file:///c:/my%20models/bank.zdl", Fixture.BANK))
+        val body = flow(steps, shop = "@zdl(\"../my models/shop.zdl\")\n Sales", bank = "@zdl(\"../my%20models/bank.zdl\")\n Money")
+            .replace("Shop.OrderService", "Sales.OrderService").replace("Bank.PaymentService", "Money.PaymentService")
+        assertEquals(emptyList(), ids(*placedToShipped, zfls = zfl(body, "file:///c:/flows/order.zfl"), zdls = zdls))
+    }
 }

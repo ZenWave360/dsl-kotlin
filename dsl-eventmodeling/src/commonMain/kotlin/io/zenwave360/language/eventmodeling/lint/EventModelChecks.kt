@@ -18,14 +18,16 @@ import io.zenwave360.language.zfl.semantic.Severity
  * Checks an event model of any format against the ZDLs and the ZFLs that the host has (spec:flows/event-modeling#em-r7). It follows
  * the flows between the blocks: the order of the blocks in a slice means nothing here.
  */
-class EventModelChecks(private val model: EventModel, private val references: Map<String, ZdlReference>, zdls: List<ZdlFile>, zfls: List<ZflFile>) {
+internal class EventModelChecks(private val model: EventModel, private val references: Map<String, ZdlReference>, zdls: List<ZdlFile>, zfls: List<ZflFile>) {
     private val graph = EventModelGraph(model)
     private val modules = Modules(model.file, zdls)
     private val reactions = Reactions(modules, zfls)
     private val matches = mutableMapOf<String, ModuleMatch>()
     private val findings = mutableListOf<EventModelFinding>()
 
-    private class Method(val ref: CommandRef, val zdl: ZdlMethod)
+    private class Method(val ref: CommandRef, val zdl: ZdlMethod) {
+        val shown by lazy { zdl.shown }
+    }
 
     /** What the blocks are in the ZDLs, by id. A block that is not here is not in any, or has its error already. */
     private val methods = mutableMapOf<String, Method>()
@@ -56,12 +58,25 @@ class EventModelChecks(private val model: EventModel, private val references: Ma
         }
     }
 
-    /** The module called [name]; null when there is none to check, which is reported once per module. */
+    /** The module called [name]; null when there is none to check, which is reported once per module, whatever its names. */
     private fun module(name: String, place: EventModelPlace): ModuleMatch.Found? {
         val match = matches.getOrPut(Modules.normalized(name)) {
-            modules.find(name).also { if (it is ModuleMatch.Failed) error(it.ruleId, it.message, place) }
+            modules.find(name).also { if (it is ModuleMatch.Failed && isNew(it, name)) error(it.ruleId, it.message, place) }
         }
         return match as? ModuleMatch.Found
+    }
+
+    private val failedModules = mutableSetOf<Module>()
+    private val missingModules = mutableListOf<List<String>>()
+
+    /** `Checkout` and `OrdersCheckout` are one module: the same ZDL or, when there is none, one name that ends in the other. */
+    private fun isNew(failed: ModuleMatch.Failed, name: String): Boolean {
+        if (failed.module != null) return failedModules.add(failed.module)
+        if (failed.ruleId != "em.module-missing") return true
+        val words = Modules.words(name)
+        val isKnown = missingModules.any { it.takeLast(words.size) == words || words.takeLast(it.size) == it }
+        missingModules += words
+        return !isKnown
     }
 
     private fun method(reference: ZdlReference, kind: String, place: EventModelPlace): Method? {
@@ -109,23 +124,26 @@ class EventModelChecks(private val model: EventModel, private val references: Ma
         val from = methods[command.id]?.ref ?: return
         graph.flowsFrom(command).forEach { (flow, event) ->
             val emitted = events[event.id] ?: return@forEach
-            if (reactions.leadsTo(from, emitted) || (!flow.isStated && isReadAsReaction(event, emitted))) return@forEach
+            if (reactions.leadsTo(from, emitted) != false || (!flow.isStated && (flow.hasOtherReading || mayRunAnother(event, emitted)))) return@forEach
             error("em.event-not-emitted", "Neither command '${from.name}' nor any flow after it emits '${emitted.name}'.", event.place)
         }
     }
 
-    /** Whether [event] has another inferred flow, to a command that reacts to it. */
-    private fun isReadAsReaction(event: EventModelBlock, ref: EventRef): Boolean = graph.flowsFrom(event).any { (flow, next) ->
-        !flow.isStated && next is Command && methods[next.id]?.ref?.let { reactsTo(it, ref) } == true
+    /** Whether [event] has another inferred flow, to a command that reacts to it or that is in no ZDL, so it is not known. */
+    private fun mayRunAnother(event: EventModelBlock, ref: EventRef): Boolean = graph.flowsFrom(event).any { (flow, next) ->
+        !flow.isStated && next is Command && methods[next.id]?.ref?.let { reactsTo(it, ref) } != false
     }
 
     private fun reactsTo(command: CommandRef, event: EventRef): Boolean = reactions.listensTo(command, event) || reactions.runsInFlow(command, event)
 
-    /** The events that run an automatic command. When it reacts to some of them, an inferred flow from another is a wrong reading of the order. */
+    /**
+     * The events that run an automatic command. When it reacts to some of them, or may do because they are in no ZDL, an inferred
+     * flow from another is a wrong reading of the order.
+     */
     private fun eventsThatRun(command: Command, ref: CommandRef): List<EventRef> {
-        val all = graph.eventsTo(command).mapNotNull { (flow, event) -> events[event.id]?.let { flow to it } }
-        val reacts = all.any { (_, event) -> reactsTo(ref, event) }
-        return all.filter { (flow, event) -> flow.isStated || !reacts || reactsTo(ref, event) }.map { it.second }.distinct()
+        val all = graph.eventsTo(command).map { (flow, event) -> flow to events[event.id] }
+        val mayReact = all.any { (_, event) -> event == null || reactsTo(ref, event) }
+        return all.mapNotNull { (flow, event) -> event?.takeIf { flow.isStated || !mayReact || reactsTo(ref, it) } }.distinct()
     }
 
     /**
@@ -136,7 +154,7 @@ class EventModelChecks(private val model: EventModel, private val references: Ma
         val automatic = commands.filter { it.id in methods && graph.patternOf(it) == EventModelPattern.AUTOMATION }
         val emitted = automatic.flatMap { command ->
             val ref = methods.getValue(command.id).ref
-            graph.flowsFrom(command).mapNotNull { (_, event) -> events[event.id] }.filter { reactions.leadsTo(ref, it) }.map { ref to it }
+            graph.flowsFrom(command).mapNotNull { (_, event) -> events[event.id] }.filter { reactions.leadsTo(ref, it) == true }.map { ref to it }
         }
         automatic.forEach { command ->
             val ref = methods.getValue(command.id).ref
@@ -171,7 +189,7 @@ class EventModelChecks(private val model: EventModel, private val references: Ma
     private fun notShown(command: Command, views: List<View>): List<String> {
         val method = methods[command.id]?.zdl ?: return emptyList()
         // a view with an error, or without a ZDL, may show anything
-        val shown = views.map { view -> methods[view.id]?.zdl?.shown?.takeIf { it.complete } ?: return emptyList() }
+        val shown = views.map { view -> methods[view.id]?.shown?.takeIf { it.complete } ?: return emptyList() }
         return method.input.filter { field -> field.required && shown.none { it.shows(field.name, method.idOf) } }.map { it.name }
     }
 

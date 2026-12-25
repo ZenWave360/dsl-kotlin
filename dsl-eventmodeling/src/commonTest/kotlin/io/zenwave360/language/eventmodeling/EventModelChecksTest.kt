@@ -158,4 +158,39 @@ class EventModelChecksTest {
         val zdl = ZdlFile("models/shop.zdl", Fixture.SHOP + "\n entity Broken { a NoSuchType }")
         assertEquals(emptyList(), errors("c: Shop/OrderService.placeOrder", "e: Shop/OrderPlaced", zdls = listOf(zdl)))
     }
+
+    @Test
+    fun aTriggerEndsTheEventsOfACommand() {
+        assertEquals(emptyList(), errors("c: Shop/OrderService.placeOrder", "e: Shop/OrderPlaced", "t: Clerk/Orders", "e: Shop/OrderShipped"))
+    }
+
+    /** spec:flows/event-modeling#em-r8 */
+    @Test
+    fun anEventThatOnlyALaterViewReadsIsNotOfTheCommand() {
+        val list = "v: Shop/OrderService.listOrders"
+        val step = arrayOf("c: Shop/OrderService.placeOrder", "e: Shop/OrderPlaced")
+        assertEquals(emptyList(), errors(*step, list, "e: Shop/OrderShipped", list))
+        // without the earlier view, or without the later one
+        assertEquals(listOf(5), errors(*step, "e: Shop/OrderShipped", list).map { it.sourceRef.line })
+        assertEquals(listOf(6), errors(*step, list, "e: Shop/OrderShipped").map { it.sourceRef.line })
+        assertEquals(listOf(4), errors("c: Shop/OrderService.placeOrder", "e: Shop/OrderShipped", list, "e: Shop/OrderPlaced", list).map { it.sourceRef.line })
+    }
+
+    @Test
+    fun aViewBetweenThePersonAndTheCommandShowsItsData() {
+        val findings = slice("t: Clerk/Orders", "v: Shop/OrderService.listOrders", "c: Shop/OrderService.shipOrder")
+        assertEquals("Command 'shipOrder' needs address, which no earlier view shows. It is right if the person types it.", findings.single().message)
+    }
+
+    @Test
+    fun theFieldsOfACopyAreInputAndAreShown() {
+        val shop = Fixture.SHOP.replace("input ShipInput { orderId String required, address String required }",
+            "input Address { address String required }\n @copy(Address) input ShipInput { orderId String required }\n @copy(ShipInput) output Shipment { sku String }")
+            .replace("listOrders() Order[]", "listOrders() Order[]\n listShipments() Shipment[]")
+        val zdls = listOf(ZdlFile("models/shop.zdl", shop))
+        val ship = "c: Shop/OrderService.shipOrder\n      props: "
+        assertEquals(emptyList(), errors("$ship{ orderId: String, address: String }", zdls = zdls))
+        assertEquals(listOf("em.input-required"), errors("$ship{ orderId: String }", zdls = zdls).map { it.ruleId })
+        assertEquals(emptyList(), slice("v: Shop/OrderService.listShipments", "t: Clerk/Orders", "c: Shop/OrderService.shipOrder", zdls = zdls))
+    }
 }

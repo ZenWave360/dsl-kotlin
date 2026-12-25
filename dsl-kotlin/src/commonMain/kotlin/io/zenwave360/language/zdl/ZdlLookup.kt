@@ -53,12 +53,39 @@ class ZdlLookup(val model: ZdlModel) {
     internal fun type(name: String): Map<*, *>? =
         listOf(model.getEntities(), model.getInputs(), model.getOutputs(), model.getEvents()).firstNotNullOfOrNull { it[name] as? Map<*, *> }
 
+    /**
+     * The fields of [type], with those of `@copy(X)`: X's come first, and an own one with the same name takes the place of the copied
+     * one. Relationships are not copied. X may be any entity, input, output or event of the ZDL, with copies of its own; one that is
+     * not there, an enum or a cycle gives nothing.
+     */
+    fun fieldsOf(type: String): List<ZdlTypeField> = fieldsOf(type, emptySet()).values.toList()
+
+    private fun fieldsOf(type: String, copying: Set<String>): Map<String, ZdlTypeField> {
+        val definition = type(type) ?: return emptyMap()
+        val fields = linkedMapOf<String, ZdlTypeField>()
+        val copies = when (val copy = (definition["options"] as? Map<*, *>)?.get("copy")) {
+            null -> emptyList()
+            is List<*> -> copy.mapNotNull { it?.toString() }
+            else -> listOf(copy.toString())
+        }
+        copies.filterNot { it == type || it in copying }.forEach { source ->
+            fieldsOf(source, copying + type).forEach { (name, field) -> fields[name] = field.copy(isCopied = true) }
+        }
+        (definition["fields"] as? Map<*, *>).orEmpty().forEach { (name, field) ->
+            fields[name.toString()] = ZdlTypeField(name.toString(), field as? Map<*, *> ?: emptyMap<Any, Any>(), isCopied = false)
+        }
+        return fields
+    }
+
     /** Whether [type] is an entity with an id of its own: not one written inside a field. */
     internal fun isIdentified(type: String): Boolean {
         val entity = model.getEntities()[type] as? Map<*, *> ?: return false
         return (entity["options"] as? Map<*, *>)?.get("embedded") != true
     }
 }
+
+/** A field of a type, its [definition] as the parser gives it. */
+data class ZdlTypeField(val name: String, val definition: Map<*, *>, val isCopied: Boolean)
 
 /** A field of an input, or the `id` that a method takes, whose [type] is null: the ZDL does not give it one. */
 data class ZdlInputField(val name: String, val type: String?, val isArray: Boolean, val required: Boolean) {
@@ -134,9 +161,9 @@ class ZdlMethod internal constructor(
     /** What it takes: `id`, when it does, and the fields of its input or entity type. */
     val input: List<ZdlInputField> get() {
         val id = if (definition["paramId"] == null) null else ZdlInputField("id", null, isArray = false, required = definition["paramIdIsOptional"] != true)
-        val fields = (parameterType?.get("fields") as? Map<*, *>).orEmpty().values.mapNotNull { it as? Map<*, *> }.map { field ->
+        val fields = (definition["parameter"] as? String)?.let(zdl::fieldsOf).orEmpty().map { (name, field) ->
             ZdlInputField(
-                name = field["name"].toString(),
+                name = name,
                 type = field["type"] as? String,
                 isArray = field["isArray"] == true,
                 required = definition["parameterIsOptional"] != true && (field["validations"] as? Map<*, *>)?.containsKey("required") == true,
@@ -154,13 +181,12 @@ class ZdlMethod internal constructor(
         val identified = mutableSetOf<String>()
         val seen = mutableSetOf<String>()
         fun read(type: String) {
-            val definition = zdl.type(type)
-            if (definition == null || !seen.add(type)) return
-            val ofType = (definition["fields"] as? Map<*, *>).orEmpty()
+            if (zdl.type(type) == null || !seen.add(type)) return
+            val ofType = zdl.fieldsOf(type)
             val isIdentified = zdl.isIdentified(type)
             if (isIdentified) identified += type
-            fields += ofType.keys.map { it.toString() }.filterNot { isIdentified && it == "id" }
-            ofType.values.forEach { field -> ((field as? Map<*, *>)?.get("type") as? String)?.let(::read) }
+            fields += ofType.map { it.name }.filterNot { isIdentified && it == "id" }
+            ofType.forEach { field -> (field.definition["type"] as? String)?.let(::read) }
         }
         returnType?.let(::read)
         return ZdlShownData(fields, identified, complete = returnType == null || seen.isNotEmpty())

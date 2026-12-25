@@ -4,6 +4,7 @@ import io.zenwave360.language.eventmodeling.lint.ZdlFile
 import io.zenwave360.language.eventmodeling.lint.ZflFile
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** The event model of Pista Aberta, a booking application, against its own ZDLs and ZFLs. */
 class PistaAbertaTest {
@@ -14,7 +15,7 @@ class PistaAbertaTest {
     private val zfls = listOf("account-erasure", "block-slots", "booking-lifecycle")
         .map { "pista-aberta/business-flows/$it-flow.zfl" }.map { ZflFile(it, readTestFile(it)) }
 
-    private fun findings(text: String, zfls: List<ZflFile> = this.zfls) = check(text, zdls, zfls, file).map {
+    private fun findings(text: String, zfls: List<ZflFile> = this.zfls, zdls: List<ZdlFile> = this.zdls) = check(text, zdls, zfls, file).map {
         "${it.at.replace(" emlang $file:", " ")} ${it.message}"
     }
 
@@ -73,5 +74,26 @@ class PistaAbertaTest {
             ),
             findings(text),
         )
+    }
+
+    /** The findings with line [line] changed, but for the data that no view shows. */
+    private fun idsWith(line: Int, from: String, to: String): List<String> {
+        val lines = readTestFile(file).lines().toMutableList()
+        assertTrue(from in lines[line - 1])
+        lines[line - 1] = lines[line - 1].replace(from, to)
+        return (findings(lines.joinToString("\n")) - notShown).map { it.split(" ").take(3).joinToString(" ") }
+    }
+
+    /** spec:flows/event-modeling#em-r8: what is not known gives no finding. */
+    @Test
+    fun oneMistakeIsOneFinding() {
+        assertEquals(listOf("ERROR em.event-missing 64:10-35"), idsWith(64, "BookingModified", "BookingModifiedd"))
+        assertEquals(listOf("ERROR em.command-missing 65:10-63"), idsWith(65, "recordBookingModification", "recordBookingModificationn"))
+    }
+
+    @Test
+    fun aZdlHalfWrittenIsOneFinding() {
+        val halfWritten = zdls.map { if ("bookings" in it.path) ZdlFile(it.path, readTestFile(it.path) + "\nentity Half {{{") else it }
+        assertEquals(listOf("em.input-not-shown", "em.zdl-invalid"), findings(readTestFile(file), zdls = halfWritten).map { it.split(" ")[1] })
     }
 }

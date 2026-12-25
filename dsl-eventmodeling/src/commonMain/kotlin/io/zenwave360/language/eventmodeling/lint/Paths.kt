@@ -3,14 +3,19 @@ package io.zenwave360.language.eventmodeling.lint
 /** Paths and file URIs of any system, compared by their folders: with `/` or `\`, and whatever their case. */
 internal object Paths {
     private val GENERATED = setOf("target", "build", "node_modules")
+    private val ENCODED = Regex("(?:%[0-9A-Fa-f]{2})+")
 
-    fun segments(path: String): List<String> = path.replace('\\', '/').split('/').fold(emptyList()) { done, segment ->
+    fun segments(path: String): List<String> = path.replace('\\', '/').split('/').map(::decoded).fold(emptyList()) { done, segment ->
         when {
             segment.isEmpty() || segment == "." -> done
             segment == ".." && done.isNotEmpty() && done.last() != ".." -> done.dropLast(1)
             else -> done + segment
         }
     }
+
+    /** A file URI has `my%20models` where a ZFL has `my models`. */
+    private fun decoded(segment: String): String =
+        if ('%' !in segment) segment else ENCODED.replace(segment) { run -> run.value.split('%').drop(1).map { it.toInt(16).toByte() }.toByteArray().decodeToString() }
 
     fun key(path: String): String = segments(path).joinToString("/").lowercase()
 

@@ -105,4 +105,21 @@ class ModulesTest {
         assertTrue(offered("/work/app/.claude/worktrees/x/models/a.zdl", "/work/app/.claude/worktrees/x/docs/a.em.yaml"))
         assertFalse(offered("/work/app/.claude/worktrees/x/target/a.zdl", "/work/app/.claude/worktrees/x/docs/a.em.yaml"))
     }
+
+    @Test
+    fun theWholeNameWinsOverTheEndOfAnother() {
+        assertFound("Checkout", checkout, zdl("/work/app/checkout.zdl", null))
+        assertFound("Checkout", checkout, zdl("/work/app/other.zdl", "checkout"))
+        assertFound("acme:shop", zdl("/work/a.zdl", "urn:acme:shop"), zdl("/work/b.zdl", "acme:shop"))
+    }
+
+    @Test
+    fun aModuleWrittenWithTwoNamesIsReportedOnce() {
+        fun places(vararg zdls: ZdlFile) =
+            check("slices:\n  A:\n    - e: Checkout/Done\n    - e: OrdersCheckout/Done\n    - e: Resales/Done\n    - e: Sales/Done\n", zdls.toList()).map { "${it.ruleId} ${it.sourceRef.line}" }
+        assertEquals(listOf("em.module-missing 3", "em.module-missing 5", "em.module-missing 6"), places())
+        assertEquals(listOf("em.zdl-invalid 3", "em.module-missing 5", "em.module-missing 6"), places(ZdlFile("a.zdl", "config { id \"urn:orders:checkout\" } event Done {{{")))
+        val tied = arrayOf(zdl("/one/a.zdl", "urn:orders:checkout"), zdl("/two/a.zdl", "urn:orders:checkout"))
+        assertEquals(listOf("em.module-ambiguous 3", "em.module-missing 5", "em.module-missing 6"), places(*tied))
+    }
 }

@@ -83,6 +83,10 @@ class EmlangReaderTest {
         assertEquals(listOf("c1>e", "e>c2", "e>v"), flows("c1", "e", "v", "c2"))
         // a trigger in between leaves one
         assertEquals(listOf("c1>e", "t>c2"), flows("c1", "e", "t", "c2"))
+        // what is on the screen while the person decides
+        assertEquals(listOf("t>c", "v>t"), flows("t", "v", "c"))
+        assertEquals(listOf("c1>e", "e>v2", "t1>c1", "t2>c2", "v1>t1", "v1>t2", "v2>t2"), flows("t1", "v1", "c1", "e", "v2", "t2", "c2"))
+        assertEquals(emptyList(), flows("t", "v"))
         // each view has the events up to the one before
         assertEquals(listOf("e1>v1", "e2>v2", "e3>v2"), flows("e1", "v1", "e2", "e3", "v2"))
     }
@@ -159,8 +163,8 @@ class EmlangReaderTest {
 
     @Test
     fun aValueOfPropsThatIsNotTextHasNoType() {
-        val command = model("slices:\n  A:\n    - c: M/S.x\n      props: { a: 3, b: true, c: , d: [x], e: { f: g }, h: 'String', i: null }\n").slices.single().blocks.single() as Command
-        assertEquals(listOf("a" to null, "b" to null, "c" to null, "d" to null, "e" to null, "h" to "String", "i" to null), command.fields!!.map { it.name to it.type })
+        val command = model("slices:\n  A:\n    - c: M/S.x\n      props: { z: '', y: '[]', a: 3, b: true, c: , d: [x], e: { f: g }, h: 'String', i: null }\n").slices.single().blocks.single() as Command
+        assertEquals(listOf("z" to null, "y" to null, "a" to null, "b" to null, "c" to null, "d" to null, "e" to null, "h" to "String", "i" to null), command.fields!!.map { it.name to it.type })
     }
 
     @Test
@@ -228,7 +232,7 @@ class EmlangReaderTest {
 
     @Test
     fun aFormatThatNoReaderKnowsIsOneErrorWithTheKnownOnes() {
-        listOf("model:\n  a: b\n", "slices:\nother: 1\n", "- a\n", "just text\n", "model:\n  a: \"b\n").forEach { text ->
+        listOf("model:\n  a: b\n", "- a\n", "just text\n", "model:\n  a: \"b\n").forEach { text ->
             val reading = read(text)
             assertNull(reading.model)
             assertEquals(listOf("ERROR em.format-unknown unknown a.em.yaml:1:1-2"), reading.findings.map { it.at }, text)
@@ -241,5 +245,22 @@ class EmlangReaderTest {
     fun onlyFilesWithTheNameAreEventModels() {
         listOf("a.em.yaml", "C:\\x\\A.EM.YML", "file:///x/b.em.yml").forEach { assertTrue(EventModeling().isEventModel(it), it) }
         listOf("a.yaml", "em.yaml", "a.em.yaml.bak", "a.zdl").forEach { assertTrue(!EventModeling().isEventModel(it), it) }
+    }
+
+    @Test
+    fun aForeignKeyBesideThoseOfEmlangIsAnErrorThereAndTheRestIsRead() {
+        val reading = read("slices:\n  A:\n    - e: M/Done\nother: 1\ntimelines:\n")
+        assertEquals(listOf("ERROR em.format-unknown emlang a.em.yaml:4:1-6"), reading.findings.map { it.at })
+        assertEquals(1, reading.model!!.blocks.size)
+        assertEquals(listOf("ERROR em.format-unknown emlang a.em.yaml:3:1-10"), findings("slices:\n---\njust text\n"))
+    }
+
+    @Test
+    fun aTextNestedTooDeepIsAnError() {
+        listOf("slices: " + "[".repeat(2000), "slices: " + "[".repeat(20000) + "]".repeat(20000), "slices: " + "{a: ".repeat(2000)).forEach { text ->
+            val reading = read(text)
+            assertNull(reading.model)
+            assertEquals("em.syntax", reading.findings.single().ruleId)
+        }
     }
 }

@@ -17,7 +17,11 @@ import io.zenwave360.language.source.SourceRef
 import io.zenwave360.language.zfl.semantic.Severity
 import it.krzeminski.snakeyaml.engine.kmp.api.LoadSettings
 import it.krzeminski.snakeyaml.engine.kmp.api.lowlevel.Compose
+import it.krzeminski.snakeyaml.engine.kmp.api.lowlevel.Parse
+import it.krzeminski.snakeyaml.engine.kmp.events.CollectionEndEvent
+import it.krzeminski.snakeyaml.engine.kmp.events.CollectionStartEvent
 import it.krzeminski.snakeyaml.engine.kmp.exceptions.MarkedYamlEngineException
+import it.krzeminski.snakeyaml.engine.kmp.exceptions.ParserException
 import it.krzeminski.snakeyaml.engine.kmp.exceptions.YamlEngineException
 import it.krzeminski.snakeyaml.engine.kmp.nodes.MappingNode
 import it.krzeminski.snakeyaml.engine.kmp.nodes.Node
@@ -32,7 +36,7 @@ class EmlangReader : EventModelReader {
 
     override fun acceptsName(fileName: String): Boolean = fileName.lowercase().let { it.endsWith(".em.yaml") || it.endsWith(".em.yml") }
 
-    override fun recognises(text: String): Boolean = rootKeys(text).all { it in ROOT_KEYS }
+    override fun recognises(text: String): Boolean = rootKeys(text).let { keys -> keys.isEmpty() || keys.any { it in ROOT_KEYS } }
 
     override fun read(fileName: String, text: String): EventModelReading = EmlangDocument(format, fileName, withoutBom(text)).read()
 
@@ -45,14 +49,27 @@ class EmlangReader : EventModelReader {
         Regex("^([\\w-]+)\\s*:", RegexOption.MULTILINE).findAll(text).map { it.groupValues[1] }.toList()
     }
 
-    private companion object {
-        val ROOT_KEYS = setOf("slices", "timelines", "imports")
-    }
 }
+
+private val ROOT_KEYS = setOf("slices", "timelines", "imports")
 
 private fun withoutBom(text: String) = text.removePrefix("\uFEFF")
 
-private fun documents(text: String): List<Node> = Compose(LoadSettings()).composeAll(text).toList()
+private const val MAX_DEPTH = 100
+
+private fun documents(text: String): List<Node> {
+    checkDepth(text)
+    return Compose(LoadSettings()).composeAll(text).toList()
+}
+
+/** The composer calls itself for each level, and thousands of them overflow the stack. The events come one by one. */
+private fun checkDepth(text: String) {
+    var depth = 0
+    Parse(LoadSettings()).parse(text).forEach { event ->
+        if (event is CollectionStartEvent && ++depth > MAX_DEPTH) throw ParserException("it has more than $MAX_DEPTH levels", event.startMark)
+        if (event is CollectionEndEvent) depth--
+    }
+}
 
 private fun Node.isNull() = this is ScalarNode && tag == Tag.NULL
 
@@ -81,6 +98,7 @@ private class EmlangDocument(private val format: String, private val file: Strin
         }
         val slices = mutableListOf<EventModelSlice>()
         val timelines = mutableListOf<Pair<List<EventModelSlice>, MappingNode>>()
+        roots.forEach(::checkRoot)
         roots.filterIsInstance<MappingNode>().forEach { root ->
             root.child("imports")?.let { (key, value) -> if (!value.isNull()) error("em.imports-unsupported", "'imports' is not supported yet: put the slices in this file.", place(key)) }
             val own = root.section("slices").map { (key, value) -> blocks(key, value).let { EventModelSlice(key.value, it, flows(it), place(key)) } }
@@ -88,6 +106,11 @@ private class EmlangDocument(private val format: String, private val file: Strin
             root.child("timelines")?.let { (key, value) -> mapping(key, value)?.let { timelines += own to it } }
         }
         return EventModelReading(EventModel(format, file, slices, timelines.flatMap { (own, node) -> node.entries().map { (key, value) -> timeline(key, value, own, slices) } }), references, findings)
+    }
+
+    private fun checkRoot(root: Node) {
+        val foreign = if (root is MappingNode) root.value.map { it.keyNode }.filterNot { it is ScalarNode && it.value in ROOT_KEYS } else listOf(root).filterNot { it.isNull() }
+        foreign.forEach { error("em.format-unknown", "This is not of $format, which has only ${ROOT_KEYS.joinToString(", ")} here.", place(it)) }
     }
 
     private fun timeline(key: ScalarNode, value: Node, own: List<EventModelSlice>, all: List<EventModelSlice>): EventModelTimeline {
@@ -158,26 +181,38 @@ private class EmlangDocument(private val format: String, private val file: Strin
     /** `props` are the input data of a command by our own convention: Emlang gives them no meaning, so any other shape is not an error. */
     private fun props(element: MappingNode): List<EventModelField>? =
         (element.child("props")?.second as? MappingNode)?.entries()?.map { (key, value) ->
-            val type = (value as? ScalarNode)?.takeIf { it.tag == Tag.STR }?.value?.trim()
+            val type = (value as? ScalarNode)?.takeIf { it.tag == Tag.STR }?.value?.trim()?.takeUnless { it.isEmpty() || it == "[]" }
             EventModelField(key.value, type?.removeSuffix("[]"), type?.endsWith("[]"), null, place(key))
         }
 
     /** The order of a slice as flows (spec:flows/event-modeling#em-r5). */
     private fun flows(blocks: List<EventModelBlock>): List<EventModelFlow> = blocks.flatMapIndexed { index, block ->
         fun isStep(other: EventModelBlock) = other is EventModelBlock.Command || other is EventModelBlock.Trigger
+        fun isView(other: EventModelBlock) = other is EventModelBlock.View
         val earlier = blocks.take(index)
         val later = blocks.drop(index + 1)
         when (block) {
-            is EventModelBlock.Trigger -> listOfNotNull(later.firstOrNull { it is EventModelBlock.Command }).map { block to it }
-            is EventModelBlock.Command ->
-                earlier.takeLastWhile { !isStep(it) }.filterIsInstance<EventModelBlock.Event>().map { it to block } +
-                    later.takeWhile { !isStep(it) }.filterIsInstance<EventModelBlock.Event>().map { block to it }
-            is EventModelBlock.View ->
-                earlier.takeLastWhile { it !is EventModelBlock.View }.filterIsInstance<EventModelBlock.Event>().map { it to block } +
-                    listOfNotNull(later.firstOrNull { it is EventModelBlock.Trigger }).map { block to it }
+            is EventModelBlock.Trigger -> listOfNotNull(later.firstOrNull { it is EventModelBlock.Command }).map { flow(block, it) }
+            is EventModelBlock.Command -> {
+                val following = later.takeWhile { !isStep(it) }
+                earlier.takeLastWhile { !isStep(it) }.filterIsInstance<EventModelBlock.Event>().map { flow(it, block) } +
+                    following.mapIndexedNotNull { at, event ->
+                        // after a view, an event may be only what the next view reads
+                        val isBetweenViews = following.take(at).any(::isView) && later.drop(at).any(::isView)
+                        if (event is EventModelBlock.Event) flow(block, event, isBetweenViews) else null
+                    }
+            }
+            is EventModelBlock.View -> {
+                // what the person has on the screen while deciding
+                val deciding = earlier.lastOrNull(::isStep)?.takeIf { it is EventModelBlock.Trigger && later.any { next -> next is EventModelBlock.Command } }
+                earlier.takeLastWhile { !isView(it) }.filterIsInstance<EventModelBlock.Event>().map { flow(it, block) } +
+                    listOfNotNull(deciding, later.firstOrNull { it is EventModelBlock.Trigger }).map { flow(block, it) }
+            }
             is EventModelBlock.Event -> emptyList()
         }
-    }.map { (from, to) -> EventModelFlow(from.id, to.id, null) }
+    }
+
+    private fun flow(from: EventModelBlock, to: EventModelBlock, hasOtherReading: Boolean = false) = EventModelFlow(from.id, to.id, null, hasOtherReading)
 
     private fun MappingNode.child(name: String): Pair<Node, Node>? = value.firstOrNull { (it.keyNode as? ScalarNode)?.value == name }?.let { it.keyNode to it.valueNode }
 

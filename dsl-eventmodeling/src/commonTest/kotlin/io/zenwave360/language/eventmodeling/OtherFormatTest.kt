@@ -245,4 +245,24 @@ class OtherFormatTest {
         assertTrue(modeling.isEventModel("a.arrows") && modeling.isEventModel("a.em.yaml"))
         assertTrue(modeling.read("a.arrows", "?").findings.single().message.endsWith("The formats known are: emlang, arrows."))
     }
+
+    /** spec:flows/event-modeling#em-r10: only the inferred flows are narrowed to the event that a command reacts to. */
+    @Test
+    fun aStatedFlowAlwaysCountsInAChain() {
+        val stated = """
+            slice Count
+              placed event Shop.OrderPlaced
+              count command Shop.countOrder
+              counted event Shop.OrderCounted
+              taken event Bank.PaymentTaken
+              confirm command Shop.confirmOrder
+              placed -> count
+              count -> counted
+              counted -> confirm
+              taken -> confirm
+        """.trimIndent()
+        assertEquals(listOf("em.belongs-in-zfl confirmOrder"), findings("a.arrows", stated))
+        val inferred = listOf("e: Shop/OrderPlaced", "c: Shop/OrderService.countOrder", "e: Shop/OrderCounted", "e: Bank/PaymentTaken", "c: Shop/OrderService.confirmOrder")
+        assertEquals(emptyList(), findings("a.em.yaml", "slices:\n  Count:\n" + inferred.joinToString("\n") { "    - $it" }))
+    }
 }

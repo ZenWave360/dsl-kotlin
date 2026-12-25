@@ -1,5 +1,6 @@
 package io.zenwave360.language.zdl.view
 
+import io.zenwave360.language.zdl.ZdlLookup
 import io.zenwave360.language.zdl.ZdlModel
 import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcomes
 import io.zenwave360.language.zdl.statemachine.ZdlTransition as ZdlStateMachineTransition
@@ -179,6 +180,7 @@ internal class ZdlRelationship(
  */
 class ZdlDomain(private val model: ZdlModel) {
 
+    private val lookup = ZdlLookup(model)
     private val sections = ZdlTypeKind.entries.associateWith { kind -> model.sub(sectionOf(kind)) }
 
     /** All declared types by name; entities win over the other kinds on a name clash, like in the class diagram. */
@@ -260,13 +262,8 @@ class ZdlDomain(private val model: ZdlModel) {
 
     // ---- fields ------------------------------------------------------------------------------
 
-    /**
-     * Fields of [type] with `@copy(X)` resolved: X's fields come first, followed by the type's own
-     * fields; an own field with the same name replaces the copied one in place. Relationships are
-     * not copied. X may be an entity, input, output or event of the same ZDL (resolved recursively);
-     * an unknown X, an enum or a cycle contributes nothing. Works for any type.
-     */
-    fun fieldsOf(type: String): List<ZdlField> = resolveFields(type, mutableSetOf())
+    /** Fields of [type] with `@copy(X)` resolved, by the rule of [ZdlLookup.fieldsOf]. */
+    fun fieldsOf(type: String): List<ZdlField> = lookup.fieldsOf(type).map { field(it.name, it.definition.asMap()).copy(copied = it.isCopied) }
 
     /** Own fields only, ignoring `@copy`. */
     fun ownFieldsOf(type: String): List<ZdlField> =
@@ -274,26 +271,6 @@ class ZdlDomain(private val model: ZdlModel) {
 
     /** Names given to `@copy` on [type], in order. */
     fun copiesOf(type: String): List<String> = names(declaration(type).asMap().sub("options")["copy"])
-
-    private fun resolveFields(type: String, visiting: MutableSet<String>): List<ZdlField> {
-        val own = ownFieldsOf(type)
-        if (!visiting.add(type)) return own
-        val result = mutableListOf<ZdlField>()
-        for (source in copiesOf(type)) {
-            if (source in visiting || types[source] == null || types[source]?.kind == ZdlTypeKind.ENUM) continue
-            for (f in resolveFields(source, visiting)) {
-                val i = result.indexOfFirst { it.name == f.name }
-                val copied = f.copy(copied = true)
-                if (i >= 0) result[i] = copied else result += copied
-            }
-        }
-        visiting.remove(type)
-        for (f in own) {
-            val i = result.indexOfFirst { it.name == f.name }
-            if (i >= 0) result[i] = f else result += f
-        }
-        return result
-    }
 
     fun enumValues(name: String): List<ZdlEnumValue> =
         model.sub("enums").sub(name).sub("values").map { (valueName, v) ->
