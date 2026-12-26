@@ -778,6 +778,25 @@ class NavigationMapTest {
         assertEquals(listOf(null, SHOWN, MISSING), listOf(origin("bookings: Booking[]", "id"), origin("bookings: [{ id: UUID }]", "id"), origin("tags: String[]", "id")))
     }
 
+    /** What is inside a type that no ZDL has is not known, so nothing is missing because of it. */
+    @Test
+    fun aFieldOfAnUnknownTypeMayHaveAnythingInside() {
+        listOf("order: Order", "lines: [{ product: Product }]", "order:", "lines: [{ product: }]").forEach { view ->
+            val graph = graph("ui Client.A", "rmo Shop.getOrder { $view }", "cmd Shop.ship { id: String, customerId: String, orderVersion: Integer }", zdls = unknown)
+            assertEquals(listOf(null, null, null), graph.action("ship").input.map { it.origin }, view)
+            assertEquals(emptyList(), graph.found("input-missing"))
+        }
+        assertEquals(1, graph("ui Client.A", "rmo Shop.getOrder { name: String }", "cmd Shop.ship { orderVersion: Integer }", zdls = unknown).found("input-missing").size)
+    }
+
+    @Test
+    fun anOptionalFieldIsNotRequiredNorMissing() {
+        val graph = graph("ui Client.A", "rmo Shop.getOrder { name?: String, lines: [{ sku: String, note?: String }] }", "cmd Shop.ship { id: String, planVersion?: Integer }", zdls = unknown)
+        assertEquals(listOf(true to MISSING, false to TYPED), graph.action("ship").input.map { it.field.required to it.origin })
+        assertEquals(listOf(false, true), graph.views.single().output.map { it.required })
+        assertEquals(listOf(true, false), graph.views.single().output.last().fields.map { it.required })
+    }
+
     @Test
     fun theZdlGoesBeforeWhatTheModelWrites() {
         val graph = graph("ui Client.Orders", "rmo Shop.listOrders { nothing: String }", "cmd Shop.closeOrder { nothing: String }")

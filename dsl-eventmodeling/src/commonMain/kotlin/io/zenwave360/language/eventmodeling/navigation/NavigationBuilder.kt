@@ -35,7 +35,8 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         val isNothing: Boolean get() = views.isEmpty() && screens.isEmpty()
     }
 
-    private class Outcome(val name: String, val to: Screen?, val isSeen: Boolean, val places: List<NavigationPlace>)
+    /** An event of an action. [toFrom] is where it leads each time, by the place of the command, and [to] the first of those. */
+    private class Outcome(val name: String, val to: Screen?, val toFrom: Map<NavigationPlace, Screen>, val isSeen: Boolean, val places: List<NavigationPlace>)
 
     private val stretches = models.flatMap { it.stretches }
 
@@ -54,6 +55,9 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
     private val edges = linkedMapOf<Triple<String, String, NavigationEdgeKind>, LinkedHashSet<String>>()
     private val findings = mutableListOf<NavigationFinding>()
 
+    /** The findings that the ZDL can be corrected for, with all their places. */
+    val conflicts = mutableListOf<DestinationConflict>()
+
     fun build(files: List<NavigationFile>): NavigationGraph {
         addScreens()
         addScreensWithoutName()
@@ -61,8 +65,7 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         addDetails()
         val outcomes = actions.values.associateWith(::outcomes)
         val built = actions.values.map { action -> built(action, outcomes.getValue(action)) }
-        val destinations = outcomes.mapValues { (_, events) -> events.mapNotNull { it.to }.distinct() }
-        destinations.keys.forEach { compareWithUi(it, destinations) }
+        outcomes.flatMap { (action, events) -> readings(action, events) }.groupBy { it.action.command }.values.forEach { same -> same.forEach { compareWithUi(it, same) } }
         joinJourneys()
         // the views have the details too, which are on the map
         val used = views.keys + models.flatMap { model -> model.stretches.flatMap { stretch -> stretch.blocks.mapNotNull { operation(model, it) } } }
@@ -223,18 +226,24 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
     /** The events of an action, each with the screen it leads to (spec:flows/navigation-map#nav-r4). */
     private fun outcomes(action: Action): List<Outcome> {
         val times = linkedMapOf<String, MutableList<Triple<Stretch, Event, After>>>()
+        val screensFrom = mutableMapOf<String, LinkedHashMap<NavigationPlace, Screen>>()
         action.times.forEach { (stretch, command) ->
             val model = stretch.model
             val siblings = model.flowsFrom(command).filter { (flow, event) ->
                 // the order may be read in another way, unless the ZDLs say that it is so
                 event is Event && (!flow.hasOtherReading || zdls.mayLeadTo(model.blocks.methods[command.id]?.ref, model.blocks.events[event.id]))
             }.map { it.second as Event }
-            siblings.forEach { times.getOrPut(zdls.event(model, it)) { mutableListOf() } += Triple(stretch, it, after(stretch, it)) }
+            siblings.forEach { event ->
+                val id = zdls.event(model, event)
+                val after = after(stretch, event)
+                times.getOrPut(id) { mutableListOf() } += Triple(stretch, event, after)
+                destination(action.screen, stretch, after)?.let { screensFrom.getOrPut(id) { linkedMapOf() }.getOrPut(place(command.place)) { it } }
+            }
         }
         return times.map { (id, all) ->
             val event = all.first().second
-            val to = all.firstNotNullOfOrNull { (stretch, _, after) -> destination(action.screen, stretch, after) }
-            Outcome(event.name, to, all.any { !it.third.isNothing } || id in seenEvents, all.map { place(it.second.place) })
+            val toFrom = screensFrom[id].orEmpty()
+            Outcome(event.name, toFrom.values.firstOrNull(), toFrom, all.any { !it.third.isNothing } || id in seenEvents, all.map { place(it.second.place) })
         }
     }
 
@@ -305,38 +314,53 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         )
     }
 
-    /** The screens of a page when none of them is one of [destinations], where the event model goes from [action]; null when nothing is wrong or known. */
-    private fun conflict(page: UiPage, action: Action, destinations: List<Screen>): List<Screen>? =
-        screensOf(page, action.screen).takeIf { expected -> destinations.isNotEmpty() && expected.isNotEmpty() && destinations.none { it in expected } }
+    /** Where some of the times of an action lead, by their [places]: the event models may not agree. */
+    private class Reading(val action: Action, val destinations: List<Screen>, val places: List<NavigationPlace>)
 
-    /** spec:flows/navigation-map#nav-r6, nav-r17 */
-    private fun compareWithUi(action: Action, allDestinations: Map<Action, List<Screen>>) {
-        val destinations = allDestinations.getValue(action)
+    /** One when they agree. An event that a time does not say, or leads nowhere there, leads where it does in the others. */
+    private fun readings(action: Action, outcomes: List<Outcome>): List<Reading> =
+        action.times.map { (_, command) -> place(command.place) }.distinct()
+            .groupBy { place -> outcomes.mapNotNull { it.toFrom[place] ?: it.to }.toSet() }
+            .map { (destinations, places) -> Reading(action, destinations.toList(), places) }
+
+    /** The screens of a page when none of them is where the event model goes; null when nothing is wrong or known. */
+    private fun conflict(page: UiPage, reading: Reading): List<Screen>? =
+        screensOf(page, reading.action.screen).takeIf { expected -> reading.destinations.isNotEmpty() && expected.isNotEmpty() && reading.destinations.none { it in expected } }
+
+    /** spec:flows/navigation-map#nav-r6, nav-r17. [others] are the readings of the same command, this one too. */
+    private fun compareWithUi(reading: Reading, others: List<Reading>) {
+        val action = reading.action
         val page = UiPage.afterSuccess(action.command) ?: return
-        val expected = conflict(page, action, destinations) ?: return
-        val areAlike = destinations.any { it.title == expected.first().title }
+        val expected = conflict(page, reading) ?: return
+        val areAlike = reading.destinations.any { it.title == expected.first().title }
         fun named(screen: Screen) = "'${screen.title}'" + if (areAlike) screen.views.joinToString(", ", " (", ")") { it.name } else ""
         val said = if (page.written == null) "by default, as it has no @ui(onSuccess)" else "@ui(onSuccess: \"${page.written}\")"
-        val message = "After '${action.command.name}' the event model goes to ${destinations.joinToString(", ", transform = ::named)}, and the ZDL to ${named(expected.first())} ($said)."
-        val place = action.sources.first()
-        val (fix, solution) = correction(action, allDestinations, "${Paths.name(place.file)}:${place.line}")
-        findings += NavigationFinding(DESTINATION_CONFLICT, Severity.WARNING, "$message $solution", action.screen.id, action.id, null, place, zdls.placeOf(action.command), fix)
+        val message = "After '${action.command.name}' the event model goes to ${reading.destinations.joinToString(", ", transform = ::named)}, and the ZDL to ${named(expected.first())} ($said)."
+        val (fix, solution) = correction(reading, others)
+        val zdl = zdls.placeOf(action.command)
+        val finding = NavigationFinding(DESTINATION_CONFLICT, Severity.WARNING, "$message $solution", action.screen.id, action.id, null, reading.places.first(), zdl, fix)
+        findings += finding
+        if (zdl != null) conflicts += DestinationConflict(finding.ruleId, finding.severity, finding.message, zdl, finding.place, fix, reading.places)
     }
 
     /** What makes the ZDL go where the event model does, and what a person can do; without it, why (spec:flows/navigation-map#nav-r17). */
-    private fun correction(action: Action, allDestinations: Map<Action, List<Screen>>, inModel: String): Pair<NavigationFix?, String> {
-        val command = action.command
-        val screen = allDestinations.getValue(action).singleOrNull()
+    private fun correction(reading: Reading, others: List<Reading>): Pair<NavigationFix?, String> {
+        val command = reading.action.command
+        val inModel = named(reading.places)
+        val screen = reading.destinations.singleOrNull()
             ?: return null to "The ZDL cannot say it, as its events lead to different screens: see the event model at $inModel."
-        val page = UiPage.towards(command, screen.views)?.takeIf { screen in screensOf(it, action.screen) }
+        val page = UiPage.towards(command, screen.views)?.takeIf { screen in screensOf(it, reading.action.screen) }
             ?: return null to "The ZDL cannot say it, as no page that is generated for ${command.service} is that screen: see the event model at $inModel."
-        if (allDestinations.any { (other, its) -> other.command == command && conflict(page, other, its) != null }) {
-            return null to "One page cannot be both, as '${command.name}' goes to another from another screen: see the event model at $inModel."
+        // the page may be on no screen of another person, who would be taken there all the same
+        others.firstOrNull { other -> other.destinations.isNotEmpty() && other.destinations.none { it in screensOf(page, other.action.screen) } }?.let { other ->
+            return null to "One page cannot be both: the event model goes there at $inModel, and to ${quoted(other.destinations.map { it.title })} at ${named(other.places)}."
         }
         val fix = zdls.fix(command, page.written!!)
         val how = if (fix == null) " by hand, as its @ui cannot be corrected here" else ""
         return fix to "Write onSuccess: \"${page.written}\" in the ZDL$how or, if the ZDL is right, change the event model at $inModel."
     }
+
+    private fun named(places: List<NavigationPlace>): String = places.joinToString(", ") { "${Paths.name(it.file)}:${it.line}" }
 
     private fun screensOf(page: UiPage, from: Screen): List<Screen> {
         val own = inOrder().filter { it.actor == from.actor }
@@ -444,7 +468,7 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         findings += NavigationFinding(ruleId, severity, message, screen?.id, action?.id, unused, place)
     }
 
-    companion object {
+    private companion object {
         const val DESTINATION_CONFLICT = "nav.destination-conflict"
     }
 }

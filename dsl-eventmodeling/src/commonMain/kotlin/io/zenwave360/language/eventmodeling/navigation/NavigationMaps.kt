@@ -29,7 +29,10 @@ class NavigationMaps(private val modeling: EventModeling = EventModeling()) {
 
     /** The map of some event models of one folder. The paths of all the files are of the same kind, as in [EventModeling.check]. */
     @JvmOverloads
-    fun read(eventModels: List<EventModelFile>, zdls: List<ZdlFile>, zfls: List<ZflFile> = emptyList()): NavigationReading {
+    fun read(eventModels: List<EventModelFile>, zdls: List<ZdlFile>, zfls: List<ZflFile> = emptyList()): NavigationReading = map(eventModels, zdls, zfls).first
+
+    /** The map, and its conflicts with the ZDLs. */
+    private fun map(eventModels: List<EventModelFile>, zdls: List<ZdlFile>, zfls: List<ZflFile>): Pair<NavigationReading, List<DestinationConflict>> {
         val problems = mutableListOf<NavigationProblem>()
         val files = mutableListOf<NavigationFile>()
         val sorted = eventModels.sortedWith(compareBy({ Paths.key(it.path) }, { it.path })).distinctBy { Paths.key(it.path) }
@@ -50,22 +53,21 @@ class NavigationMaps(private val modeling: EventModeling = EventModeling()) {
         // a first model without modules has its map, and an example beside real ones takes no part in theirs
         val areSketches = readings.all { (model, _) -> model.slices.all { it.isSketch } }
         val models = readings.map { (model, references) -> NavigationModel(model, references, modules, withSketches = areSketches) }
-        val graph = NavigationBuilder(models, NavigationZdls(modules, models, Reactions(modules, zfls.sortedBy { Paths.key(it.path) }))).build(files)
+        val builder = NavigationBuilder(models, NavigationZdls(modules, models, Reactions(modules, zfls.sortedBy { Paths.key(it.path) })))
+        val graph = builder.build(files)
         problems += brokenZdls(models, modules) + zfls.sortedBy { Paths.key(it.path) }.distinctBy { Paths.key(it.path) }.mapNotNull { zfl -> zfl.syntaxError?.let { NavigationProblem(zfl.path, it) } }
-        return NavigationReading(graph, problems)
+        return NavigationReading(graph, problems) to builder.conflicts
     }
 
     /**
      * The commands that go to another screen in their ZDL than in some event models of one folder, by their place in the ZDLs. They are
-     * the `nav.destination-conflict` of the map, which [read] gives too. It takes the same as [read].
+     * the `nav.destination-conflict` of the map, which [read] gives too; those with the same fix are one. It takes the same as [read].
      */
     @JvmOverloads
     fun destinationConflicts(eventModels: List<EventModelFile>, zdls: List<ZdlFile>, zfls: List<ZflFile> = emptyList()): List<DestinationConflict> =
-        read(eventModels, zdls, zfls).graph.findings.filter { it.ruleId == NavigationBuilder.DESTINATION_CONFLICT }
-            .mapNotNull { finding -> finding.zdl?.let { DestinationConflict(finding.ruleId, finding.severity, finding.message, it, finding.place, finding.fix) } }
-            // a command of two screens with the same fix is corrected once
-            .distinctBy { it.place to (it.fix ?: it.message) }
-            .sortedWith(compareBy({ Paths.key(it.place.file) }, { it.place.line }))
+        map(eventModels, zdls, zfls).second.sortedWith(compareBy(BY_PLACE) { it.eventModel }).groupBy { it.place to (it.fix ?: it.message) }.values
+            .map { same -> same.first().copy(eventModels = same.flatMap { it.eventModels }.distinct().sortedWith(BY_PLACE)) }
+            .sortedWith(compareBy(BY_PLACE) { it.place })
 
     /** Those of the modules that the event models name, and the ones in a folder with them: the host may offer those of other systems. */
     private fun brokenZdls(models: List<NavigationModel>, modules: Modules): List<NavigationProblem> {
@@ -81,4 +83,8 @@ class NavigationMaps(private val modeling: EventModeling = EventModeling()) {
     }
 
     private fun folder(path: String): String = Paths.key(path).substringBeforeLast('/', "")
+
+    private companion object {
+        val BY_PLACE = compareBy<NavigationPlace>({ Paths.key(it.file) }, { it.line }, { it.column })
+    }
 }

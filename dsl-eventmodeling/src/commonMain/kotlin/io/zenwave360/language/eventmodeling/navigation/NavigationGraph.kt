@@ -191,10 +191,13 @@ data class NavigationFinding(
 
 /**
  * A command whose `@ui` goes to another screen than the event model, for the linter and the editor of the ZDL
- * (spec:flows/navigation-map#nav-r17). [place] is its name in the ZDL and [eventModel] where the event model has it. Without a [fix]
- * the message says why.
+ * (spec:flows/navigation-map#nav-r17). [place] is its name in the ZDL and [eventModels] all the places where the event models have it,
+ * by file and line, with [eventModel] the first. Without a [fix] the message says why.
  */
-data class DestinationConflict(val ruleId: String, val severity: Severity, val message: String, val place: NavigationPlace, val eventModel: NavigationPlace, val fix: NavigationFix?)
+data class DestinationConflict(
+    val ruleId: String, val severity: Severity, val message: String, val place: NavigationPlace, val eventModel: NavigationPlace, val fix: NavigationFix?,
+    val eventModels: List<NavigationPlace> = listOf(eventModel),
+)
 
 enum class NavigationFileState {
     READ,

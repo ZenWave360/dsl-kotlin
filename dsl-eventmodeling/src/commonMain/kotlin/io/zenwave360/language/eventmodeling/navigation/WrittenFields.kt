@@ -11,11 +11,11 @@ internal class WrittenFields(all: List<List<EventModelField>>) {
 
     fun toFields(): List<NavigationField> = fields.map(::field)
 
-    /** What a view with them shows. A list that says only its type may have anything inside. */
+    /** What a view with them shows. One that says only a type that is not simple, or not even that, may have anything inside. */
     val shown: SeenBefore.Shown by lazy {
-        val names = fields.flatMap { field -> listOf(field) + field.fields.orEmpty() }.map { it.name }.toSet()
-        val isWhole = fields.none { it.isList == true && it.fields == null && it.type !in ZdlParser.STANDARD_FIELD_TYPES }
-        SeenBefore.Shown(ZdlShownData(names, emptySet(), complete = true), isWhole, looseIds = true)
+        val all = fields.flatMap { field -> listOf(field) + field.fields.orEmpty() }
+        val isWhole = all.none { it.fields == null && it.type !in ZdlParser.STANDARD_FIELD_TYPES }
+        SeenBefore.Shown(ZdlShownData(all.map { it.name }.toSet(), emptySet(), complete = true), isWhole, looseIds = true)
     }
 
     /** One that is not said to be optional is required. */

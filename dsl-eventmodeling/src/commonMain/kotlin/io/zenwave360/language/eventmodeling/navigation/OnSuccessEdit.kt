@@ -30,14 +30,14 @@ internal class OnSuccessEdit(private val text: String, private val locations: Ma
         return edit(place.first, place.first, written + if (margin.isBlank()) lineBreak + margin else " ")
     }
 
-    /** The value in [pair], `onSuccess: "…"`, with its own quotes. One that only named a page still does. */
+    /** The value in [pair], `onSuccess: "…"`, with its own quotes. */
     private fun replaced(pair: IntRange, page: String): NavigationEdit {
-        val quoted = text[pair.first].takeIf { it == '"' || it == '\'' }
-        val key = if (quoted == null) pair.first else text.indexOf(quoted, pair.first + 1)
-        val start = blank(text.indexOf(':', key) + 1)
+        var key = text.indexOf("onSuccess", pair.first) + "onSuccess".length
+        while (text[key] == '"' || text[key] == '\'') key++
+        // the colon, after any comment
+        val start = blank(blank(key) + 1)
         val quote = text[start].takeIf { it == '\'' } ?: '"'
-        val isForward = !text.substring(start, pair.last + 1).trimStart('"', '\'').trimStart().startsWith("redirect:") && !page.startsWith("redirect:/")
-        return edit(start, pair.last + 1, "$quote${if (isForward) page.removePrefix("redirect:") else page}$quote")
+        return edit(start, pair.last + 1, "$quote$page$quote")
     }
 
     /** The end of the blanks and the comments at [from]. */

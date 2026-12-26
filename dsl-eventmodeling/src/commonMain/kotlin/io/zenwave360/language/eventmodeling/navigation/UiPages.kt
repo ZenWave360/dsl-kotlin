@@ -10,6 +10,7 @@ private class GeneratedPages(private val service: Service) {
     private val instance: String? = entity?.get("instanceName")?.toString()
     private val operations = service.methods.map { Operation(null, it.name, it, service) }
 
+    /** The first one, whatever it returns. */
     private val list: Operation? = operations.firstOrNull { it.isList || it.isPaginated }
     private val details: Operation? = operations.firstOrNull {
         it.takesId && !it.isList && !it.isPaginated && it.method?.definition?.get("parameter") == null && !it.method!!.hasTransition && it.method.returnType == aggregate &&
@@ -21,7 +22,11 @@ private class GeneratedPages(private val service: Service) {
 
     private fun naturalKeys() = (entity?.get("fields") as? Map<*, *>).orEmpty().filterValues { ((it as? Map<*, *>)?.get("options") as? Map<*, *>)?.containsKey("naturalId") == true }.keys.map { it.toString() }
 
-    private fun shows(views: Collection<Operation>, page: Operation?) = page != null && views.any { it.ownedBy == service && it.name == page.name }
+    private fun isAt(page: Operation?, view: Operation) = page != null && view.ownedBy == service && view.name == page.name
+
+    private fun shows(views: Collection<Operation>, page: Operation?) = views.any { isAt(page, it) }
+
+    fun isList(view: Operation): Boolean = isAt(list, view)
 
     private fun returnsAggregate(command: Operation) = command.method?.returnType == aggregate && !command.isList
 
@@ -67,7 +72,7 @@ internal class UiPage(val written: String?, private val service: Service, privat
         if (page.startsWith("/")) return onPath(views)
         val own = views.filter { it.ownedBy == service }
         return when {
-            page.endsWith("List") -> ofAggregate(own.filter { it.isList }, service.aggregates.firstOrNull { page.equals("${service.pluralOf(it)}List", ignoreCase = true) })
+            page.endsWith("List") -> own.filter { page.equals(nameOfList(service), ignoreCase = true) && GeneratedPages(service).isList(it) }
             page.endsWith("Details") -> ofAggregate(own.filter { !it.isList && it.takesId }, service.aggregates.firstOrNull { page.equals("${it}Details", ignoreCase = true) })
             else -> emptyList()
         }
@@ -86,16 +91,16 @@ internal class UiPage(val written: String?, private val service: Service, privat
         fun isAt(base: List<String>) = base.size <= path.size && base.zip(path).all { (a, b) -> a == b || isParameter(a) || isParameter(b) }
         val base = views.mapNotNull { it.ownedBy?.uiPath }.filter(::isAt).maxByOrNull { it.size } ?: return emptyList()
         val own = views.filter { it.ownedBy?.uiPath == base }
-        return own.filter { it.isList == (base.size == path.size) }.ifEmpty { own }
+        val (lists, others) = own.partition { GeneratedPages(it.ownedBy!!).isList(it) }
+        return if (base.size == path.size) lists else others.filter { !it.isList }
     }
 
     companion object {
         fun afterSuccess(command: Operation): UiPage? {
             val service = command.ownedBy?.takeIf { it.hasUi } ?: return null
             command.onSuccess?.let { return of(it, service) }
-            val aggregate = command.method?.returnType?.takeIf { it in service.aggregates && !command.isList }
-            val changed = command.method?.entity?.takeIf { it in service.aggregates } ?: service.aggregates.firstOrNull()
-            return UiPage(null, service, if (aggregate != null) "${aggregate}Details" else "${changed?.let(service::pluralOf)}List")
+            val aggregate = service.aggregates.firstOrNull()?.takeIf { it == command.method?.returnType && !command.isList }
+            return UiPage(null, service, if (aggregate != null) "${aggregate}Details" else nameOfList(service))
         }
 
         /** The page to write in the `@ui` of [command] so that it goes where a person sees one of [views]; null when no page is that. */
@@ -103,8 +108,12 @@ internal class UiPage(val written: String?, private val service: Service, privat
             val service = command.ownedBy ?: return null
             val page = GeneratedPages(service).pageFor(command, views)
                 ?: views.mapNotNull { it.ownedBy }.distinct().filter { it != service }.firstNotNullOfOrNull { GeneratedPages(it).pathFor(command, views) }
-            return page?.let { of(it, service) }
+            // one that only names a page, to forward to it, still does
+            val isForward = command.onSuccess?.trim()?.let { it.isNotEmpty() && !it.startsWith("redirect:") } == true
+            return page?.let { of(if (isForward && !it.startsWith("redirect:/")) it.removePrefix("redirect:") else it, service) }
         }
+
+        private fun nameOfList(service: Service) = "${service.aggregates.firstOrNull()?.let(service::pluralOf)}List"
 
         fun afterFailure(command: Operation, error: String): UiPage? = command.ownedBy?.let { service -> command.onFailure(error)?.let { of(it, service) } }
 

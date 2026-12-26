@@ -110,6 +110,8 @@ event OrderTouched { sku String }
         "    @ui\n    placeOrder" to "    @ui(onSuccess: \"redirect:ordersList\")\n    placeOrder",
         "    @ui(onSuccess: \"redirect:orderDetails\", onFailure: {}) placeOrder" to "    @ui(onSuccess: \"redirect:ordersList\", onFailure: {}) placeOrder",
         "    @ui(onFailure: {}, 'onSuccess' : /* : */ 'redirect:orderDetails' /* so */) placeOrder" to "    @ui(onFailure: {}, 'onSuccess' : /* : */ 'redirect:ordersList' /* so */) placeOrder",
+        "    @ui(onSuccess /* a: b */ : \"redirect:orderDetails\") placeOrder" to "    @ui(onSuccess /* a: b */ : \"redirect:ordersList\") placeOrder",
+        "    @ui(\"onSuccess\" // a: b\n        : /* c: d */ \"redirect:orderDetails\")\n    placeOrder" to "    @ui(\"onSuccess\" // a: b\n        : /* c: d */ \"redirect:ordersList\")\n    placeOrder",
         "    @ui(onSuccess:\n        orderDetails)\n    placeOrder" to "    @ui(onSuccess:\n        \"ordersList\")\n    placeOrder",
         "    @ui(onSuccess: \"redirect:/orders/{id}\") placeOrder" to "    @ui(onSuccess: \"redirect:ordersList\") placeOrder",
     )
@@ -201,7 +203,7 @@ event OrderTouched { sku String }
         // two people do it, and each one goes on in another place
         val clerk = EventModelFile("em/b.mmd", "eventmodeling\ntf 01 rmo Shop.getOrder\ntf 02 ui Clerk.Order\ntf 03 cmd Shop.placeOrder\ntf 04 evt Shop.OrderPlaced\ntf 05 rmo Shop.getOrder\ntf 06 ui Clerk.Order\nrf 07 rmo Shop.listOrders\ntf 08 ui Clerk.Orders\n")
         assertEquals(
-            listOf("One page cannot be both, as 'placeOrder' goes to another from another screen: see the event model at orders.mmd:6."),
+            listOf("One page cannot be both: the event model goes there at orders.mmd:6, and to 'Order' at b.mmd:4."),
             reason(shop("    placeOrder"), toTheList, clerk),
         )
         assertEquals(
@@ -210,6 +212,40 @@ event OrderTouched { sku String }
         )
         val parsed = NavigationMaps().destinationConflicts(listOf(toTheList), listOf(ZdlFile("models/shop.zdl", ZdlParser().parseModel(shop("    placeOrder")))))
         assertTrue(parsed.single().fix == null && "by hand" in parsed.single().message)
+    }
+
+    @Test
+    fun theTitleAndTheMessageSayWhatIsWritten() {
+        fun said(onSuccess: String) = conflicts(shop("    @ui(onSuccess: $onSuccess) placeOrder")).single().let { conflict ->
+            listOf(conflict.fix!!.edits.single().newText, conflict.fix.title.substringAfter("onSuccess: ").substringBefore(")"), conflict.message.substringAfter("Write onSuccess: ").substringBefore(" in the ZDL"))
+        }
+        assertEquals(List(3) { "\"ordersList\"" }, said("orderDetails"))
+        assertEquals(List(3) { "\"redirect:ordersList\"" }, said("\"redirect:orderDetails\""))
+    }
+
+    /** The page of the list is the first list method, as the generator takes it, whatever the others are. */
+    @Test
+    fun theListOfAServiceIsItsFirstOne() {
+        fun zdl(onSuccess: String) = """
+            config { id "urn:acme:shop" }
+            @aggregate entity Order { total Long }
+            @aggregate entity Coupon { code String }
+            input Crit { text String }
+            @ui("/orders")
+            service OrderService for (Order) {
+                @paginated searchOrders(Crit) Order
+                @get("/{id}") getOrders(id) Order
+                @get listOrders() Order[]
+                $onSuccess run(id) Coupon withEvents OrderPlaced
+            }
+            event OrderPlaced { total Long }
+        """.trimIndent()
+        fun model(view: String) = EventModelFile("em/a.mmd", "eventmodeling\ntf 01 rmo Shop.searchOrders\ntf 02 ui Client.Search\nrf 03 rmo Shop.listOrders\ntf 04 ui Client.All\nrf 05 rmo Shop.getOrders\ntf 06 ui Client.Order\ntf 07 cmd Shop.run\ntf 08 evt Shop.OrderPlaced\ntf 09 rmo Shop.$view\n")
+        listOf("", "@ui(onSuccess: \"redirect:/orders\")").forEach { assertEquals(emptyList(), conflicts(zdl(it), model("searchOrders")), it) }
+        val details = zdl("@ui(onSuccess: \"redirect:orderDetails\")")
+        assertTrue("redirect:ordersList" in assertCorrected(details, conflicts(details, model("searchOrders")).single(), model("searchOrders")))
+        val other = conflicts(zdl(""), model("listOrders")).single()
+        assertTrue(other.fix == null && "the ZDL to 'Search'" in other.message && "no page that is generated for OrderService is that screen" in other.message, other.message)
     }
 
     @Test
@@ -231,11 +267,56 @@ event OrderTouched { sku String }
         assertEquals(rest(zdl), rest(text))
     }
 
+    private fun DestinationConflict.places() = eventModels.map { "${it.file} ${it.line}" }
+
+    /** One diagnostic, which every file that has the command can find. */
     @Test
-    fun aCommandOfTwoScreensWithTheSameFixIsGivenOnce() {
+    fun aConflictSaysAllThePlacesWithTheSameFix() {
+        val zdl = shop("    placeOrder")
         val clerk = EventModelFile("em/clerk.mmd", toTheList.text.replace("Client", "Clerk"))
-        val graph = NavigationMaps().read(listOf(toTheList, clerk), listOf(ZdlFile("models/shop.zdl", shop("    placeOrder")))).graph
-        assertEquals(2, graph.findings.count { it.ruleId == "nav.destination-conflict" })
-        assertEquals("clerk.mmd:6.", conflicts(shop("    placeOrder"), toTheList, clerk).single().message.takeLast(12))
+        val again = EventModelFile("em/a-again.mmd", toTheList.text)
+        val twice = EventModelFile("em/twice.mmd", toTheList.text + "\nrf 11 ui Client.Order\ntf 12 cmd Shop.placeOrder\ntf 13 evt Shop.OrderPlaced\ntf 14 rmo Shop.listOrders\ntf 15 ui Client.Orders")
+        mapOf(
+            listOf(toTheList, again) to listOf("em/a-again.mmd 6", "em/orders.mmd 6"),
+            listOf(toTheList, clerk) to listOf("em/clerk.mmd 6", "em/orders.mmd 6"),
+            listOf(twice) to listOf("em/twice.mmd 6", "em/twice.mmd 11"),
+            listOf(twice, clerk, again) to listOf("em/a-again.mmd 6", "em/clerk.mmd 6", "em/twice.mmd 6", "em/twice.mmd 11"),
+        ).forEach { (models, places) ->
+            listOf(models, models.reversed()).forEach { given ->
+                val conflict = conflicts(zdl, *given.toTypedArray()).single()
+                assertEquals(places, conflict.places())
+                assertEquals(conflict.eventModels.first(), conflict.eventModel)
+                assertEquals(emptyList(), conflicts(applied(conflict.fix!!, zdl), *given.toTypedArray()))
+            }
+        }
+        assertTrue(conflicts(zdl, twice).single().message.endsWith("change the event model at twice.mmd:6, twice.mmd:11."))
+    }
+
+    @Test
+    fun modelsThatDoNotAgreeHaveNoFixThatContradictsTheOther() {
+        fun to(file: String, view: String, screen: String, actor: String = "Client") =
+            EventModelFile("em/$file", model("placeOrder", "OrderPlaced", "rmo Shop.$view", "ui Client.$screen").text.replace("Client", actor))
+        val customers = to("b.mmd", "listCustomers", "Customers")
+        val details = to("b.mmd", "getOrder", "Order")
+        val zdl = shop("    placeOrder")
+        listOf("Client", "Clerk").forEach { actor ->
+            // both are other screens than the one of the ZDL
+            val both = conflicts(zdl, to("a.mmd", "listOrders", "Orders", actor), customers)
+            assertEquals(listOf(listOf("em/a.mmd 6"), listOf("em/b.mmd 6")), both.map { it.places() }, actor)
+            assertEquals(listOf(null, null), both.map { it.fix })
+            assertEquals("One page cannot be both: the event model goes there at a.mmd:6, and to 'Customers' at b.mmd:6.", both.first().message.substringAfter("). "))
+            // the second agrees with the ZDL, so what the first asks for would break it
+            val one = conflicts(zdl, to("a.mmd", "listOrders", "Orders", actor), details).single()
+            assertEquals(listOf("em/a.mmd 6") to null, one.places() to one.fix)
+        }
+        // whichever is read first
+        assertEquals(listOf("em/c.mmd 6"), conflicts(zdl, details, to("c.mmd", "listOrders", "Orders")).single().places())
+    }
+
+    /** Two endings of a command in two diagrams are not two opinions. */
+    @Test
+    fun theOtherEndingOfACommandIsNoConflict() {
+        val zdl = shop("    placeOrder").replace("withEvents OrderPlaced", "withEvents OrderPlaced OrderTouched")
+        assertEquals(emptyList(), conflicts(zdl, model("placeOrder", "OrderPlaced", "rmo Shop.getOrder", "ui Client.Order"), model("placeOrder", "OrderTouched", "rmo Shop.listOrders", "ui Client.Orders").copy(path = "em/b.mmd")))
     }
 }
