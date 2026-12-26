@@ -18,7 +18,8 @@ class ZdlFile private constructor(val path: String, private val text: (() -> Str
 
     constructor(path: String, model: ZdlModel) : this(path, null, model)
 
-    private val content: String? by lazy { text?.invoke() }
+    /** Null when it was given parsed. */
+    internal val content: String? by lazy { text?.invoke() }
 
     /** The `id` of its `config`, read without parsing the rest. */
     internal val id: String? by lazy { (if (parsed != null) ZdlLookup(parsed).id else ZdlParser().readId(content.orEmpty()))?.takeIf { it.isNotBlank() } }

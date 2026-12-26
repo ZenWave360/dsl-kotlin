@@ -1,5 +1,64 @@
 package io.zenwave360.language.eventmodeling.navigation
 
+/**
+ * The pages that the generator makes for a service, of its first aggregate only (spec:roadmap/ui-navigation#un-r2). They are looked for as it
+ * does: `@ui` fails the generation with any other.
+ */
+private class GeneratedPages(private val service: Service) {
+    private val aggregate: String? = service.aggregates.firstOrNull()
+    private val entity: Map<*, *>? = aggregate?.let { service.zdl.model.getEntities()[it] as? Map<*, *> }
+    private val instance: String? = entity?.get("instanceName")?.toString()
+    private val operations = service.methods.map { Operation(null, it.name, it, service) }
+
+    private val list: Operation? = operations.firstOrNull { it.isList || it.isPaginated }
+    private val details: Operation? = operations.firstOrNull {
+        it.takesId && !it.isList && !it.isPaginated && it.method?.definition?.get("parameter") == null && !it.method!!.hasTransition && it.method.returnType == aggregate &&
+            (it.isGet || (!it.isWrite && (it.method.definition["returnTypeIsOptional"] == true || FORM_PAGE.containsMatchIn(it.name))))
+    }
+
+    /** What the pages of an id have in their path. */
+    private val keys: List<String> = if (details?.method?.definition?.get("naturalId") == true) naturalKeys() else listOf("id")
+
+    private fun naturalKeys() = (entity?.get("fields") as? Map<*, *>).orEmpty().filterValues { ((it as? Map<*, *>)?.get("options") as? Map<*, *>)?.containsKey("naturalId") == true }.keys.map { it.toString() }
+
+    private fun shows(views: Collection<Operation>, page: Operation?) = page != null && views.any { it.ownedBy == service && it.name == page.name }
+
+    private fun returnsAggregate(command: Operation) = command.method?.returnType == aggregate && !command.isList
+
+    /** The page of its own service where [command] can go to see one of [views]. */
+    fun pageFor(command: Operation, views: Collection<Operation>): String? = when {
+        entity == null -> null
+        shows(views, list) -> "redirect:${entity["instanceNamePlural"]}List"
+        shows(views, details) && (command.takesId || returnsAggregate(command)) -> "redirect:${instance}Details"
+        else -> null
+    }
+
+    /** The path in this service, which is not the one of [command] (spec:roadmap/ui-navigation#un-r6). */
+    fun pathFor(command: Operation, views: Collection<Operation>): String? {
+        val base = service.uiPath ?: return null
+        val own = GeneratedPages(command.ownedBy!!)
+        val isSameAggregate = service.zdl === command.ownedBy.zdl && aggregate == own.aggregate
+        val path = when {
+            shows(views, list) -> base
+            !shows(views, details) -> return null
+            isSameAggregate -> base + keys.map { "{$it}" }
+            keys == listOf("id") -> base + "{${instance}Id}"
+            else -> return null
+        }
+        return path.takeIf { parts -> parts.filter { it.startsWith("{") }.all { own.resolves(it.trim('{', '}'), command) } }?.joinToString("/", "redirect:/")
+    }
+
+    /** Whether a parameter is of the key of [command], or a field of the aggregate that it returns. */
+    private fun resolves(name: String, command: Operation): Boolean {
+        val key = if (!command.takesId) emptyList() else if (command.method?.definition?.get("naturalId") == true) naturalKeys() else listOf("id")
+        return name in key || (returnsAggregate(command) && (name == "id" || name in (entity?.get("fields") as? Map<*, *>).orEmpty()))
+    }
+
+    private companion object {
+        val FORM_PAGE = Regex("^(get|find|read|load|show)")
+    }
+}
+
 /** The page where the `@ui` of a command goes, by itself or by default (spec:roadmap/ui-navigation#un-r1). */
 internal class UiPage(val written: String?, private val service: Service, private val page: String) {
 
@@ -37,6 +96,14 @@ internal class UiPage(val written: String?, private val service: Service, privat
             val aggregate = command.method?.returnType?.takeIf { it in service.aggregates && !command.isList }
             val changed = command.method?.entity?.takeIf { it in service.aggregates } ?: service.aggregates.firstOrNull()
             return UiPage(null, service, if (aggregate != null) "${aggregate}Details" else "${changed?.let(service::pluralOf)}List")
+        }
+
+        /** The page to write in the `@ui` of [command] so that it goes where a person sees one of [views]; null when no page is that. */
+        fun towards(command: Operation, views: Collection<Operation>): UiPage? {
+            val service = command.ownedBy ?: return null
+            val page = GeneratedPages(service).pageFor(command, views)
+                ?: views.mapNotNull { it.ownedBy }.distinct().filter { it != service }.firstNotNullOfOrNull { GeneratedPages(it).pathFor(command, views) }
+            return page?.let { of(it, service) }
         }
 
         fun afterFailure(command: Operation, error: String): UiPage? = command.ownedBy?.let { service -> command.onFailure(error)?.let { of(it, service) } }

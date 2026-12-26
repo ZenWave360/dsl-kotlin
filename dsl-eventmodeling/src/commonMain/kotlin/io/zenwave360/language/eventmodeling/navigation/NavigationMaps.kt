@@ -55,6 +55,18 @@ class NavigationMaps(private val modeling: EventModeling = EventModeling()) {
         return NavigationReading(graph, problems)
     }
 
+    /**
+     * The commands that go to another screen in their ZDL than in some event models of one folder, by their place in the ZDLs. They are
+     * the `nav.destination-conflict` of the map, which [read] gives too. It takes the same as [read].
+     */
+    @JvmOverloads
+    fun destinationConflicts(eventModels: List<EventModelFile>, zdls: List<ZdlFile>, zfls: List<ZflFile> = emptyList()): List<DestinationConflict> =
+        read(eventModels, zdls, zfls).graph.findings.filter { it.ruleId == NavigationBuilder.DESTINATION_CONFLICT }
+            .mapNotNull { finding -> finding.zdl?.let { DestinationConflict(finding.ruleId, finding.severity, finding.message, it, finding.place, finding.fix) } }
+            // a command of two screens with the same fix is corrected once
+            .distinctBy { it.place to (it.fix ?: it.message) }
+            .sortedWith(compareBy({ Paths.key(it.place.file) }, { it.place.line }))
+
     /** Those of the modules that the event models name, and the ones in a folder with them: the host may offer those of other systems. */
     private fun brokenZdls(models: List<NavigationModel>, modules: Modules): List<NavigationProblem> {
         val named = models.flatMap { model -> model.references.values.map { it.module } }.distinct().mapNotNull { name ->

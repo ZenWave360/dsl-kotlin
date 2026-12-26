@@ -2,6 +2,7 @@ package io.zenwave360.language.eventmodeling.navigation
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -26,7 +27,8 @@ import kotlinx.serialization.json.put
  * views    [{ id, module?, service?, name, title, description?, kind?: "list" | "detail", fieldsFrom?: "zdl" | "model", type?, input: [field], output: [field], sources: [place], zdl?: place }]
  * edges    [{ from: id, to: id, kind: "action" | "success" | "failure" | "open" | "next", names: [string] }]
  * unused   [{ id, module, service, description?, operations: [{ name, title, description?, isQuery }], zdl?: place }]
- * findings [{ ruleId, severity: "error" | "warning" | "info", message, screen?: id, action?: id, unused?: id, file, line, column, endColumn }]
+ * findings [{ ruleId, severity: "error" | "warning" | "info", message, screen?: id, action?: id, unused?: id, file, line, column, endColumn, zdl?: place,
+ *             fix?: { title, file, edits: [{ line, column, endLine, endColumn, newText }] } }]
  * files    [{ file, state: "read" | "sketch" | "failed" }]
  * ```
  *
@@ -119,10 +121,24 @@ private fun json(graph: NavigationGraph): JsonObject = buildJsonObject {
         put("action", it.action)
         put("unused", it.unused)
         place(it.place)
+        zdl(it.zdl)
+        put("fix", it.fix?.let(::json) ?: JsonNull)
     }
     list("files", graph.files) {
         put("file", it.file)
         put("state", name(it.state))
+    }
+}
+
+private fun json(fix: NavigationFix): JsonObject = buildJsonObject {
+    put("title", fix.title)
+    put("file", fix.file)
+    list("edits", fix.edits) {
+        put("line", it.line)
+        put("column", it.column)
+        put("endLine", it.endLine)
+        put("endColumn", it.endColumn)
+        put("newText", it.newText)
     }
 }
 
@@ -147,7 +163,7 @@ private fun JsonObjectBuilder.place(place: NavigationPlace) {
 }
 
 private fun JsonObjectBuilder.zdl(place: NavigationPlace?) {
-    put("zdl", place?.let { buildJsonObject { place(it) } } ?: JsonPrimitive(null as String?))
+    put("zdl", place?.let { buildJsonObject { place(it) } } ?: JsonNull)
 }
 
 private fun JsonObjectBuilder.strings(key: String, values: List<String>) {

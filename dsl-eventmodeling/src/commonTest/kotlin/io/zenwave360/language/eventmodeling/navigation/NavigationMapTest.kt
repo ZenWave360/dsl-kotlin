@@ -440,7 +440,7 @@ class NavigationMapTest {
     // --- nav-r6
 
     private fun conflicts(command: String, event: String, vararg after: String) =
-        graph("rmo Shop.listOrders", "ui Client.MyOrders", "cmd Shop.$command", "evt Shop.$event", *after).found("destination-conflict")
+        graph("rmo Shop.listOrders", "ui Client.MyOrders", "cmd Shop.$command", "evt Shop.$event", *after).found("destination-conflict").map { it.substringBefore(" Write ") }
 
     @Test
     fun theEventModelAndTheUiLeadToDifferentScreens() {
@@ -477,7 +477,7 @@ class NavigationMapTest {
 
     @Test
     fun theScreensOfAConflictWithTheSameNameSayWhatTheyShow() {
-        val message = graph("rmo Shop.listOrders", "ui Client.Order", "cmd Shop.placeOrder", "evt Shop.OrderPlaced", "rmo Shop.listOrders").found("destination-conflict").single()
+        val message = graph("rmo Shop.listOrders", "ui Client.Order", "cmd Shop.placeOrder", "evt Shop.OrderPlaced", "rmo Shop.listOrders").found("destination-conflict").single().substringBefore(" Write ")
         assertEquals("After 'placeOrder' the event model goes to 'Order' (listOrders), and the ZDL to 'Order' (getOrder) (by default, as it has no @ui(onSuccess)).", message)
     }
 
@@ -706,8 +706,8 @@ class NavigationMapTest {
             "views":[],
             "edges":[{"from":"Client.Order","to":"Client.Order/Shop.S.close","kind":"action","names":[]}],
             "unused":[],
-            "findings":[{"ruleId":"nav.input-missing","severity":"warning","message":"'close' needs id, which no screen shows before and nobody knows by heart.","screen":"Client.Order","action":"Client.Order/Shop.S.close","unused":null,"file":"a.mmd","line":4,"column":11,"endColumn":21},
-            {"ruleId":"nav.nothing-after","severity":"info","message":"Nobody sees anything after 'Closed' of 'close'.","screen":"Client.Order","action":"Client.Order/Shop.S.close","unused":null,"file":"a.mmd","line":5,"column":11,"endColumn":22}],
+            "findings":[{"ruleId":"nav.input-missing","severity":"warning","message":"'close' needs id, which no screen shows before and nobody knows by heart.","screen":"Client.Order","action":"Client.Order/Shop.S.close","unused":null,"file":"a.mmd","line":4,"column":11,"endColumn":21,"zdl":null,"fix":null},
+            {"ruleId":"nav.nothing-after","severity":"info","message":"Nobody sees anything after 'Closed' of 'close'.","screen":"Client.Order","action":"Client.Order/Shop.S.close","unused":null,"file":"a.mmd","line":5,"column":11,"endColumn":22,"zdl":null,"fix":null}],
             "files":[{"file":"a.mmd","state":"read"}]}
         """.trimIndent().replace("\n", "")
         assertEquals(expected, json)

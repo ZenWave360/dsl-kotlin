@@ -61,6 +61,8 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         addDetails()
         val outcomes = actions.values.associateWith(::outcomes)
         val built = actions.values.map { action -> built(action, outcomes.getValue(action)) }
+        val destinations = outcomes.mapValues { (_, events) -> events.mapNotNull { it.to }.distinct() }
+        destinations.keys.forEach { compareWithUi(it, destinations) }
         joinJourneys()
         // the views have the details too, which are on the map
         val used = views.keys + models.flatMap { model -> model.stretches.flatMap { stretch -> stretch.blocks.mapNotNull { operation(model, it) } } }
@@ -297,23 +299,43 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         if (missing.isNotEmpty()) {
             find("nav.input-missing", Severity.WARNING, "'${command.name}' needs ${missing.joinToString(", ")}, which no screen shows before and nobody knows by heart.", missingAt(action, missing), action.screen, action)
         }
-        compareWithUi(action, events.mapNotNull { it.to }.distinct())
         return NavigationAction(
             action.id, action.screen.id, command.module, command.service, command.name, Names.title(command.name), command.description, command.method != null, fieldsFrom(command), command.states,
             input, results, action.journeys.names(), action.sources.toList(), zdls.placeOf(command),
         )
     }
 
-    /** spec:flows/navigation-map#nav-r6 */
-    private fun compareWithUi(action: Action, destinations: List<Screen>) {
+    /** The screens of a page when none of them is one of [destinations], where the event model goes from [action]; null when nothing is wrong or known. */
+    private fun conflict(page: UiPage, action: Action, destinations: List<Screen>): List<Screen>? =
+        screensOf(page, action.screen).takeIf { expected -> destinations.isNotEmpty() && expected.isNotEmpty() && destinations.none { it in expected } }
+
+    /** spec:flows/navigation-map#nav-r6, nav-r17 */
+    private fun compareWithUi(action: Action, allDestinations: Map<Action, List<Screen>>) {
+        val destinations = allDestinations.getValue(action)
         val page = UiPage.afterSuccess(action.command) ?: return
-        val expected = screensOf(page, action.screen)
-        if (destinations.isEmpty() || expected.isEmpty() || destinations.any { it in expected }) return
+        val expected = conflict(page, action, destinations) ?: return
         val areAlike = destinations.any { it.title == expected.first().title }
         fun named(screen: Screen) = "'${screen.title}'" + if (areAlike) screen.views.joinToString(", ", " (", ")") { it.name } else ""
         val said = if (page.written == null) "by default, as it has no @ui(onSuccess)" else "@ui(onSuccess: \"${page.written}\")"
         val message = "After '${action.command.name}' the event model goes to ${destinations.joinToString(", ", transform = ::named)}, and the ZDL to ${named(expected.first())} ($said)."
-        find("nav.destination-conflict", Severity.WARNING, message, action.sources.first(), action.screen, action)
+        val place = action.sources.first()
+        val (fix, solution) = correction(action, allDestinations, "${Paths.name(place.file)}:${place.line}")
+        findings += NavigationFinding(DESTINATION_CONFLICT, Severity.WARNING, "$message $solution", action.screen.id, action.id, null, place, zdls.placeOf(action.command), fix)
+    }
+
+    /** What makes the ZDL go where the event model does, and what a person can do; without it, why (spec:flows/navigation-map#nav-r17). */
+    private fun correction(action: Action, allDestinations: Map<Action, List<Screen>>, inModel: String): Pair<NavigationFix?, String> {
+        val command = action.command
+        val screen = allDestinations.getValue(action).singleOrNull()
+            ?: return null to "The ZDL cannot say it, as its events lead to different screens: see the event model at $inModel."
+        val page = UiPage.towards(command, screen.views)?.takeIf { screen in screensOf(it, action.screen) }
+            ?: return null to "The ZDL cannot say it, as no page that is generated for ${command.service} is that screen: see the event model at $inModel."
+        if (allDestinations.any { (other, its) -> other.command == command && conflict(page, other, its) != null }) {
+            return null to "One page cannot be both, as '${command.name}' goes to another from another screen: see the event model at $inModel."
+        }
+        val fix = zdls.fix(command, page.written!!)
+        val how = if (fix == null) " by hand, as its @ui cannot be corrected here" else ""
+        return fix to "Write onSuccess: \"${page.written}\" in the ZDL$how or, if the ZDL is right, change the event model at $inModel."
     }
 
     private fun screensOf(page: UiPage, from: Screen): List<Screen> {
@@ -420,5 +442,9 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
 
     private fun find(ruleId: String, severity: Severity, message: String, place: NavigationPlace, screen: Screen? = null, action: Action? = null, unused: String? = null) {
         findings += NavigationFinding(ruleId, severity, message, screen?.id, action?.id, unused, place)
+    }
+
+    companion object {
+        const val DESTINATION_CONFLICT = "nav.destination-conflict"
     }
 }

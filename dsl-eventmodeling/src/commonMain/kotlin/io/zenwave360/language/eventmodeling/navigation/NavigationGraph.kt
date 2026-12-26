@@ -167,7 +167,16 @@ data class NavigationUnused(val id: String, val module: String, val service: Str
 
 data class NavigationUnusedOperation(val name: String, val title: String, val description: String?, val isQuery: Boolean)
 
-/** Something to look at in the map (spec:flows/navigation-map#nav-r8), about [screen], [action] or [unused], by their ids. */
+/** Puts [newText] in the place of a text, which is empty when nothing is taken out. Lines and columns are as in [NavigationPlace], and the end is the one after the last. */
+data class NavigationEdit(val line: Int, val column: Int, val endLine: Int, val endColumn: Int, val newText: String)
+
+/** What corrects a finding: [edits] of one [file], none over another. [title] is for a person, who decides whether to apply it. */
+data class NavigationFix(val title: String, val file: String, val edits: List<NavigationEdit>)
+
+/**
+ * Something to look at in the map (spec:flows/navigation-map#nav-r8), about [screen], [action] or [unused], by their ids. The ones that
+ * the ZDL can be corrected for have their place there in [zdl] too, and the [fix], or in the message why there is none.
+ */
 data class NavigationFinding(
     val ruleId: String,
     val severity: Severity,
@@ -176,7 +185,16 @@ data class NavigationFinding(
     val action: String?,
     val unused: String?,
     val place: NavigationPlace,
+    val zdl: NavigationPlace? = null,
+    val fix: NavigationFix? = null,
 )
+
+/**
+ * A command whose `@ui` goes to another screen than the event model, for the linter and the editor of the ZDL
+ * (spec:flows/navigation-map#nav-r17). [place] is its name in the ZDL and [eventModel] where the event model has it. Without a [fix]
+ * the message says why.
+ */
+data class DestinationConflict(val ruleId: String, val severity: Severity, val message: String, val place: NavigationPlace, val eventModel: NavigationPlace, val fix: NavigationFix?)
 
 enum class NavigationFileState {
     READ,

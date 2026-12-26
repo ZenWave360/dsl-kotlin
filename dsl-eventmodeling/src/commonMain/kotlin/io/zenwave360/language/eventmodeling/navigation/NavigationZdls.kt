@@ -72,6 +72,13 @@ internal class Operation(val module: String?, val name: String, val method: ZdlM
 
     val isGet: Boolean get() = annotations("get").isNotEmpty()
 
+    val isWrite: Boolean get() = listOf("post", "put", "patch", "delete").any { annotations(it).isNotEmpty() }
+
+    val isPaginated: Boolean get() = annotations("paginated").isNotEmpty()
+
+    /** What each of its `@ui` says. */
+    val ui: List<Any?> get() = annotations("ui")
+
     override fun equals(other: Any?) = other is Operation && other.id == id
 
     override fun hashCode() = id.hashCode()
@@ -125,7 +132,16 @@ internal class NavigationZdls(private val modules: Modules, models: List<Navigat
         .filter { it.takesId && !it.isList && it.isQuery && (it.isGet || Names.isQuery(it.name)) && it.method?.returnType == type }
         .minWithOrNull(compareBy({ !it.isGet }, { it.method?.definition?.get("parameter") != null }))
 
-    fun placeOf(operation: Operation): NavigationPlace? = operation.ownedBy?.let { place(it, "services.${it.name}.methods.${operation.name}.name") }
+    fun placeOf(operation: Operation): NavigationPlace? = operation.ownedBy?.let { place(it, "${location(operation)}.name") }
+
+    private fun location(operation: Operation) = "services.${operation.service}.methods.${operation.name}"
+
+    /** The text that makes [command] go to [page] (spec:flows/navigation-map#nav-r17); null when there is no place for it. */
+    fun fix(command: Operation, page: String): NavigationFix? {
+        val file = command.ownedBy?.module?.file ?: return null
+        val edit = file.content?.let { OnSuccessEdit(it, command.ownedBy.zdl.model.getLocations(), location(command), command.ui).to(page) } ?: return null
+        return NavigationFix("Write @ui(onSuccess: \"$page\") in '${command.name}'", file.path, listOf(edit))
+    }
 
     private fun place(service: Service, location: String): NavigationPlace? {
         val at = service.zdl.model.getLocations()[location] as? IntArray ?: return null
