@@ -247,11 +247,11 @@ class MermaidReaderTest {
     }
 
     @Test
-    fun aDatumWithAQuestionMarkIsOptional() {
+    fun aDatumWithAQuestionMarkIsReadAsAnyOther() {
         listOf("cmd Shop.ship", "rmo Shop.getOrder").forEach { frame ->
             val fields = read("eventmodeling\ntf 01 $frame [[D]]\ndata D {\n  note?: String\n  \"to?\": Date[]\n  by ?: X\n  id: String\n  l?: [{ a?: B, c: D }]\n  what? ever: E\n}").model!!.blocks.single().fields!!
-            assertEquals(listOf("note true 3-7", "to true 4-6", "by true 3-5", "id false 3-5", "l true 3-4"), fields.map { "${it.name} ${it.isOptional} ${it.place.sourceRef.column}-${it.place.endColumn}" })
-            assertEquals(listOf("a" to true, "c" to false), fields.last().fields!!.map { it.name to it.isOptional })
+            assertEquals(listOf("note 3-7", "to 4-6", "by 3-5", "id 3-5", "l 3-4"), fields.map { "${it.name} ${it.place.sourceRef.column}-${it.place.endColumn}" })
+            assertEquals(listOf("a", "c"), fields.last().fields!!.map { it.name })
             assertEquals(listOf("String", "Date", "X", "String", null), fields.map { it.type })
         }
     }
@@ -263,7 +263,7 @@ class MermaidReaderTest {
             listOf("cmd Shop.placeOrder" to "PlaceOrder", "rmo Shop.OrderService.seeOrder" to "SeeOrder").forEach { (frame, name) ->
                 val text = "eventmodeling\ntf 01 ui Clerk.Orders\ntf 02 $frame $data$rest"
                 val column = 8 + frame.length + data.indexOf('{')
-                val message = "The data of a frame go in one line, or in a block apart: [[$name]] here and data $name { … } below."
+                val message = "The data of a frame go in one line, or in a block apart: [[$name]] here and data $name { â€¦ } below."
                 assertEquals(listOf("ERROR em.syntax 3:$column-${column + 1} $message"), findings(text).filter { "em.event-without" !in it }, text)
                 assertEquals(4, read(text).model!!.blocks.size)
             }

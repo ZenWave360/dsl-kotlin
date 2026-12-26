@@ -53,15 +53,13 @@ internal class EventModelChecks(private val model: EventModel, references: Map<S
                     error("em.input-type", "'${datum.name}' of command '${method.name}' is ${field.typeName}, not ${typeOf(datum)}.", datum.place)
             }
         }
-        declared.filter { datum -> datum.isOptional == true && taken.any { it.name == datum.name && it.required } }
-            .forEach { error("em.input-required", "Command '${method.name}' requires '${it.name}', which is optional here.", it.place) }
         val missing = taken.filter { field -> field.required && declared.none { it.name == field.name } }
         if (missing.isNotEmpty()) error("em.input-required", "Command '${method.name}' also requires ${missing.joinToString(", ") { it.name }}.", command.place)
     }
 
     private fun isOther(datum: EventModelField, type: String, isArray: Boolean) = datum.type != null && (datum.type != type || (datum.isList != null && datum.isList != isArray))
 
-    private fun typeOf(datum: EventModelField) = "${datum.type ?: "{ … }"}${if (datum.isList == true) "[]" else ""}"
+    private fun typeOf(datum: EventModelField) = "${datum.type ?: "{ â€¦ }"}${if (datum.isList == true) "[]" else ""}"
 
     /** spec:flows/event-modeling#em-r19. What is shown counts as in [SeenBefore]: also what is inside, and the id of an entity. */
     private fun checkOutput(view: View) {

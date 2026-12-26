@@ -83,9 +83,9 @@ enum class EventModelTriggerKind {
     EXTERNAL,
 }
 
-/** [fields] are those of the elements of a list, null when they are not written. They have none of their own (spec:flows/event-modeling#em-r19). */
+/** Whether it is required is said in the ZDL. [fields] are those of the elements of a list, null when they are not written. They have none of their own (spec:flows/event-modeling#em-r19). */
 data class EventModelField(
-    val name: String, val type: String?, val isList: Boolean?, val isOptional: Boolean?, val place: EventModelPlace, val fields: List<EventModelField>? = null,
+    val name: String, val type: String?, val isList: Boolean?, val place: EventModelPlace, val fields: List<EventModelField>? = null,
 )
 
 /**

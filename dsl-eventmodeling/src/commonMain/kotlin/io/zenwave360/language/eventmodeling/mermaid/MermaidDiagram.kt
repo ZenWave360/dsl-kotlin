@@ -225,7 +225,7 @@ internal class MermaidDiagram(val source: MermaidText) {
     private fun skipBraces(frame: Piece) {
         val name = frame.text.substringAfterLast('.').replaceFirstChar { it.uppercase() }
         val brace = tokens[next].start
-        problem("The data of a frame go in one line, or in a block apart: [[$name]] here and data $name { … } below.", Piece("{", brace, brace + 1))
+        problem("The data of a frame go in one line, or in a block apart: [[$name]] here and data $name { â€¦ } below.", Piece("{", brace, brace + 1))
         var depth = 0
         do {
             depth += tokens[next].text.let { text -> text.count { it == '{' } - text.count { it == '}' } }

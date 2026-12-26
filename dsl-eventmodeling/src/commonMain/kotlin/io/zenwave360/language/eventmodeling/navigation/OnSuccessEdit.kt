@@ -30,7 +30,7 @@ internal class OnSuccessEdit(private val text: String, private val locations: Ma
         return edit(place.first, place.first, written + if (margin.isBlank()) lineBreak + margin else " ")
     }
 
-    /** The value in [pair], `onSuccess: "…"`, with its own quotes. */
+    /** The value in [pair], `onSuccess: "â€¦"`, with its own quotes. */
     private fun replaced(pair: IntRange, page: String): NavigationEdit {
         var key = text.indexOf("onSuccess", pair.first) + "onSuccess".length
         while (text[key] == '"' || text[key] == '\'') key++

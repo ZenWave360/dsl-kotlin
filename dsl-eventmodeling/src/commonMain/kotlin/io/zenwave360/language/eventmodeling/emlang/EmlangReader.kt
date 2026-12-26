@@ -180,9 +180,10 @@ private class EmlangDocument(private val format: String, private val file: Strin
         val type = (value as? ScalarNode)?.takeIf { it.tag == Tag.STR }?.value?.trim()?.takeUnless { it.isEmpty() || it == "[]" }
         val element = (value as? SequenceNode)?.value?.singleOrNull() as? MappingNode
         val isList = if (element != null) true else type?.endsWith("[]")
+        // `name?`, as in TypeScript, says nothing here: the ZDL says what is required
         val name = key.value.removeSuffix("?")
         val place = place(key).let { it.copy(endColumn = it.endColumn - (key.value.length - name.length)) }
-        EventModelField(name, type?.removeSuffix("[]"), isList, name != key.value, place, element?.takeUnless { isInList }?.let { fields(it, isInList = true) })
+        EventModelField(name, type?.removeSuffix("[]"), isList, place, element?.takeUnless { isInList }?.let { fields(it, isInList = true) })
     }
 
     /** The order of a slice as flows (spec:flows/event-modeling#em-r5). */

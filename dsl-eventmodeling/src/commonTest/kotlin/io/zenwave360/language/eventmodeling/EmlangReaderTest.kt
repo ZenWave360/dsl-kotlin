@@ -228,11 +228,11 @@ class EmlangReaderTest {
     }
 
     @Test
-    fun aDatumWithAQuestionMarkIsOptional() {
+    fun aDatumWithAQuestionMarkIsReadAsAnyOther() {
         listOf("c: M/ship", "v: M/get").forEach { element ->
             val fields = model("slices:\n  A:\n    - $element\n      props:\n        note?: String\n        'to?': Date[]\n        id: String\n        l?: [{ a?: B, c: D }]\n").blocks.single().fields!!
-            assertEquals(listOf("note true 9-13", "to true 10-12", "id false 9-11", "l true 9-10"), fields.map { "${it.name} ${it.isOptional} ${it.place.sourceRef.column}-${it.place.endColumn}" })
-            assertEquals(listOf("a" to true, "c" to false), fields.last().fields!!.map { it.name to it.isOptional })
+            assertEquals(listOf("note 9-13", "to 10-12", "id 9-11", "l 9-10"), fields.map { "${it.name} ${it.place.sourceRef.column}-${it.place.endColumn}" })
+            assertEquals(listOf("a", "c"), fields.last().fields!!.map { it.name })
         }
     }
 

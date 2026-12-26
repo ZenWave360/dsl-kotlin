@@ -790,14 +790,6 @@ class NavigationMapTest {
     }
 
     @Test
-    fun anOptionalFieldIsNotRequiredNorMissing() {
-        val graph = graph("ui Client.A", "rmo Shop.getOrder { name?: String, lines: [{ sku: String, note?: String }] }", "cmd Shop.ship { id: String, planVersion?: Integer }", zdls = unknown)
-        assertEquals(listOf(true to MISSING, false to TYPED), graph.action("ship").input.map { it.field.required to it.origin })
-        assertEquals(listOf(false, true), graph.views.single().output.map { it.required })
-        assertEquals(listOf(true, false), graph.views.single().output.last().fields.map { it.required })
-    }
-
-    @Test
     fun theZdlGoesBeforeWhatTheModelWrites() {
         val graph = graph("ui Client.Orders", "rmo Shop.listOrders { nothing: String }", "cmd Shop.closeOrder { nothing: String }")
         assertEquals("listOrders LIST ZDL [customerRef:String, total:BigDecimal, status:OrderStatus]", graph.views.first().shown())

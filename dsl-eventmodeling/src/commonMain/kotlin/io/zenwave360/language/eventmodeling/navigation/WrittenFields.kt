@@ -18,14 +18,14 @@ internal class WrittenFields(all: List<List<EventModelField>>) {
         SeenBefore.Shown(ZdlShownData(all.map { it.name }.toSet(), emptySet(), complete = true), isWhole, looseIds = true)
     }
 
-    /** One that is not said to be optional is required. */
+    /** What is required is said in the ZDL: without it, all the fields count. */
     private fun field(field: EventModelField): NavigationField =
-        NavigationField(field.name, Names.title(field.name), field.type, field.isList == true, field.isOptional != true, emptyList(), null, field.fields.orEmpty().map(::field))
+        NavigationField(field.name, Names.title(field.name), field.type, field.isList == true, required = true, values = emptyList(), description = null, fields = field.fields.orEmpty().map(::field))
 
     /** Each name once, as the first place that says its type. */
     private fun joined(all: List<List<EventModelField>>): List<EventModelField> = all.flatten().groupBy { it.name }.values.map { same ->
         val said = same.firstOrNull { it.type != null || it.fields != null } ?: same.first()
         val inside = if (said.isList == true) same.mapNotNull { it.fields } else emptyList()
-        said.copy(isOptional = same.any { it.isOptional == true }, fields = if (inside.isEmpty()) null else joined(inside))
+        said.copy(fields = if (inside.isEmpty()) null else joined(inside))
     }
 }

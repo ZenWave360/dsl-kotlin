@@ -161,7 +161,7 @@ private class DiagramModel(private val format: String, private val file: String,
     private fun fieldsOf(data: Piece, isInList: Boolean = false): List<EventModelField> = DataFields(data).read().map { datum ->
         val isList = if (datum.element != null) true else datum.type?.endsWith("[]")
         val fields = datum.element?.takeUnless { isInList }?.let { fieldsOf(it, isInList = true) }
-        EventModelField(datum.name.text, datum.type?.removeSuffix("[]"), isList, datum.isOptional, place(datum.name), fields)
+        EventModelField(datum.name.text, datum.type?.removeSuffix("[]"), isList, place(datum.name), fields)
     }
 
     private fun place(piece: Piece): EventModelPlace {
@@ -188,10 +188,10 @@ private class DiagramModel(private val format: String, private val file: String,
     }
 }
 
-/** [type] when the value is the name of one, and [element] when it is a list with the fields of its elements, `[{ … }]`. */
-private class Datum(val name: Piece, val isOptional: Boolean, val type: String?, val element: Piece?)
+/** [type] when the value is the name of one, and [element] when it is a list with the fields of its elements, `[{ â€¦ }]`. */
+private class Datum(val name: Piece, val type: String?, val element: Piece?)
 
-/** The `name: Type`, or `name?: Type`, of the data of a frame, which are free text for Mermaid. What is not one is passed, and so is what is inside another. */
+/** The `name: Type` of the data of a frame, which are free text for Mermaid. A `name?`, as in TypeScript, is the same: the ZDL says what is required. What is not one is passed, and so is what is inside another. */
 private class DataFields(data: Piece) {
     private val text = data.text
     private val offset = data.start
@@ -207,10 +207,10 @@ private class DataFields(data: Piece) {
             at = text.pass(at, ::isBlank)
             if (name != null && at < end && text[at] == '?') at = text.pass(at + 1, ::isBlank)
             if (name != null && at < end && text[at] == ':') {
-                val colon = at++
+                at++
                 val element = element()
                 val value = value().trim()
-                fields += Datum(name, '?' in text.substring(name.end - offset, colon), value.takeIf { element == null && TYPE.matches(it) }, element)
+                fields += Datum(name, value.takeIf { element == null && TYPE.matches(it) }, element)
             } else value()
         }
         return fields
@@ -226,7 +226,7 @@ private class DataFields(data: Piece) {
         return Piece(text.substring(start, close), offset + start, offset + close)
     }
 
-    /** The `{ … }` of a list that has nothing else, or null and nothing is read. */
+    /** The `{ â€¦ }` of a list that has nothing else, or null and nothing is read. */
     private fun element(): Piece? {
         val start = at
         at = text.pass(at, ::isBlank)
