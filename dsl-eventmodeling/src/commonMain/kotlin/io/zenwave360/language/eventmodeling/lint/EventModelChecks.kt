@@ -5,6 +5,7 @@ import io.zenwave360.language.eventmodeling.model.EventModelBlock
 import io.zenwave360.language.eventmodeling.model.EventModelBlock.Command
 import io.zenwave360.language.eventmodeling.model.EventModelBlock.Event
 import io.zenwave360.language.eventmodeling.model.EventModelBlock.View
+import io.zenwave360.language.eventmodeling.model.EventModelField
 import io.zenwave360.language.eventmodeling.model.EventModelFinding
 import io.zenwave360.language.eventmodeling.model.EventModelGraph
 import io.zenwave360.language.eventmodeling.model.EventModelPattern
@@ -16,7 +17,7 @@ import io.zenwave360.language.zfl.semantic.Severity
  * Checks an event model of any format against the ZDLs and the ZFLs that the host has (spec:flows/event-modeling#em-r7). It follows
  * the flows between the blocks: the order of the blocks in a slice means nothing here.
  */
-internal class EventModelChecks(private val model: EventModel, references: Map<String, ZdlReference>, zdls: List<ZdlFile>, zfls: List<ZflFile>) {
+internal class EventModelChecks(private val model: EventModel, references: Map<String, ZdlReference>, private val zdls: List<ZdlFile>, zfls: List<ZflFile>) {
     private val graph = EventModelGraph(model)
     private val modules = Modules(model.file, zdls)
     private val reactions = Reactions(modules, zfls)
@@ -29,7 +30,10 @@ internal class EventModelChecks(private val model: EventModel, references: Map<S
         model.timelines.flatMap { it.entries }.filter { it.slice == null }.forEach { error("em.slice-missing", "There is no slice '${it.name}'.", it.place) }
         val commands = model.blocks.filterIsInstance<Command>()
         commands.forEach(::checkInput)
-        model.blocks.filterIsInstance<View>().forEach(::checkView)
+        model.blocks.filterIsInstance<View>().forEach {
+            checkView(it)
+            checkOutput(it)
+        }
         commands.forEach(::checkEmitted)
         checkChains(commands)
         checkShown()
@@ -45,12 +49,40 @@ internal class EventModelChecks(private val model: EventModel, references: Map<S
             val field = taken.firstOrNull { it.name == datum.name }
             when {
                 field == null -> error("em.input-unknown", "Command '${method.name}' does not take '${datum.name}'.", datum.place)
-                field.type != null && datum.type != null && (datum.type != field.type || (datum.isList != null && datum.isList != field.isArray)) ->
-                    error("em.input-type", "'${datum.name}' of command '${method.name}' is ${field.typeName}, not ${datum.type}${if (datum.isList == true) "[]" else ""}.", datum.place)
+                field.type != null && isOther(datum, field.type!!, field.isArray) ->
+                    error("em.input-type", "'${datum.name}' of command '${method.name}' is ${field.typeName}, not ${typeOf(datum)}.", datum.place)
             }
         }
         val missing = taken.filter { field -> field.required && declared.none { it.name == field.name } }
         if (missing.isNotEmpty()) error("em.input-required", "Command '${method.name}' also requires ${missing.joinToString(", ") { it.name }}.", command.place)
+    }
+
+    private fun isOther(datum: EventModelField, type: String, isArray: Boolean) = datum.type != null && (datum.type != type || (datum.isList != null && datum.isList != isArray))
+
+    private fun typeOf(datum: EventModelField) = "${datum.type ?: "{ … }"}${if (datum.isList == true) "[]" else ""}"
+
+    /** spec:flows/event-modeling#em-r19. What is shown counts as in [SeenBefore]: also what is inside, and the id of an entity. */
+    private fun checkOutput(view: View) {
+        val method = methods[view.id]?.zdl ?: return
+        val zdl = methods.getValue(view.id).ref.module.zdl ?: return
+        val shown = method.shown.takeIf { it.complete } ?: return
+        fun check(data: List<EventModelField>, type: String?) {
+            val fields = type?.let(zdl::fieldsOf).orEmpty()
+            data.forEach { datum ->
+                val field = fields.firstOrNull { it.name == datum.name }?.definition
+                val itsType = field?.get("type") as? String
+                val isArray = field?.get("isArray") == true
+                when {
+                    // the ZDL gives no name to a list that it returns
+                    field == null && datum.isList == true && method.definition["returnTypeIsArray"] == true && (datum.type == type || datum.type == null) -> check(datum.fields.orEmpty(), type)
+                    field == null && !shown.shows(datum.name) -> warning("em.output-unknown", "View '${method.name}' does not return '${datum.name}'.", datum.place)
+                    itsType != null && (isOther(datum, itsType, isArray) || (datum.fields != null && !isArray)) ->
+                        warning("em.output-type", "'${datum.name}' of view '${method.name}' is $itsType${if (isArray) "[]" else ""}, not ${typeOf(datum)}.", datum.place)
+                    else -> check(datum.fields.orEmpty(), itsType)
+                }
+            }
+        }
+        check(view.fields.orEmpty(), method.returnType)
     }
 
     private fun checkView(view: View) {
@@ -122,7 +154,9 @@ internal class EventModelChecks(private val model: EventModel, references: Map<S
         }
     }
 
-    private fun error(ruleId: String, message: String, place: EventModelPlace) = add(ruleId, Severity.ERROR, message, place)
+    /** A model comes before its ZDLs, so while there are none it is not wrong (spec:flows/event-modeling#em-r6). */
+    private fun error(ruleId: String, message: String, place: EventModelPlace) =
+        add(ruleId, if (ruleId == "em.module-missing" && zdls.isEmpty()) Severity.INFO else Severity.ERROR, message, place)
 
     private fun warning(ruleId: String, message: String, place: EventModelPlace) = add(ruleId, Severity.WARNING, message, place)
 

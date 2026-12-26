@@ -193,4 +193,30 @@ class EventModelChecksTest {
         assertEquals(listOf("em.input-required"), errors("$ship{ orderId: String }", zdls = zdls).map { it.ruleId })
         assertEquals(emptyList(), slice("v: Shop/OrderService.listShipments", "t: Clerk/Orders", "c: Shop/OrderService.shipOrder", zdls = zdls))
     }
+
+    /** spec:flows/event-modeling#em-r19 */
+    @Test
+    fun aViewShowsWhatItsQueryReturns() {
+        fun found(view: String, props: String) = slice("v: Shop/$view\n      props: $props").map { "${it.severity} ${it.ruleId} ${it.sourceRef.column}-${it.endColumn} ${it.message}" }
+        assertEquals(emptyList(), found("OrderService.listOrders", "{ total: BigDecimal, id: UUID, orderId: String, sku: String, lines: [{ sku: String }] }"))
+        assertEquals(emptyList(), found("OrderService.listOrders", "{ orders: [{ total: BigDecimal, lines: 'OrderLine[]' }] }"))
+        assertEquals(emptyList(), found("listOrders", "{ orders: 'Order[]' }"))
+        assertEquals(listOf("WARNING em.output-unknown 16-21 View 'listOrders' does not return 'owner'."), found("listOrders", "{ owner: String }"))
+        assertEquals(listOf("WARNING em.output-unknown 27-32 View 'listOrders' does not return 'owner'."), found("listOrders", "{ orders: [{ owner: String }] }"))
+        assertEquals(listOf("WARNING em.output-type 16-21 'total' of view 'listOrders' is BigDecimal, not Integer."), found("listOrders", "{ total: Integer }"))
+        assertEquals(listOf("WARNING em.output-type 16-21 'lines' of view 'listOrders' is OrderLine[], not OrderLine."), found("listOrders", "{ lines: OrderLine }"))
+        assertEquals(listOf("WARNING em.output-type 16-21 'total' of view 'listOrders' is BigDecimal, not { … }[]."), found("listOrders", "{ total: [{ a: B }] }"))
+        assertEquals(listOf("WARNING em.output-unknown 26-27 View 'listOrders' does not return 'a'."), found("listOrders", "{ lines: [{ a: B }] }"))
+        assertEquals(emptyList(), found("searchAnywhere", "{ anything: String }"))
+        // the array has no name in a view of one only
+        assertEquals(listOf("em.view-changes-state", "em.output-unknown"), slice("v: Shop/seeOrder\n      props: { orders: [{ total: BigDecimal }] }").map { it.ruleId })
+    }
+
+    /** spec:flows/event-modeling#em-r6 */
+    @Test
+    fun aModelBeforeItsZdlsIsNotWrong() {
+        val command = "c: Shop/OrderService.placeOrder"
+        assertEquals(listOf("INFO em.module-missing"), slice(command, zdls = emptyList()).map { "${it.severity} ${it.ruleId}" })
+        assertEquals(listOf("ERROR em.module-missing"), slice(command, zdls = Fixture.zdls.drop(1)).map { "${it.severity} ${it.ruleId}" })
+    }
 }
