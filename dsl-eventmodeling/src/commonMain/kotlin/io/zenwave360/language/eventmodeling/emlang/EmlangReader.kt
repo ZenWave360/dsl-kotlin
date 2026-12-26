@@ -78,9 +78,15 @@ private class EmlangDocument(private val format: String, private val file: Strin
         val slices = mutableListOf<EventModelSlice>()
         val timelines = mutableListOf<Pair<List<EventModelSlice>, MappingNode>>()
         roots.forEach(::checkRoot)
-        roots.filterIsInstance<MappingNode>().forEach { root ->
+        val documents = roots.filterIsInstance<MappingNode>().map { root ->
             root.child("imports")?.let { (key, value) -> if (!value.isNull()) error("em.imports-unsupported", "'imports' is not supported yet: put the slices in this file.", place(key)) }
-            val own = root.section("slices").map { (key, value) -> blocks(key, value).let { EventModelSlice(key.value, it, flows(it), place(key)) } }
+            root to root.section("slices").map { (key, value) -> blocks(key, value).let { EventModelSlice(key.value, it, flows(it), place(key)) } }
+        }
+        // without the module of anything there is nothing to look for in a ZDL (spec:flows/event-modeling#em-r17)
+        val isSketch = documents.none { (_, own) -> own.any { slice -> slice.blocks.any(::hasModule) } }
+        if (isSketch) findings.removeAll { it.ruleId == "em.name" }
+        documents.forEach { (root, read) ->
+            val own = read.map { it.copy(isSketch = isSketch) }
             slices += own
             root.child("timelines")?.let { (key, value) -> mapping(key, value)?.let { timelines += own to it } }
         }
@@ -133,12 +139,12 @@ private class EmlangDocument(private val format: String, private val file: Strin
         val id = "${++lastId}"
         return when (kind) {
             Kind.COMMAND -> {
-                refer(id, lane, name, "A command is written Module/Service.command, not '$written'.", place)
+                refer(id, lane, name, "A command is written Module/command or Module/Service.command, not '$written'.", place)
                 EventModelBlock.Command(id, name, lane, props(node as MappingNode), place)
             }
             Kind.VIEW -> {
-                refer(id, lane, name, "A view is written Module/Service.query, not '$written'.", place)
-                EventModelBlock.View(id, name, lane, null, place)
+                refer(id, lane, name, "A view is written Module/query or Module/Service.query, not '$written'.", place)
+                EventModelBlock.View(id, name, lane, props(node as MappingNode), place)
             }
             Kind.EVENT -> {
                 if (lane == null || name.isEmpty()) error("em.name", "An event is written Module/Event, not '$written'.", place)
@@ -149,20 +155,33 @@ private class EmlangDocument(private val format: String, private val file: Strin
         }
     }
 
+    private fun hasModule(block: EventModelBlock): Boolean = when (block) {
+        is EventModelBlock.Trigger -> false
+        is EventModelBlock.Command -> block.context != null
+        is EventModelBlock.Event -> block.context != null
+        is EventModelBlock.View -> block.context != null
+    }
+
     /** The method that a command or a view is, or [problem]. */
     private fun refer(id: String, module: String?, name: String, problem: String, place: EventModelPlace) {
         val service = name.substringBeforeLast('.', "").trim()
         val method = name.substringAfterLast('.').trim()
-        if (module == null || service.isEmpty() || method.isEmpty()) error("em.name", problem, place)
-        else references[id] = ZdlReference(module, service, method)
+        if (module == null || (service.isEmpty() && '.' in name) || method.isEmpty()) error("em.name", problem, place)
+        else references[id] = ZdlReference(module, service.ifEmpty { null }, method)
     }
 
-    /** `props` are the input data of a command by our own convention: Emlang gives them no meaning, so any other shape is not an error. */
-    private fun props(element: MappingNode): List<EventModelField>? =
-        (element.child("props")?.second as? MappingNode)?.entries()?.map { (key, value) ->
-            val type = (value as? ScalarNode)?.takeIf { it.tag == Tag.STR }?.value?.trim()?.takeUnless { it.isEmpty() || it == "[]" }
-            EventModelField(key.value, type?.removeSuffix("[]"), type?.endsWith("[]"), null, place(key))
-        }
+    /**
+     * `props` are the input data of a command, and what a view shows, by our own convention: Emlang gives them no meaning, so any other
+     * shape is not an error.
+     */
+    private fun props(element: MappingNode): List<EventModelField>? = (element.child("props")?.second as? MappingNode)?.let { fields(it, isInList = false) }
+
+    private fun fields(node: MappingNode, isInList: Boolean): List<EventModelField> = node.entries().map { (key, value) ->
+        val type = (value as? ScalarNode)?.takeIf { it.tag == Tag.STR }?.value?.trim()?.takeUnless { it.isEmpty() || it == "[]" }
+        val element = (value as? SequenceNode)?.value?.singleOrNull() as? MappingNode
+        val isList = if (element != null) true else type?.endsWith("[]")
+        EventModelField(key.value, type?.removeSuffix("[]"), isList, null, place(key), element?.takeUnless { isInList }?.let { fields(it, isInList = true) })
+    }
 
     /** The order of a slice as flows (spec:flows/event-modeling#em-r5). */
     private fun flows(blocks: List<EventModelBlock>): List<EventModelFlow> = blocks.flatMapIndexed { index, block ->

@@ -2,6 +2,7 @@ package io.zenwave360.language.eventmodeling.markdown
 
 import io.zenwave360.language.eventmodeling.model.EventModel
 import io.zenwave360.language.eventmodeling.model.EventModelBlock
+import io.zenwave360.language.eventmodeling.model.EventModelField
 import io.zenwave360.language.eventmodeling.model.EventModelFinding
 import io.zenwave360.language.eventmodeling.model.EventModelPlace
 import io.zenwave360.language.eventmodeling.model.EventModelReader
@@ -65,8 +66,10 @@ private class Part(private val prefix: String, private val fence: MarkdownFence)
         task = fence.heading,
     )
 
+    private fun field(field: EventModelField): EventModelField = field.copy(place = place(field.place), fields = field.fields?.map(::field))
+
     private fun block(block: EventModelBlock): EventModelBlock {
-        val fields = block.fields?.map { it.copy(place = place(it.place)) }
+        val fields = block.fields?.map(::field)
         return when (block) {
             is EventModelBlock.Trigger -> block.copy(id = id(block.id), fields = fields, place = place(block.place))
             is EventModelBlock.Command -> block.copy(id = id(block.id), fields = fields, place = place(block.place))

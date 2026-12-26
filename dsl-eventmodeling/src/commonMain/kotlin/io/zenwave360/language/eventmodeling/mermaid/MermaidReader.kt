@@ -158,8 +158,10 @@ private class DiagramModel(private val format: String, private val file: String,
         else if (!isSketch) error("em.name", problem, place)
     }
 
-    private fun fieldsOf(data: Piece): List<EventModelField> = DataFields(data).read().map { (name, type) ->
-        EventModelField(name.text, type?.removeSuffix("[]"), type?.endsWith("[]"), null, place(name))
+    private fun fieldsOf(data: Piece, isInList: Boolean = false): List<EventModelField> = DataFields(data).read().map { datum ->
+        val isList = if (datum.element != null) true else datum.type?.endsWith("[]")
+        val fields = datum.element?.takeUnless { isInList }?.let { fieldsOf(it, isInList = true) }
+        EventModelField(datum.name.text, datum.type?.removeSuffix("[]"), isList, null, place(datum.name), fields)
     }
 
     private fun place(piece: Piece): EventModelPlace {
@@ -186,6 +188,9 @@ private class DiagramModel(private val format: String, private val file: String,
     }
 }
 
+/** [type] when the value is the name of one, and [element] when it is a list with the fields of its elements, `[{ … }]`. */
+private class Datum(val name: Piece, val type: String?, val element: Piece?)
+
 /** The `name: Type` of the data of a frame, which are free text for Mermaid. What is not one is passed, and so is what is inside another. */
 private class DataFields(data: Piece) {
     private val text = data.text
@@ -193,9 +198,8 @@ private class DataFields(data: Piece) {
     private val end = text.length - 1
     private var at = 1
 
-    /** Each name, and its type when the value is the name of one. */
-    fun read(): List<Pair<Piece, String?>> {
-        val fields = mutableListOf<Pair<Piece, String?>>()
+    fun read(): List<Datum> {
+        val fields = mutableListOf<Datum>()
         while (at < end) {
             at = text.pass(at) { isSpace(it) || it == ',' }
             if (at >= end) break
@@ -203,7 +207,9 @@ private class DataFields(data: Piece) {
             at = text.pass(at, ::isBlank)
             if (name != null && at < end && text[at] == ':') {
                 at++
-                fields += name to value().trim().takeIf(TYPE::matches)
+                val element = element()
+                val value = value().trim()
+                fields += Datum(name, value.takeIf { element == null && TYPE.matches(it) }, element)
             } else value()
         }
         return fields
@@ -218,8 +224,29 @@ private class DataFields(data: Piece) {
         return Piece(text.substring(start, close), offset + start, offset + close)
     }
 
-    /** Up to the comma or the end of the line that ends it, without its comments. */
-    private fun value(): String {
+    /** The `{ … }` of a list that has nothing else, or null and nothing is read. */
+    private fun element(): Piece? {
+        val start = at
+        at = text.pass(at, ::isBlank)
+        if (text[at] == '[') {
+            at = text.pass(at + 1, ::isSpace)
+            val open = at
+            if (at < end && text[at] == '{') {
+                value(isOneBracket = true)
+                val element = Piece(text.substring(open, at), offset + open, offset + at)
+                at = text.pass(at, ::isSpace)
+                if (at < end && text[at] == ']' && element.text.endsWith('}')) {
+                    at++
+                    return element
+                }
+            }
+        }
+        at = start
+        return null
+    }
+
+    /** Up to the comma or the end of the line that ends it, or only the bracket that starts here, without its comments. */
+    private fun value(isOneBracket: Boolean = false): String {
         val value = StringBuilder()
         var depth = 0
         var quote: Char? = null
@@ -239,6 +266,7 @@ private class DataFields(data: Piece) {
             }
             value.append(c)
             at++
+            if (isOneBracket && depth == 0) break
         }
         return value.toString()
     }

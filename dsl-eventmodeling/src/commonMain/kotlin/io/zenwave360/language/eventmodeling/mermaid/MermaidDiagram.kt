@@ -170,7 +170,7 @@ internal class MermaidDiagram(val source: MermaidText) {
                 next++
                 name("the name of the data").also { take(CLOSE, "']]'") }
             } else null
-            val inline = if (peek()?.kind == TICK || peek()?.kind == INLINE_DATA) data(INLINE_DATA) else null
+            val inline = if (peek()?.kind == TICK || peek()?.kind == INLINE_DATA || isBrace(peek())) data(INLINE_DATA, name) else null
             if (number.text !in numbers) numbers[number.text] = found.size
             found += Frame(number.text, isReset, kind, name, sources, dataName, inline)
         } catch (e: Unexpected) {
@@ -204,14 +204,34 @@ internal class MermaidDiagram(val source: MermaidText) {
         } while (peek()?.text in FrameKind.byWord)
     }
 
-    private fun data(kind: TokenKind): Piece? {
+    /** The data that go here, of the frame called [of] when they are not of a block. */
+    private fun data(kind: TokenKind, of: Piece? = null): Piece? {
         if (peek()?.kind == TICK) {
             next++
             if (peek()?.text !in DATA_TYPES) unexpected("one of ${DATA_TYPES.joinToString(", ")}")
             next++
             take(TICK, "'`'")
         }
+        if (of != null && peek()?.kind != kind && isBrace(peek())) {
+            skipBraces(of)
+            return null
+        }
         return take(kind, if (kind == INLINE_DATA) "'{ â€¦ }' in one line" else "'{', and '}' in a line of its own").piece()
+    }
+
+    private fun isBrace(token: Token?): Boolean = token?.text?.startsWith("{") == true
+
+    /** The data of a frame in several lines, which Mermaid does not draw: they are one error, and the frame is read without them. */
+    private fun skipBraces(frame: Piece) {
+        val name = frame.text.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+        val brace = tokens[next].start
+        problem("The data of a frame go in one line, or in a block apart: [[$name]] here and data $name { … } below.", Piece("{", brace, brace + 1))
+        var depth = 0
+        do {
+            depth += tokens[next].text.let { text -> text.count { it == '{' } - text.count { it == '}' } }
+            next++
+            // a field may have the name of a title, and no other statement starts among them
+        } while (next < tokens.size && depth > 0 && (tokens[next].kind == TITLE || !isStatement(next)))
     }
 
     private fun name(what: String): Piece {

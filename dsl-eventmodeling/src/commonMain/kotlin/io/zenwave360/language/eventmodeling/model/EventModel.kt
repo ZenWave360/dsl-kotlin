@@ -83,7 +83,10 @@ enum class EventModelTriggerKind {
     EXTERNAL,
 }
 
-data class EventModelField(val name: String, val type: String?, val isList: Boolean?, val isOptional: Boolean?, val place: EventModelPlace)
+/** [fields] are those of the elements of a list, null when they are not written. They have none of their own (spec:flows/event-modeling#em-r19). */
+data class EventModelField(
+    val name: String, val type: String?, val isList: Boolean?, val isOptional: Boolean?, val place: EventModelPlace, val fields: List<EventModelField>? = null,
+)
 
 /**
  * From one block to another, by their ids. [statedAt] is where the text says it, null when the reader infers it. It

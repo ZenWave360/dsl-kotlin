@@ -10,6 +10,16 @@ import kotlin.test.assertTrue
 /** spec:flows/event-modeling#em-r18 */
 class MarkdownReaderTest {
 
+    @Test
+    fun theFieldsAndTheErrorsInsideThemHaveThePlacesOfTheFile() {
+        val text = "# T\n\n- x\n\n  ```mermaid\n  eventmodeling\n  tf 01 rmo Shop.list { all: [{ sku: String }] }\n  tf 02 cmd Shop.placeOrder {\n    sku: String\n  }\n  tf 03 evt Shop.OrderPlaced\n  ```\n"
+        val reading = EventModeling().read("a.md", text)
+        assertEquals(listOf("ERROR em.syntax mermaid a.md:8:29-30"), reading.findings.map { it.at })
+        val (list, place, placed) = reading.model!!.blocks
+        assertEquals(listOf(7, 25, 7, 33), list.fields!!.single().let { listOf(it) + it.fields!! }.flatMap { listOf(it.place.sourceRef.line, it.place.sourceRef.column) })
+        assertEquals(listOf(null, 11), listOf(place.fields, placed.place.sourceRef.line))
+    }
+
     private fun read(text: String): EventModelReading = EventModeling().read("a.md", text)
 
     /** The name of each event model's command and where it is. */
