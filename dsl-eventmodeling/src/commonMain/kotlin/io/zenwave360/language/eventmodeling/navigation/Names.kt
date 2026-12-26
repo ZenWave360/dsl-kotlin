@@ -25,6 +25,8 @@ internal object Names {
 
     fun isQuery(name: String): Boolean = words(name).let { it.size > 1 && it.first().lowercase() in QUERY_VERBS }
 
+    fun isList(name: String): Boolean = words(name).firstOrNull()?.lowercase() == "list"
+
     /** `My bookings`, of `listMyBookings`. */
     fun titleOfQuery(name: String): String = words(name).let { words -> title(if (isQuery(name)) words.drop(1).joinToString(" ") else name) }
 }

@@ -16,14 +16,14 @@ import kotlinx.serialization.json.put
  *
  * ```
  * place    { file, line, column, endColumn }
- * field    { name, title, type?, isList, required, values: [string], description? }
+ * field    { name, title, type?, isList, required, values: [string], description?, fields: [field] }
  * graph    { screens, actions, views, edges, unused, findings, files }
  * screens  [{ id, actor?, actorTitle?, title, origin: "model" | "unnamed" | "zdl", isEntry, views: [id], actions: [id], journeys: [string], sources: [place] }]
- * actions  [{ id, screen: id, module?, service?, name, title, description?, isInZdl, states: [string],
+ * actions  [{ id, screen: id, module?, service?, name, title, description?, isInZdl, fieldsFrom?: "zdl" | "model", states: [string],
  *             input: [field & { origin?: "shown" | "typed" | "missing" }],
  *             results: [{ kind: "event" | "error", name, title, description?, to?: id, staysOnForm, page? }],
  *             journeys: [string], sources: [place], zdl?: place }]
- * views    [{ id, module?, service?, name, title, description?, kind?: "list" | "detail", type?, input: [field], output: [field], sources: [place], zdl?: place }]
+ * views    [{ id, module?, service?, name, title, description?, kind?: "list" | "detail", fieldsFrom?: "zdl" | "model", type?, input: [field], output: [field], sources: [place], zdl?: place }]
  * edges    [{ from: id, to: id, kind: "action" | "success" | "failure" | "open" | "next", names: [string] }]
  * unused   [{ id, module, service, description?, operations: [{ name, title, description?, isQuery }], zdl?: place }]
  * findings [{ ruleId, severity: "error" | "warning" | "info", message, screen?: id, action?: id, unused?: id, file, line, column, endColumn }]
@@ -58,6 +58,7 @@ private fun json(graph: NavigationGraph): JsonObject = buildJsonObject {
         put("title", it.title)
         put("description", it.description)
         put("isInZdl", it.isInZdl)
+        put("fieldsFrom", it.fieldsFrom?.let(::name))
         strings("states", it.states)
         list("input", it.input) { datum ->
             field(datum.field)
@@ -84,6 +85,7 @@ private fun json(graph: NavigationGraph): JsonObject = buildJsonObject {
         put("title", it.title)
         put("description", it.description)
         put("kind", it.kind?.let(::name))
+        put("fieldsFrom", it.fieldsFrom?.let(::name))
         put("type", it.type)
         list("input", it.input) { field -> field(field) }
         list("output", it.output) { field -> field(field) }
@@ -134,6 +136,7 @@ private fun JsonObjectBuilder.field(field: NavigationField) {
     put("required", field.required)
     strings("values", field.values)
     put("description", field.description)
+    list("fields", field.fields) { field(it) }
 }
 
 private fun JsonObjectBuilder.place(place: NavigationPlace) {

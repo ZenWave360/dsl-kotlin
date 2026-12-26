@@ -7,10 +7,10 @@ import io.zenwave360.language.eventmodeling.lint.ModuleMatch
 import io.zenwave360.language.eventmodeling.lint.Modules
 import io.zenwave360.language.eventmodeling.lint.Paths
 import io.zenwave360.language.eventmodeling.lint.Reactions
+import io.zenwave360.language.eventmodeling.lint.SeenBefore
 import io.zenwave360.language.eventmodeling.model.EventModelBlock
 import io.zenwave360.language.zdl.ZdlLookup
 import io.zenwave360.language.zdl.ZdlMethod
-import io.zenwave360.language.zdl.ZdlShownData
 
 /** A service of a ZDL. */
 internal class Service(val module: Module, val zdl: ZdlLookup, val name: String) {
@@ -39,7 +39,7 @@ internal class Operation(val module: String?, val name: String, val method: ZdlM
     val service: String? get() = ownedBy?.name
     val id: String = listOfNotNull(module, service, name).joinToString(".")
     val description: String? get() = text(method?.definition?.get("javadoc"))
-    val shown: ZdlShownData? by lazy { method?.shown?.takeIf { it.complete } }
+    val shown: SeenBefore.Shown? by lazy { method?.shown?.takeIf { it.complete }?.let(SeenBefore::Shown) }
 
     val isList: Boolean get() = method?.definition?.get("returnTypeIsArray") == true
     val takesId: Boolean get() = method != null && (method.definition["paramId"] != null || method.definition["naturalId"] == true)
@@ -114,13 +114,16 @@ internal class NavigationZdls(private val modules: Modules, models: List<Navigat
     /** False when neither [command] nor anything after it emits [event]. */
     fun mayLeadTo(command: CommandRef?, event: EventRef?): Boolean = command == null || event == null || reactions.leadsTo(command, event) != false
 
-    /** The query of the detail of a list (spec:flows/navigation-map#nav-r5). */
-    fun detailOf(list: Operation): Operation? {
-        val service = list.ownedBy?.takeIf { it.hasUi && list.isList } ?: return null
-        return service.methods.map { operation(service, it) }
-            .filter { it.takesId && !it.isList && it.isQuery && (it.isGet || Names.isQuery(it.name)) && it.method?.returnType == list.method?.returnType }
-            .minWithOrNull(compareBy({ !it.isGet }, { it.method?.definition?.get("parameter") != null }))
+    /** The queries of the details of a list, or of the lists inside what [view] returns (spec:flows/navigation-map#nav-r5, nav-r16). */
+    fun detailsOf(view: Operation): List<Operation> {
+        val service = view.ownedBy?.takeIf { it.hasUi } ?: return emptyList()
+        val types = if (view.isList) listOf(view.method?.returnType) else outputOf(view).filter { it.isList }.map { it.type }
+        return types.filterNotNull().distinct().mapNotNull { type -> detailOf(service, type) }
     }
+
+    private fun detailOf(service: Service, type: String): Operation? = service.methods.map { operation(service, it) }
+        .filter { it.takesId && !it.isList && it.isQuery && (it.isGet || Names.isQuery(it.name)) && it.method?.returnType == type }
+        .minWithOrNull(compareBy({ !it.isGet }, { it.method?.definition?.get("parameter") != null }))
 
     fun placeOf(operation: Operation): NavigationPlace? = operation.ownedBy?.let { place(it, "services.${it.name}.methods.${operation.name}.name") }
 
@@ -138,14 +141,18 @@ internal class NavigationZdls(private val modules: Modules, models: List<Navigat
 
     fun outputOf(operation: Operation): List<NavigationField> {
         val zdl = operation.ownedBy?.zdl ?: return emptyList()
-        return operation.method?.returnType?.let(zdl::fieldsOf).orEmpty().map { (name, definition) ->
-            field(zdl, name, definition["type"] as? String, definition["isArray"] == true, (definition["validations"] as? Map<*, *>)?.containsKey("required") == true, definition)
-        }
+        return operation.method?.returnType?.let { fieldsOf(zdl, it) }.orEmpty()
     }
 
-    private fun field(zdl: ZdlLookup, name: String, type: String?, isList: Boolean, required: Boolean, definition: Map<*, *>?): NavigationField {
+    private fun fieldsOf(zdl: ZdlLookup, type: String, isInList: Boolean = false): List<NavigationField> = zdl.fieldsOf(type).map { (name, definition) ->
+        val isRequired = (definition["validations"] as? Map<*, *>)?.containsKey("required") == true
+        field(zdl, name, definition["type"] as? String, definition["isArray"] == true, isRequired, definition, isInList)
+    }
+
+    private fun field(zdl: ZdlLookup, name: String, type: String?, isList: Boolean, required: Boolean, definition: Map<*, *>?, isInList: Boolean = false): NavigationField {
+        val columns = if (isList && !isInList && type != null) fieldsOf(zdl, type, isInList = true) else emptyList()
         val values = ((zdl.model.getEnums()[type] as? Map<*, *>)?.get("values") as? Map<*, *>).orEmpty().keys.map { it.toString() }
-        return NavigationField(name, Names.title(name), type, isList, required, values, text(definition?.get("javadoc")))
+        return NavigationField(name, Names.title(name), type, isList, required, values, text(definition?.get("javadoc")), columns)
     }
 
     /** Whether nobody can know [field] by heart (spec:flows/navigation-map#nav-r7). What is chosen among a few is not so, whatever its name. */

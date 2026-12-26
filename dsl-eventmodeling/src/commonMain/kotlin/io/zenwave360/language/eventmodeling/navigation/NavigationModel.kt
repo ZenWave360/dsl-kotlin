@@ -42,21 +42,24 @@ internal class Stretch(val model: NavigationModel, val journey: Journey, val blo
     fun endsIn(event: Event): Boolean = event in blocks.takeLastWhile { it is Event }
 }
 
-/** An event model of the folder without its sketches nor what has no name yet, its blocks in the ZDLs, and its journeys. */
-internal class NavigationModel(source: EventModel, val references: Map<String, ZdlReference>, modules: Modules) {
+/**
+ * An event model of the folder without what has no name yet, its blocks in the ZDLs, and its journeys. Its sketches are there only
+ * [withSketches].
+ */
+internal class NavigationModel(source: EventModel, val references: Map<String, ZdlReference>, modules: Modules, withSketches: Boolean = false) {
     private val model = source.copy(
-        slices = source.slices.filterNot { it.isSketch }.map(::named),
+        slices = source.slices.filter { withSketches || !it.isSketch }.map(::named),
         timelines = source.timelines.map { timeline ->
-            timeline.copy(entries = timeline.entries.filterNot { it.slice?.isSketch == true }.map { it.copy(slice = it.slice?.let(::named)) })
+            timeline.copy(entries = timeline.entries.filter { withSketches || it.slice?.isSketch != true }.map { it.copy(slice = it.slice?.let(::named)) })
         },
     )
     private val graph = EventModelGraph(model)
     val blocks = ZdlBlocks(model, references, modules)
     val file: String get() = model.file
 
-    /** What a person has seen before each command, by its id: one for each timeline where it is. */
-    val seenBefore: Map<String, List<SeenBefore.Data>> = buildMap<String, MutableList<SeenBefore.Data>> {
-        SeenBefore(model, graph, blocks).forEachAsked { command, seen -> getOrPut(command.id) { mutableListOf() } += seen }
+    /** What a person has seen before each command, by its id: one for each timeline where it is. [written] is as in [SeenBefore]. */
+    fun seenBefore(written: (View) -> SeenBefore.Shown?): Map<String, List<SeenBefore.Data>> = buildMap<String, MutableList<SeenBefore.Data>> {
+        SeenBefore(model, graph, blocks, written).forEachAsked { command, seen -> getOrPut(command.id) { mutableListOf() } += seen }
     }
 
     /**

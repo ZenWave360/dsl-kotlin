@@ -8,8 +8,6 @@ import io.zenwave360.language.eventmodeling.model.EventModelBlock.Event
 import io.zenwave360.language.eventmodeling.model.EventModelBlock.Trigger
 import io.zenwave360.language.eventmodeling.model.EventModelBlock.View
 import io.zenwave360.language.eventmodeling.model.EventModelPlace
-import io.zenwave360.language.zdl.ZdlInputField
-import io.zenwave360.language.zdl.ZdlMethod
 import io.zenwave360.language.zfl.semantic.Severity
 
 /** Joins the event models of a folder in one map. It is used once. */
@@ -40,6 +38,11 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
     private class Outcome(val name: String, val to: Screen?, val isSeen: Boolean, val places: List<NavigationPlace>)
 
     private val stretches = models.flatMap { it.stretches }
+
+    /** What the event models write of the commands and the views that are in no ZDL (spec:flows/navigation-map#nav-r15). */
+    private val written: Map<Operation, WrittenFields> = stretches.flatMap { stretch -> stretch.blocks.mapNotNull { block -> operation(stretch.model, block)?.let { it to block.fields } } }
+        .filter { (operation, fields) -> operation.method == null && fields != null }.groupBy({ it.first }, { it.second!! }).mapValues { WrittenFields(it.value) }
+    private val seenBefore = models.associateWith { model -> model.seenBefore { view -> operation(model, view)?.let(::shownBy) } }
     private val screens = linkedMapOf<String, Screen>()
     private val actions = linkedMapOf<String, Action>()
 
@@ -191,19 +194,27 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         }
     }
 
-    /** spec:flows/navigation-map#nav-r5 */
-    private fun addDetails() = inOrder().forEach { screen ->
-        screen.views.toList().forEach views@{ list ->
-            val detail = zdls.detailOf(list) ?: return@views
-            val showing = inOrder().filter { it.actor == screen.actor && detail in it.views }
-            if (screen in showing) return@views
-            val target = showing.firstOrNull() ?: Screen(
-                listOfNotNull(screen.actor, "#${detail.id}").joinToString("."), screen.actor, screen.actorTitle, Names.titleOfQuery(detail.name), NavigationScreenOrigin.ZDL, Int.MAX_VALUE,
-            ).also { screens[it.id] = it }
-            target.views += detail
-            views.getOrPut(detail) { linkedSetOf() }
-            if (target.origin == NavigationScreenOrigin.ZDL) target.journeys += screen.journeys
-            join(screen.id, target.id, NavigationEdgeKind.OPEN, list.id)
+    /** spec:flows/navigation-map#nav-r5, nav-r16 */
+    private fun addDetails() {
+        val pending = ArrayDeque(inOrder())
+        while (pending.isNotEmpty()) {
+            val screen = pending.removeFirst()
+            screen.views.flatMap { view -> zdls.detailsOf(view).map { view to it } }.forEach { (list, detail) ->
+                val showing = inOrder().filter { it.actor == screen.actor && detail in it.views }
+                if (screen in showing) return@forEach
+                val target = showing.firstOrNull() ?: detailScreen(screen, detail).also { pending += it }
+                if (target.origin == NavigationScreenOrigin.ZDL) target.journeys += screen.journeys
+                join(screen.id, target.id, NavigationEdgeKind.OPEN, list.id)
+            }
+        }
+    }
+
+    private fun detailScreen(from: Screen, detail: Operation): Screen {
+        val id = listOfNotNull(from.actor, "#${detail.id}").joinToString(".")
+        views.getOrPut(detail) { linkedSetOf() }
+        return Screen(id, from.actor, from.actorTitle, Names.titleOfQuery(detail.name), NavigationScreenOrigin.ZDL, Int.MAX_VALUE).also {
+            it.views += detail
+            screens[id] = it
         }
     }
 
@@ -288,7 +299,7 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         }
         compareWithUi(action, events.mapNotNull { it.to }.distinct())
         return NavigationAction(
-            action.id, action.screen.id, command.module, command.service, command.name, Names.title(command.name), command.description, command.method != null, command.states,
+            action.id, action.screen.id, command.module, command.service, command.name, Names.title(command.name), command.description, command.method != null, fieldsFrom(command), command.states,
             input, results, action.journeys.names(), action.sources.toList(), zdls.placeOf(command),
         )
     }
@@ -314,10 +325,9 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
     /** spec:flows/navigation-map#nav-r7: what the person has seen before in the same file, and all that the screen shows in any. */
     private fun data(action: Action): List<NavigationDatum> {
         val command = action.command
-        val method = command.method ?: return emptyList()
         val seen = action.times.flatMap { seenAt(action, it) }
-        return method.input.zip(zdls.inputOf(command)).map { (input, field) ->
-            val shown = seen.map { it.shows(input, method) }
+        return inputOf(command).map { field ->
+            val shown = seen.map { it.has(field.name, command.method?.idOf) }
             val isShown = if (shown.all { it == true }) true else if (null in shown) null else false
             val origin = when {
                 isShown == true -> NavigationDatumOrigin.SHOWN
@@ -331,18 +341,24 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
 
     /** What was seen at one of the [Action.times]: once for each timeline where it is, always with what the screen shows. */
     private fun seenAt(action: Action, time: Pair<Stretch, Command>): List<List<SeenBefore.Data>> {
-        val onScreen = action.screen.views.map { it.shown }.let { SeenBefore.Data(it.filterNotNull(), isPartial = null in it) }
-        return time.first.model.seenBefore[time.second.id].orEmpty().map { listOf(it, onScreen) }
+        val onScreen = SeenBefore.Data(action.screen.views.map(::shownBy))
+        return seenBefore.getValue(time.first.model)[time.second.id].orEmpty().map { listOf(it, onScreen) }
     }
 
-    private fun List<SeenBefore.Data>.shows(input: ZdlInputField, method: ZdlMethod): Boolean? =
-        map { it.has(input, method) }.let { if (true in it) true else if (null in it) null else false }
+    private fun List<SeenBefore.Data>.has(name: String, idOf: String?): Boolean? =
+        map { it.has(name, idOf) }.let { if (true in it) true else if (null in it) null else false }
+
+    private fun shownBy(view: Operation): SeenBefore.Shown? = if (view.method != null) view.shown else written[view]?.shown
+
+    private fun inputOf(operation: Operation): List<NavigationField> = if (operation.method != null) zdls.inputOf(operation) else written[operation]?.toFields().orEmpty()
+
+    private fun fieldsFrom(operation: Operation): NavigationFieldsFrom? =
+        if (operation.method != null) NavigationFieldsFrom.ZDL else if (operation in written) NavigationFieldsFrom.MODEL else null
 
     /** The first place of the action where one of the data [missing] is not shown. */
     private fun missingAt(action: Action, missing: List<String>): NavigationPlace {
-        val method = action.command.method!!
-        val inputs = method.input.filter { it.name in missing }
-        return place(action.times.first { time -> seenAt(action, time).any { seen -> inputs.any { seen.shows(it, method) == false } } }.second.place)
+        val idOf = action.command.method?.idOf
+        return place(action.times.first { time -> seenAt(action, time).any { seen -> missing.any { seen.has(it, idOf) == false } } }.second.place)
     }
 
     /** The order that the author wrote in a journey, where no action goes that way (spec:flows/navigation-map#nav-r4). */
@@ -373,11 +389,21 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         actions.values.filter { it.screen === screen }.map { it.id }, screen.journeys.names(), screen.sources.toList(),
     )
 
-    private fun built(view: Operation, sources: Set<NavigationPlace>) = NavigationView(
-        view.id, view.module, view.service, view.name, Names.titleOfQuery(view.name), view.description,
-        view.method?.let { if (view.isList) NavigationViewKind.LIST else NavigationViewKind.DETAIL }, view.method?.returnType,
-        zdls.inputOf(view), zdls.outputOf(view), sources.toList(), zdls.placeOf(view),
-    )
+    private fun built(view: Operation, sources: Set<NavigationPlace>): NavigationView {
+        val output = if (view.method != null) zdls.outputOf(view) else inputOf(view)
+        return NavigationView(
+            view.id, view.module, view.service, view.name, Names.titleOfQuery(view.name), view.description, kindOf(view, output), fieldsFrom(view),
+            view.method?.returnType, zdls.inputOf(view), output, sources.toList(), zdls.placeOf(view),
+        )
+    }
+
+    /** spec:flows/navigation-map#nav-r16: a list that is written as a field is a table inside a detail. */
+    private fun kindOf(view: Operation, output: List<NavigationField>): NavigationViewKind? = when {
+        view.method != null -> if (view.isList) NavigationViewKind.LIST else NavigationViewKind.DETAIL
+        output.any { it.isList } -> NavigationViewKind.DETAIL
+        Names.isList(view.name) -> NavigationViewKind.LIST
+        else -> if (output.isEmpty()) null else NavigationViewKind.DETAIL
+    }
 
     private val journeyOrder = stretches.map { it.journey }.distinct().withIndex().associate { (at, journey) -> journey to at }
 

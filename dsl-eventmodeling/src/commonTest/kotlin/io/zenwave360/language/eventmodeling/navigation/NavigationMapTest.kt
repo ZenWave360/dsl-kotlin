@@ -655,7 +655,7 @@ class NavigationMapTest {
         val missing = graph(*frames)
         assertEquals(emptyList(), missing.found("input-missing"))
         assertEquals(mapOf("address" to TYPED, "termsVersion" to null), missing.action("placeOrder").origins().filterKeys { it == "address" || it == "termsVersion" })
-        assertNull(missing.views.first().kind)
+        assertEquals(NavigationViewKind.LIST to null, missing.views.first().let { it.kind to it.fieldsFrom })
         // without the ZDL, or with it broken
         listOf(emptyList(), listOf(ZdlFile("models/shop.zdl", SHOP.replace("service OrderService", "service {{")))).forEach { zdls ->
             val graph = graph(*frames, zdls = zdls)
@@ -698,8 +698,8 @@ class NavigationMapTest {
         val expected = """
             {"screens":[{"id":"Client.Order","actor":"Client","actorTitle":"Client","title":"Order","origin":"model","isEntry":true,"views":[],"actions":["Client.Order/Shop.S.close"],"journeys":["a"],
             "sources":[{"file":"a.mmd","line":3,"column":10,"endColumn":22}]}],
-            "actions":[{"id":"Client.Order/Shop.S.close","screen":"Client.Order","module":"Shop","service":"S","name":"close","title":"Close","description":null,"isInZdl":true,"states":[],
-            "input":[{"name":"id","title":"Id","type":null,"isList":false,"required":true,"values":[],"description":null,"origin":"missing"}],
+            "actions":[{"id":"Client.Order/Shop.S.close","screen":"Client.Order","module":"Shop","service":"S","name":"close","title":"Close","description":null,"isInZdl":true,"fieldsFrom":"zdl","states":[],
+            "input":[{"name":"id","title":"Id","type":null,"isList":false,"required":true,"values":[],"description":null,"fields":[],"origin":"missing"}],
             "results":[{"kind":"event","name":"Closed","title":"Closed","description":null,"to":null,"staysOnForm":false,"page":null},
             {"kind":"error","name":"Late","title":"Late","description":null,"to":null,"staysOnForm":true,"page":null}],
             "journeys":["a"],"sources":[{"file":"a.mmd","line":4,"column":11,"endColumn":21}],"zdl":{"file":"s.zdl","line":4,"column":3,"endColumn":8}}],
@@ -736,6 +736,98 @@ class NavigationMapTest {
         val same = map("a.mmd" to mermaid("rmo Shop.listOrders", "ui WebClient.MyOrders", "cmd Shop.closeOrder", "evt Shop.OrderClosed", "rmo Shop.listOrders")).graph
         val emlang = "slices:\n  See:\n    - v: Shop/OrderService.listOrders\n  Close:\n    - t: Web client/My orders\n    - c: shop/OrderService.closeOrder\n    - e: Shop/OrderClosed\n    - v: Shop/OrderService.listOrders\n"
         assertEquals(same.withoutPlaces(), map("a.em.yaml" to emlang).graph.withoutPlaces())
+    }
+
+    // --- nav-r15
+
+    private val unknown = emptyList<ZdlFile>()
+
+    private fun NavigationView.shown() = "$name $kind $fieldsFrom " + output.map { field -> "${field.name}:${field.type}${if (field.isList) "[]" else ""}${field.fields.map { it.name }.ifEmpty { "" }}" }
+
+    @Test
+    fun aModelWithoutZdlsHasTheFieldsThatItWrites() {
+        val frames = arrayOf(
+            "ui Client.Clubs", "rmo Bookings.listClubs { name: String, slug: String }", "cmd Bookings.book { slug: String, startsAt: LocalDateTime, termsVersion: Integer }",
+            "evt Bookings.Booked", "rmo Bookings.listMyBookings { total: Integer, bookings: [{ startsAt: LocalDateTime }] }", "ui Client.Mine", "rmo Bookings.listClubs { city: String }",
+            "rmo Bookings.getHelp", "rmo Bookings.listNews", "rmo Bookings.getClub { name: String }",
+        )
+        val graph = graph(*frames, zdls = unknown)
+        assertEquals(
+            listOf(
+                "listClubs LIST MODEL [name:String, slug:String, city:String]", "listMyBookings DETAIL MODEL [total:Integer, bookings:null[][startsAt]]",
+                "getHelp null null []", "listNews LIST null []", "getClub DETAIL MODEL [name:String]",
+            ),
+            graph.views.map { it.shown() },
+        )
+        assertTrue(graph.views.all { view -> view.zdl == null && view.type == null && view.output.all { it.required && it.values.isEmpty() && it.description == null } })
+        val book = graph.action("book")
+        assertEquals(listOf("slug" to SHOWN, "startsAt" to TYPED, "termsVersion" to MISSING), book.input.map { it.field.name to it.origin })
+        assertEquals(listOf(NavigationFieldsFrom.MODEL, false), listOf(book.fieldsFrom, book.isInZdl))
+        assertEquals(listOf("'book' needs termsVersion, which no screen shows before and nobody knows by heart."), graph.found("input-missing"))
+        assertEquals(listOf("book -> Client.Mine [Booked]"), graph.edges(SUCCESS))
+        // one that does not write its fields may show anything
+        val blind = graph(*frames.also { it[1] = "rmo Bookings.other" }, zdls = unknown).action("book")
+        assertEquals(listOf(TYPED, TYPED, null), blind.input.map { it.origin })
+        assertNull(graph("ui Client.A", "cmd Bookings.book", zdls = unknown).action("book").fieldsFrom)
+    }
+
+    @Test
+    fun withoutAZdlNobodyKnowsWhatAnIdIsOf() {
+        fun origin(view: String, input: String) = graph("ui Client.A", "rmo B.see { $view }", "cmd B.take { $input: String }", zdls = unknown).action("take").input.single().origin
+        assertEquals(listOf(SHOWN, null, null, MISSING), listOf(origin("id: UUID", "id"), origin("id: UUID", "bookingId"), origin("bookingId: UUID", "id"), origin("name: String", "id")))
+        assertEquals(listOf(null, SHOWN, MISSING), listOf(origin("bookings: Booking[]", "id"), origin("bookings: [{ id: UUID }]", "id"), origin("tags: String[]", "id")))
+    }
+
+    @Test
+    fun theZdlGoesBeforeWhatTheModelWrites() {
+        val graph = graph("ui Client.Orders", "rmo Shop.listOrders { nothing: String }", "cmd Shop.closeOrder { nothing: String }")
+        assertEquals("listOrders LIST ZDL [customerRef:String, total:BigDecimal, status:OrderStatus]", graph.views.first().shown())
+        assertEquals(listOf("id"), graph.action("closeOrder").input.map { it.field.name })
+        assertEquals(NavigationFieldsFrom.ZDL, graph.action("closeOrder").fieldsFrom)
+    }
+
+    @Test
+    fun sketchesHaveAMapOnlyWhenThereIsNothingElse() {
+        val sketch = mermaid("ui Client.Orders", "rmo ListOrders { sku: String }", "cmd Close { id: UUID }", "evt Closed", "rmo ListOrders")
+        val emlang = "slices:\n  A:\n    - t: Clerk/Desk\n    - c: pack\n    - e: Packed\n"
+        val both = map("a.mmd" to sketch, "b.em.yaml" to emlang, "c.md" to "# T\n```mermaid\n$sketch\n```\n")
+        assertEquals(listOf("Client.Orders", "Clerk.Desk"), both.graph.screens.map { it.id })
+        assertEquals(listOf("Client.Orders/Close", "Clerk.Desk/pack"), both.graph.actions.map { it.id })
+        assertEquals("ListOrders LIST MODEL [sku:String]", both.graph.views.single().shown())
+        assertEquals(setOf(NavigationFileState.SKETCH), both.graph.files.map { it.state }.toSet())
+        assertEquals(listOf("Client.Real"), map("a.mmd" to sketch, "b.em.yaml" to emlang, "c.mmd" to mermaid("ui Client.Real", "cmd Shop.closeOrder")).graph.screens.map { it.id })
+    }
+
+    // --- nav-r16
+
+    @Test
+    fun anArrayInsideIsATableThatOpensItsDetail() {
+        val zdl = """
+            config { id "urn:acme:desk" }
+            @aggregate entity Booking { @required startsAt LocalDateTime, players Player[] }
+            entity Player { name String, tags Tag[] }
+            @aggregate entity Club { name String }
+            entity Tag { word String }
+            output Day { total Integer, bookings Booking[], clubs Club[], notes String[], first Booking }
+            input DayInput { days Booking[] }
+            @ui("/desk")
+            service Desk for (Booking, Club) {
+                @get("/day") getDay() Day
+                @get("/{id}") getBooking(id) Booking
+                openDay(DayInput) Day withEvents DayOpened
+            }
+            event DayOpened { id String }
+        """
+        val graph = graph("ui Clerk.Day", "rmo Desk.getDay", "cmd Desk.openDay", zdls = listOf(ZdlFile("desk.zdl", zdl)))
+        assertEquals(
+            listOf("getDay DETAIL ZDL [total:Integer, bookings:Booking[][startsAt, players], clubs:Club[][name], notes:String[], first:Booking]", "getBooking DETAIL ZDL [startsAt:LocalDateTime, players:Player[][name, tags]]"),
+            graph.views.map { it.shown() },
+        )
+        assertEquals(listOf("Day -> Clerk.#Desk.Desk.getBooking [Desk.Desk.getDay]"), graph.edges(OPEN))
+        val columns = graph.action("openDay").input.single().field.fields
+        assertEquals(listOf(emptyList(), emptyList()), columns.map { it.fields })
+        assertTrue(""""name":"players","title":"Players","type":"Player","isList":true,"required":false,"values":[],"description":null,"fields":[]}""" in graph.toJson())
+        assertTrue(""""kind":"detail","fieldsFrom":"zdl",""" in graph.toJson() && """"isInZdl":true,"fieldsFrom":"zdl",""" in graph.toJson())
     }
 }
 

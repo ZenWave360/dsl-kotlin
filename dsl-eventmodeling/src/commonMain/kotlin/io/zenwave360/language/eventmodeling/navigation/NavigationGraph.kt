@@ -55,8 +55,8 @@ data class NavigationScreen(
 )
 
 /**
- * A command on a screen (spec:flows/navigation-map#nav-r3). [isInZdl] is false when it is in no ZDL, and then nobody knows its input or
- * its errors. [states] are the ones where it can be used, none when it is in any. [zdl] is where the ZDL has it.
+ * A command on a screen (spec:flows/navigation-map#nav-r3). [isInZdl] is false when it is in no ZDL, and then nobody knows its errors,
+ * and its input is what the event model writes, as [fieldsFrom] says: null when nothing does. [states] are the ones where it can be used, none when it is in any. [zdl] is where the ZDL has it.
  */
 data class NavigationAction(
     val id: String,
@@ -67,6 +67,7 @@ data class NavigationAction(
     val title: String,
     val description: String?,
     val isInZdl: Boolean,
+    val fieldsFrom: NavigationFieldsFrom?,
     val states: List<String>,
     val input: List<NavigationDatum>,
     val results: List<NavigationResult>,
@@ -75,7 +76,13 @@ data class NavigationAction(
     val zdl: NavigationPlace?,
 )
 
-/** A field of what a command takes or a view returns. [type] is as in the ZDL, null for an `id`, and [values] are those of an enum. */
+/** Where the fields of an action or a view are taken from: the ZDL when it is in one (spec:flows/navigation-map#nav-r15). */
+enum class NavigationFieldsFrom { ZDL, MODEL }
+
+/**
+ * A field of what a command takes or a view returns. [type] is as in the ZDL, null for an `id`, and [values] are those of an enum.
+ * [fields] are the columns of a list, those of its type, which have none of their own (spec:flows/navigation-map#nav-r16).
+ */
 data class NavigationField(
     val name: String,
     val title: String,
@@ -84,6 +91,7 @@ data class NavigationField(
     val required: Boolean,
     val values: List<String>,
     val description: String?,
+    val fields: List<NavigationField> = emptyList(),
 )
 
 /** Where a datum comes from (spec:flows/navigation-map#nav-r7). */
@@ -110,7 +118,11 @@ data class NavigationResult(
 
 enum class NavigationViewKind { LIST, DETAIL }
 
-/** A query. [kind] is null when it is in no ZDL, [type] what it returns, [output] its fields and [input] what it asks for. */
+/**
+ * A query. It is a list when it returns an array, [type] is what it returns, [output] its fields and [input] what it asks for. In no ZDL
+ * it has no [type] or [input], its [output] is what the event model writes, as [fieldsFrom] says, and it is a list by its name; without
+ * any of those its [kind] is null (spec:flows/navigation-map#nav-r16).
+ */
 data class NavigationView(
     val id: String,
     val module: String?,
@@ -119,6 +131,7 @@ data class NavigationView(
     val title: String,
     val description: String?,
     val kind: NavigationViewKind?,
+    val fieldsFrom: NavigationFieldsFrom?,
     val type: String?,
     val input: List<NavigationField>,
     val output: List<NavigationField>,
@@ -136,7 +149,7 @@ enum class NavigationEdgeKind {
     /** From an action to a screen, by the errors in `names`. One that stays on the form has no edge. */
     FAILURE,
 
-    /** From a screen with a list to the one with its detail. `names` are the ids of the lists. */
+    /** From a screen with a list, or with a view that has one inside, to the one with its detail. `names` are the ids of those views. */
     OPEN,
 
     /** From a screen to the next one of a journey, without an action that leads to it. `names` are the journeys. */
@@ -168,7 +181,7 @@ data class NavigationFinding(
 enum class NavigationFileState {
     READ,
 
-    /** It has no module yet, so it takes no part. */
+    /** It has no module yet, so it takes part only when all are so. */
     SKETCH,
 
     /** It is no event model that can be read. */

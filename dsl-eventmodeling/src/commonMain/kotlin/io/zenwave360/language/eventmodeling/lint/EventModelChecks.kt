@@ -145,7 +145,7 @@ internal class EventModelChecks(private val model: EventModel, references: Map<S
         val missing = linkedMapOf<Command, MutableSet<String>>()
         SeenBefore(model, graph, blocks).forEachAsked { command, seen ->
             val method = methods[command.id]?.zdl ?: return@forEachAsked
-            val notShown = method.input.filter { it.required && seen.has(it, method) == false }.map { it.name }
+            val notShown = method.input.filter { it.required && seen.has(it.name, method.idOf) == false }.map { it.name }
             if (notShown.isNotEmpty()) missing.getOrPut(command) { linkedSetOf() } += notShown
         }
         missing.forEach { (command, data) ->
