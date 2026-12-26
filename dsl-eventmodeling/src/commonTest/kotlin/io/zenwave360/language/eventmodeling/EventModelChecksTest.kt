@@ -219,4 +219,14 @@ class EventModelChecksTest {
         assertEquals(listOf("INFO em.module-missing"), slice(command, zdls = emptyList()).map { "${it.severity} ${it.ruleId}" })
         assertEquals(listOf("ERROR em.module-missing"), slice(command, zdls = Fixture.zdls.drop(1)).map { "${it.severity} ${it.ruleId}" })
     }
+
+    /** spec:flows/event-modeling#em-r19: it is said at the datum, and one that the ZDL does not require may be written either way. */
+    @Test
+    fun aDatumThatTheZdlRequiresIsNotOptional() {
+        fun found(props: String) = errors("c: Shop/OrderService.placeOrder\n      props: $props").map { it.at.substringBefore(" emlang") + " " + it.message }
+        assertEquals(listOf("ERROR em.input-required Command 'placeOrder' requires 'sku', which is optional here."), found("{ sku?: String, quantity: Integer }"))
+        assertEquals(listOf("em.input-required 16", "em.input-required 10").sorted(), errors("c: Shop/OrderService.placeOrder\n      props: { sku?: String }").map { "${it.ruleId} ${it.sourceRef.column}" }.sorted())
+        assertEquals(emptyList(), found("{ sku: String, quantity: Integer, note?: String }") + found("{ sku: String, quantity: Integer, note: String }"))
+        assertEquals(emptyList(), slice("v: Shop/listOrders\n      props: { total?: BigDecimal }"))
+    }
 }

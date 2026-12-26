@@ -161,7 +161,7 @@ private class DiagramModel(private val format: String, private val file: String,
     private fun fieldsOf(data: Piece, isInList: Boolean = false): List<EventModelField> = DataFields(data).read().map { datum ->
         val isList = if (datum.element != null) true else datum.type?.endsWith("[]")
         val fields = datum.element?.takeUnless { isInList }?.let { fieldsOf(it, isInList = true) }
-        EventModelField(datum.name.text, datum.type?.removeSuffix("[]"), isList, null, place(datum.name), fields)
+        EventModelField(datum.name.text, datum.type?.removeSuffix("[]"), isList, datum.isOptional, place(datum.name), fields)
     }
 
     private fun place(piece: Piece): EventModelPlace {
@@ -189,9 +189,9 @@ private class DiagramModel(private val format: String, private val file: String,
 }
 
 /** [type] when the value is the name of one, and [element] when it is a list with the fields of its elements, `[{ … }]`. */
-private class Datum(val name: Piece, val type: String?, val element: Piece?)
+private class Datum(val name: Piece, val isOptional: Boolean, val type: String?, val element: Piece?)
 
-/** The `name: Type` of the data of a frame, which are free text for Mermaid. What is not one is passed, and so is what is inside another. */
+/** The `name: Type`, or `name?: Type`, of the data of a frame, which are free text for Mermaid. What is not one is passed, and so is what is inside another. */
 private class DataFields(data: Piece) {
     private val text = data.text
     private val offset = data.start
@@ -205,11 +205,12 @@ private class DataFields(data: Piece) {
             if (at >= end) break
             val name = name()
             at = text.pass(at, ::isBlank)
+            if (name != null && at < end && text[at] == '?') at = text.pass(at + 1, ::isBlank)
             if (name != null && at < end && text[at] == ':') {
-                at++
+                val colon = at++
                 val element = element()
                 val value = value().trim()
-                fields += Datum(name, value.takeIf { element == null && TYPE.matches(it) }, element)
+                fields += Datum(name, '?' in text.substring(name.end - offset, colon), value.takeIf { element == null && TYPE.matches(it) }, element)
             } else value()
         }
         return fields
@@ -219,8 +220,9 @@ private class DataFields(data: Piece) {
         val quote = text[at].takeIf { it == '"' || it == '\'' }
         val start = if (quote == null) at else at + 1
         val close = text.pass(start, ::isWord)
-        if (close == start || text[start] in '0'..'9' || (quote != null && text[close] != quote)) return null
-        at = if (quote == null) close else close + 1
+        val after = if (text[close] == '?') close + 1 else close
+        if (close == start || text[start] in '0'..'9' || (quote != null && text[after] != quote)) return null
+        at = if (quote == null) after else after + 1
         return Piece(text.substring(start, close), offset + start, offset + close)
     }
 

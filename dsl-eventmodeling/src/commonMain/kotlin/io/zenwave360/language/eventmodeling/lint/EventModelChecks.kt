@@ -53,6 +53,8 @@ internal class EventModelChecks(private val model: EventModel, references: Map<S
                     error("em.input-type", "'${datum.name}' of command '${method.name}' is ${field.typeName}, not ${typeOf(datum)}.", datum.place)
             }
         }
+        declared.filter { datum -> datum.isOptional == true && taken.any { it.name == datum.name && it.required } }
+            .forEach { error("em.input-required", "Command '${method.name}' requires '${it.name}', which is optional here.", it.place) }
         val missing = taken.filter { field -> field.required && declared.none { it.name == field.name } }
         if (missing.isNotEmpty()) error("em.input-required", "Command '${method.name}' also requires ${missing.joinToString(", ") { it.name }}.", command.place)
     }

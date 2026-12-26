@@ -228,6 +228,15 @@ class EmlangReaderTest {
     }
 
     @Test
+    fun aDatumWithAQuestionMarkIsOptional() {
+        listOf("c: M/ship", "v: M/get").forEach { element ->
+            val fields = model("slices:\n  A:\n    - $element\n      props:\n        note?: String\n        'to?': Date[]\n        id: String\n        l?: [{ a?: B, c: D }]\n").blocks.single().fields!!
+            assertEquals(listOf("note true 9-13", "to true 10-12", "id false 9-11", "l true 9-10"), fields.map { "${it.name} ${it.isOptional} ${it.place.sourceRef.column}-${it.place.endColumn}" })
+            assertEquals(listOf("a" to true, "c" to false), fields.last().fields!!.map { it.name to it.isOptional })
+        }
+    }
+
+    @Test
     fun importsAreAnErrorAndTheRestIsRead() {
         val reading = read("imports:\n  - other.em.yaml\nslices:\n  A:\n    - e: M/Done\n")
         assertEquals(listOf("ERROR em.imports-unsupported emlang a.em.yaml:1:1-8"), reading.findings.map { it.at })

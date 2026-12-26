@@ -247,6 +247,16 @@ class MermaidReaderTest {
     }
 
     @Test
+    fun aDatumWithAQuestionMarkIsOptional() {
+        listOf("cmd Shop.ship", "rmo Shop.getOrder").forEach { frame ->
+            val fields = read("eventmodeling\ntf 01 $frame [[D]]\ndata D {\n  note?: String\n  \"to?\": Date[]\n  by ?: X\n  id: String\n  l?: [{ a?: B, c: D }]\n  what? ever: E\n}").model!!.blocks.single().fields!!
+            assertEquals(listOf("note true 3-7", "to true 4-6", "by true 3-5", "id false 3-5", "l true 3-4"), fields.map { "${it.name} ${it.isOptional} ${it.place.sourceRef.column}-${it.place.endColumn}" })
+            assertEquals(listOf("a" to true, "c" to false), fields.last().fields!!.map { it.name to it.isOptional })
+            assertEquals(listOf("String", "Date", "X", "String", null), fields.map { it.type })
+        }
+    }
+
+    @Test
     fun theDataOfAFrameInSeveralLinesAreOneErrorThatSaysWhatToDo() {
         val rest = "\ntf 03 evt Shop.OrderPlaced ->> 02\ntf 04 rmo Shop.listOrders"
         listOf("{\n  subject: String\n  data: String\n}", "{\n  subject: String\n  title: String\n  a: { b: C }\n  tf: D\n  }", "{ subject: String,\n    email: String }", "`json` {\n  a: B\n}", "{").forEach { data ->
