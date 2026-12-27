@@ -152,6 +152,27 @@ class ResponsesTest {
     )
 
     @Test
+    fun theEventsOfACommandMayBeBetweenItAndWhatComesBack() {
+        val rename = arrayOf("ui Clerk.CustomerPage", "cmd Customer.renameCustomer", "evt Customer.CustomerRenamed ->> 02")
+        assertEquals(emptyList(), lint(frames(*rename, "rmo Customer.getCustomer ->> 02", "ui Clerk.Done")))
+        assertEquals(listOf("em.response-type 5 Command 'renameCustomer' returns Customer, not 'CustomerOutput'."), lint(frames(*rename, "rmo Customer.CustomerOutput ->> 02", "ui Clerk.Done")))
+        // the event is no result of its own: nothing comes out of it
+        val result = "renameCustomer: VIEW getCustomer REDIRECT Clerk.Done"
+        val graph = map(frames(*rename, "rmo Customer.getCustomer ->> 02", "ui Clerk.Done"))
+        assertEquals(listOf(result), graph.results())
+        assertEquals(1, graph.edges.count { it.kind == NavigationEdgeKind.SUCCESS && it.to == "Clerk.Done" })
+        assertEquals(emptyList(), graph.findings.map { it.ruleId } - "nav.input-missing")
+        assertEquals("renameCustomer: VIEW Customer RESPONSE Clerk.Done", map(frames(*rename, "rmo Customer.Customer ->> 02", "ui Clerk.Done")).results().single())
+        // the event at the end, as before, or one that comes later
+        val last = arrayOf("ui Clerk.CustomerPage", "cmd Customer.renameCustomer", "rmo Customer.getCustomer", "ui Clerk.Done", "evt Customer.CustomerRenamed ->> 02")
+        assertEquals(emptyList(), lint(frames(*last)))
+        assertEquals(listOf(result), map(frames(*last)).results())
+        // an event with its own view keeps its result, and so does the only one there is
+        assertEquals(listOf("renameCustomer: EVENT CustomerRenamed REDIRECT Clerk.Done"), map(frames(*rename, "rmo Customer.getCustomer ->> 03", "ui Clerk.Done")).results())
+        assertEquals(listOf("renameCustomer: EVENT CustomerRenamed null null"), map(frames(*rename)).results())
+    }
+
+    @Test
     fun withoutAZdlItsNameSaysIt() {
         assertEquals("changeEmail: VIEW CustomerOutput RESPONSE Clerk.Done", map(frames(*page, "rmo Customer.CustomerOutput", "ui Clerk.Done"), emptyList()).results().single())
         assertEquals("changeEmail: VIEW getCustomer REDIRECT Clerk.Done", map(frames(*page, "rmo Customer.getCustomer", "ui Clerk.Done"), emptyList()).results().single())

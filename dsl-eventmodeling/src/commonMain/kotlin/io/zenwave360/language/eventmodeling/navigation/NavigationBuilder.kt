@@ -240,7 +240,10 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         }
     }
 
-    /** The events of an action, each with the screen it leads to (spec:flows/navigation-map#nav-r4). */
+    /**
+     * The events of an action, each with the screen it leads to (spec:flows/navigation-map#nav-r4), and what comes back from it. When
+     * something comes back, an event with nothing after it is what the ZDL publishes, and no result for the person (spec:flows/navigation-map#nav-r18).
+     */
     private fun outcomes(action: Action): List<Outcome> {
         val times = linkedMapOf<String, MutableList<Triple<Stretch, Event, After>>>()
         val screensFrom = mutableMapOf<String, LinkedHashMap<NavigationPlace, Screen>>()
@@ -257,12 +260,13 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
                 destination(action.screen, stretch, after)?.let { screensFrom.getOrPut(id) { linkedMapOf() }.getOrPut(place(command.place)) { it } }
             }
         }
-        return times.map { (id, all) ->
+        val answers = answers(action)
+        return times.filterNot { (_, all) -> answers.isNotEmpty() && all.all { it.third.isNothing } }.map { (id, all) ->
             val event = all.first().second
             val toFrom = screensFrom[id].orEmpty()
             val arrival = all.firstNotNullOfOrNull { (stretch, _, after) -> arrival(stretch.model, after.views) }
             Outcome(NavigationResultKind.EVENT, event.name, arrival, toFrom.values.firstOrNull(), toFrom, all.any { !it.third.isNothing } || id in seenEvents, all.map { place(it.second.place) })
-        } + answers(action)
+        } + answers
     }
 
     /** What comes back from an action without an event, one for each time that it is another (spec:flows/navigation-map#nav-r18). */
