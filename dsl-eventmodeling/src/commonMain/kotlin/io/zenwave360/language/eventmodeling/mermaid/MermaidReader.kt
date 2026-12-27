@@ -113,19 +113,45 @@ private class DiagramModel(private val format: String, private val file: String,
         val frames = diagram.frames
         // the screens that show each view: the ones it is drawn after, by itself or after another view of theirs
         val screens = mutableMapOf<Int, Set<Int>>()
-        return arrows.flatMap { arrow ->
+        val responses = responses(arrows)
+        // the screens that ask for each command, whose person sees what comes back
+        val asking = mutableMapOf<Int, Set<Int>>()
+        return (arrows.filter { it.to !in responses || it.stated != null } + responses.map { (view, command) -> Arrow(command, view, null) }).sortedBy { it.to }.flatMap { arrow ->
             val from = frames[arrow.from].kind
             val to = frames[arrow.to].kind
             val shownIn = if (from == FrameKind.UI) setOf(arrow.from) else screens[arrow.from].orEmpty()
             when {
+                to == FrameKind.VIEW && from == FrameKind.COMMAND -> {
+                    screens[arrow.to] = screens[arrow.to].orEmpty() + asking[arrow.from].orEmpty()
+                    listOf(arrow)
+                }
                 to == FrameKind.VIEW && from != FrameKind.EVENT -> {
                     screens[arrow.to] = screens[arrow.to].orEmpty() + shownIn
                     shownIn.map { Arrow(arrow.to, it, arrow.stated) }
                 }
-                to == FrameKind.COMMAND && from == FrameKind.VIEW -> shownIn.map { Arrow(it, arrow.to, arrow.stated) }
+                to == FrameKind.COMMAND && (from == FrameKind.VIEW || from == FrameKind.UI) -> {
+                    asking[arrow.to] = asking[arrow.to].orEmpty() + shownIn
+                    shownIn.map { Arrow(it, arrow.to, arrow.stated) }
+                }
                 else -> listOf(arrow).filter { to in FLOWS.getValue(from) }
             }
         }.distinctBy { it.from to it.to }
+    }
+
+    /**
+     * The command that each view without `->>` comes back from: the one right before it, or before the views in a row with it
+     * (spec:flows/event-modeling#em-r21). Mermaid draws its arrow from the screen when both are in one lane.
+     */
+    private fun responses(arrows: List<Arrow>): Map<Int, Int> {
+        val frames = diagram.frames
+        val stated = arrows.filter { it.stated != null && frames[it.from].kind == FrameKind.COMMAND }.associate { it.to to it.from }
+        val responses = mutableMapOf<Int, Int>()
+        frames.forEachIndexed { at, frame ->
+            if (at == 0 || frame.kind != FrameKind.VIEW || frame.isReset || frame.sources.isNotEmpty() || diagram.followsFailed(at)) return@forEachIndexed
+            val command = if (frames[at - 1].kind == FrameKind.COMMAND) at - 1 else (responses[at - 1] ?: stated[at - 1])?.takeIf { frames[at - 1].kind == FrameKind.VIEW }
+            if (command != null) responses[at] = command
+        }
+        return responses
     }
 
     private fun block(id: String, frame: Frame): EventModelBlock {
@@ -138,11 +164,11 @@ private class DiagramModel(private val format: String, private val file: String,
             FrameKind.UI -> EventModelBlock.Trigger(id, name, EventModelTriggerKind.PERSON, lane, fields, place)
             FrameKind.PROCESSOR -> EventModelBlock.Trigger(id, written, EventModelTriggerKind.AUTOMATION, null, fields, place)
             FrameKind.COMMAND -> {
-                refer(id, written, 2..3, "A command is written Module.command or Module.Service.command, not '$written'.", place)
+                refer(id, written, 2..3, "A command is written Module.command, Aggregate.command or Module.Service.command, not '$written'.", place)
                 EventModelBlock.Command(id, name, lane, fields, place)
             }
             FrameKind.VIEW -> {
-                refer(id, written, 2..3, "A view is written Module.query or Module.Service.query, not '$written'.", place)
+                refer(id, written, 2..3, "A view is written Module.query, Aggregate.query or Module.Service.query, not '$written'.", place)
                 EventModelBlock.View(id, name, lane, fields, place)
             }
             FrameKind.EVENT -> {
@@ -181,7 +207,7 @@ private class DiagramModel(private val format: String, private val file: String,
         val FLOWS = mapOf(
             FrameKind.UI to setOf(FrameKind.COMMAND),
             FrameKind.PROCESSOR to setOf(FrameKind.COMMAND),
-            FrameKind.COMMAND to setOf(FrameKind.EVENT),
+            FrameKind.COMMAND to setOf(FrameKind.EVENT, FrameKind.VIEW),
             FrameKind.EVENT to setOf(FrameKind.VIEW, FrameKind.COMMAND, FrameKind.UI, FrameKind.PROCESSOR),
             FrameKind.VIEW to setOf(FrameKind.UI, FrameKind.PROCESSOR),
         )

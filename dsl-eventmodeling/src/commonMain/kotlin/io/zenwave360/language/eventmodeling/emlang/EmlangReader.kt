@@ -206,7 +206,9 @@ private class EmlangDocument(private val format: String, private val file: Strin
             is EventModelBlock.View -> {
                 // what the person has on the screen while deciding
                 val deciding = earlier.lastOrNull(::isStep)?.takeIf { it is EventModelBlock.Trigger && later.any { next -> next is EventModelBlock.Command } }
-                earlier.takeLastWhile { !isView(it) }.filterIsInstance<EventModelBlock.Event>().map { flow(it, block) } +
+                // what comes back from a command without an event (spec:flows/event-modeling#em-r21)
+                val answered = earlier.lastOrNull { !isView(it) } as? EventModelBlock.Command
+                earlier.takeLastWhile { !isView(it) }.filterIsInstance<EventModelBlock.Event>().map { flow(it, block) } + listOfNotNull(answered).map { flow(it, block) } +
                     listOfNotNull(deciding, later.firstOrNull { it is EventModelBlock.Trigger }).map { flow(block, it) }
             }
             is EventModelBlock.Event -> emptyList()

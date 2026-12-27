@@ -95,6 +95,18 @@ internal class NavigationModel(source: EventModel, val references: Map<String, Z
 
     fun isAskedByPerson(command: Command): Boolean = before(command).any { it.isPerson }
 
+    /** The commands that a view comes back from without an event. */
+    fun answeredBy(view: View): List<Command> = before(view).filterIsInstance<Command>()
+
+    /** Whether a view is what a command returns, null when nothing says it (spec:flows/navigation-map#nav-r18). */
+    fun isResponse(view: View): Boolean? = when {
+        view.id in blocks.responses -> true
+        view.id in blocks.methods -> false
+        // without a ZDL only its name says it, and other formats write any view like that
+        answeredBy(view).isNotEmpty() -> (references[view.id]?.name ?: view.name).first().isUpperCase()
+        else -> null
+    }
+
     /** Whether a view goes only to processes or to other systems. */
     fun isForNobody(view: View): Boolean = after(view).let { next -> next.isNotEmpty() && next.none { it.isPerson } }
 }

@@ -8,6 +8,7 @@ import io.zenwave360.language.eventmodeling.lint.Modules
 import io.zenwave360.language.eventmodeling.lint.Paths
 import io.zenwave360.language.eventmodeling.lint.Reactions
 import io.zenwave360.language.eventmodeling.lint.SeenBefore
+import io.zenwave360.language.eventmodeling.lint.ZdlBlocks
 import io.zenwave360.language.eventmodeling.model.EventModelBlock
 import io.zenwave360.language.zdl.ZdlLookup
 import io.zenwave360.language.zdl.ZdlMethod
@@ -34,14 +35,18 @@ internal class Service(val module: Module, val zdl: ZdlLookup, val name: String)
     override fun hashCode() = name.hashCode()
 }
 
-/** A command or a query of an event model or a ZDL. [method] and [ownedBy] are null when it is in no ZDL. */
-internal class Operation(val module: String?, val name: String, val method: ZdlMethod?, val ownedBy: Service?) {
+/** A command or a query of an event model or a ZDL, or the [response] of a command. [method] and [ownedBy] are null when it is no method of a ZDL. */
+internal class Operation(val module: String?, val name: String, val method: ZdlMethod?, val ownedBy: Service?, val response: ZdlBlocks.Response? = null) {
+    val isInZdl: Boolean get() = method != null || response != null
+
+    /** The type that it returns, in the ZDL. */
+    val type: String? get() = response?.type ?: method?.returnType
     val service: String? get() = ownedBy?.name
     val id: String = listOfNotNull(module, service, name).joinToString(".")
-    val description: String? get() = text(method?.definition?.get("javadoc"))
-    val shown: SeenBefore.Shown? by lazy { method?.shown?.takeIf { it.complete }?.let(SeenBefore::Shown) }
+    val description: String? get() = text((method?.definition ?: response?.let { it.zdl.definitionOf(it.type) })?.get("javadoc"))
+    val shown: SeenBefore.Shown? by lazy { (method?.shown ?: response?.let { it.zdl.shownBy(it.type) })?.takeIf { it.complete }?.let(SeenBefore::Shown) }
 
-    val isList: Boolean get() = method?.definition?.get("returnTypeIsArray") == true
+    val isList: Boolean get() = response?.isList ?: (method?.definition?.get("returnTypeIsArray") == true)
     val takesId: Boolean get() = method != null && (method.definition["paramId"] != null || method.definition["naturalId"] == true)
     val errors: List<String> get() = (method?.definition?.get("errors") as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.get("name")?.toString() }
 
@@ -49,6 +54,9 @@ internal class Operation(val module: String?, val name: String, val method: ZdlM
         (method?.definition?.get("optionsList") as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.filter { it["name"] == name }.map { it["value"] }
 
     private fun annotation(name: String, key: String): List<Any?> = annotations(name).mapNotNull { (it as? Map<*, *>)?.get(key) }
+
+    /** The aggregate that it changes, when the ZDL says which (spec:flows/navigation-map#nav-r18). */
+    val aggregate: String? get() = method?.entity ?: ownedBy?.aggregates?.singleOrNull()
 
     /** The states in the `from` of its `@transition`. */
     val states: List<String> get() = annotation("transition", "from").flatMap { if (it is List<*>) it else listOf(it) }.map { it.toString() }.distinct()
@@ -91,9 +99,14 @@ internal class NavigationZdls(private val modules: Modules, models: List<Navigat
      * The name of each module that the event models use: the longest that they write, so that `Checkout` in one format and
      * `OrdersCheckout` in another are one.
      */
-    private val names: Map<Module, String> = models.flatMap { it.references.values }.map { it.module }.distinct()
-        .mapNotNull { written -> (modules.find(written) as? ModuleMatch.Found)?.let { it.module to Names.id(written) } }
+    private val lanes: List<Pair<String, ModuleMatch.Found>> = models.flatMap { it.references.values }.map { it.module }.distinct()
+        .mapNotNull { written -> (modules.findLane(written) as? ModuleMatch.Found)?.let { written to it } }
+
+    /** An aggregate is no name of its module, unless that is written before it. */
+    private val names: Map<Module, String> = lanes.mapNotNull { (written, lane) -> (if (lane.aggregate == null) written else lane.prefix)?.let { lane.module to Names.id(it) } }
         .groupBy({ it.first }, { it.second }).mapValues { (_, written) -> written.sorted().maxBy { it.length } }
+
+    private val inModels: Set<Module> = lanes.map { it.second.module }.toSet()
 
     private val operations = mutableMapOf<CommandRef, Operation>()
 
@@ -105,12 +118,13 @@ internal class NavigationZdls(private val modules: Modules, models: List<Navigat
         val method = model.blocks.methods[block.id]
         if (method != null) return operations.getOrPut(method.ref) { operation(Service(method.ref.module, method.ref.module.zdl!!, method.zdl.owner), method.zdl) }
         val reference = model.references[block.id]
+        model.blocks.responses[block.id]?.let { return Operation(nameOf(it.module), it.type, null, null, it) }
         return Operation((reference?.module ?: context)?.let { known(it) }, reference?.name ?: block.name, null, null)
     }
 
     private fun operation(service: Service, method: ZdlMethod) = Operation(nameOf(service.module), method.name, method, service)
 
-    private fun known(module: String): String = (modules.find(module) as? ModuleMatch.Found)?.let { names[it.module] } ?: Names.id(module)
+    private fun known(module: String): String = (modules.findLane(module) as? ModuleMatch.Found)?.let { if (it.aggregate == null) names[it.module] else nameOf(it.module) } ?: Names.id(module)
 
     /** An event, by its module and its name. */
     fun event(model: NavigationModel, block: EventModelBlock.Event): String {
@@ -133,6 +147,7 @@ internal class NavigationZdls(private val modules: Modules, models: List<Navigat
         .minWithOrNull(compareBy({ !it.isGet }, { it.method?.definition?.get("parameter") != null }))
 
     fun placeOf(operation: Operation): NavigationPlace? = operation.ownedBy?.let { place(it, "${location(operation)}.name") }
+        ?: operation.response?.let { response -> listOf("entities", "inputs", "outputs").firstNotNullOfOrNull { place(response.module, response.zdl, "$it.${response.type}.name") } }
 
     private fun location(operation: Operation) = "services.${operation.service}.methods.${operation.name}"
 
@@ -143,9 +158,11 @@ internal class NavigationZdls(private val modules: Modules, models: List<Navigat
         return NavigationFix("Write @ui(onSuccess: \"$page\") in '${command.name}'", file.path, listOf(edit))
     }
 
-    private fun place(service: Service, location: String): NavigationPlace? {
-        val at = service.zdl.model.getLocations()[location] as? IntArray ?: return null
-        return NavigationPlace(service.module.file!!.path, at[2], at[3] + 1, at[5] + 1)
+    private fun place(service: Service, location: String): NavigationPlace? = place(service.module, service.zdl, location)
+
+    private fun place(module: Module, zdl: ZdlLookup, location: String): NavigationPlace? {
+        val at = zdl.model.getLocations()[location] as? IntArray ?: return null
+        return NavigationPlace(module.file!!.path, at[2], at[3] + 1, at[5] + 1)
     }
 
     fun inputOf(operation: Operation): List<NavigationField> {
@@ -156,8 +173,8 @@ internal class NavigationZdls(private val modules: Modules, models: List<Navigat
     }
 
     fun outputOf(operation: Operation): List<NavigationField> {
-        val zdl = operation.ownedBy?.zdl ?: return emptyList()
-        return operation.method?.returnType?.let { fieldsOf(zdl, it) }.orEmpty()
+        val zdl = operation.response?.zdl ?: operation.ownedBy?.zdl ?: return emptyList()
+        return operation.type?.let { fieldsOf(zdl, it) }.orEmpty()
     }
 
     private fun fieldsOf(zdl: ZdlLookup, type: String, isInList: Boolean = false): List<NavigationField> = zdl.fieldsOf(type).map { (name, definition) ->
@@ -185,8 +202,8 @@ internal class NavigationZdls(private val modules: Modules, models: List<Navigat
      * systems, so the modules are those that the event models use and the ones in a folder with them.
      */
     fun unused(used: Set<Operation>): List<NavigationUnused> {
-        val folders = names.keys.mapNotNull { it.file?.path }.map(::folder).toSet()
-        return modules.all.filter { module -> module in names || module.file?.path?.let(::folder) in folders && modules.find(module.name) is ModuleMatch.Found }
+        val folders = inModels.mapNotNull { it.file?.path }.map(::folder).toSet()
+        return modules.all.filter { module -> module in inModels || module.file?.path?.let(::folder) in folders && modules.find(module.name) is ModuleMatch.Found }
             .flatMap { module ->
                 val zdl = module.zdl ?: return@flatMap emptyList()
                 (zdl.model["services"] as? Map<*, *>).orEmpty().keys.map { Service(module, zdl, it.toString()) }.filter { it.hasUi }

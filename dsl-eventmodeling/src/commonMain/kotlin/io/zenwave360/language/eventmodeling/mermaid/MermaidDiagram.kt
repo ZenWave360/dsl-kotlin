@@ -120,6 +120,9 @@ internal class MermaidDiagram(val source: MermaidText) {
         if (sources.isEmpty()) afterFailed[at] else sources.any { source -> numbers[source.text].let { it == null || it > at } }
     }
 
+    /** Whether a frame that is wrong was right before this one. */
+    fun followsFailed(at: Int): Boolean = at in failedAt
+
     private fun checkSources(index: Int, frame: Frame) = frame.sources.forEach { source ->
         val at = numbers[source.text]
         when {

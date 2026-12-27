@@ -15,6 +15,7 @@ internal class SeenBefore(
     private val model: EventModel, private val graph: EventModelGraph, private val blocks: ZdlBlocks, private val written: (View) -> Shown? = { null },
 ) {
     private val shownBy = mutableMapOf<CommandRef, Shown?>()
+    private val shownByType = mutableMapOf<Pair<Module, String>, Shown?>()
 
     /** What a view shows: all of it when it [isWhole]. Without a ZDL it has [looseIds]: nobody knows what its ids are of. */
     class Shown(val data: ZdlShownData, val isWhole: Boolean = true, val looseIds: Boolean = false)
@@ -50,6 +51,7 @@ internal class SeenBefore(
     }
 
     private fun shownBy(view: View): Shown? {
+        blocks.responses[view.id]?.let { return shownByType.getOrPut(it.module to it.type) { it.zdl.shownBy(it.type).takeIf { data -> data.complete }?.let(::Shown) } }
         val method = blocks.methods[view.id] ?: return written(view)
         return shownBy.getOrPut(method.ref) { method.zdl.shown.takeIf { it.complete }?.let(::Shown) }
     }

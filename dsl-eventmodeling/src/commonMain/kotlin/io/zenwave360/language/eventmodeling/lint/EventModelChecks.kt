@@ -63,9 +63,14 @@ internal class EventModelChecks(private val model: EventModel, references: Map<S
 
     /** spec:flows/event-modeling#em-r19. What is shown counts as in [SeenBefore]: also what is inside, and the id of an entity. */
     private fun checkOutput(view: View) {
-        val method = methods[view.id]?.zdl ?: return
-        val zdl = methods.getValue(view.id).ref.module.zdl ?: return
-        val shown = method.shown.takeIf { it.complete } ?: return
+        val response = blocks.responses[view.id]
+        val method = methods[view.id]
+        val zdl = response?.zdl ?: method?.ref?.module?.zdl ?: return
+        val type = response?.type ?: method?.zdl?.returnType
+        val isArrayReturned = response?.isList ?: (method?.zdl?.definition?.get("returnTypeIsArray") == true)
+        val does = if (response != null) "'$type' does not have" else "View '${method?.zdl?.name}' does not return"
+        val owner = if (response != null) "'$type'" else "view '${method?.zdl?.name}'"
+        val shown = zdl.shownBy(type).takeIf { it.complete } ?: return
         fun check(data: List<EventModelField>, type: String?) {
             val fields = type?.let(zdl::fieldsOf).orEmpty()
             data.forEach { datum ->
@@ -74,15 +79,15 @@ internal class EventModelChecks(private val model: EventModel, references: Map<S
                 val isArray = field?.get("isArray") == true
                 when {
                     // the ZDL gives no name to a list that it returns
-                    field == null && datum.isList == true && method.definition["returnTypeIsArray"] == true && (datum.type == type || datum.type == null) -> check(datum.fields.orEmpty(), type)
-                    field == null && !shown.shows(datum.name) -> warning("em.output-unknown", "View '${method.name}' does not return '${datum.name}'.", datum.place)
+                    field == null && datum.isList == true && isArrayReturned && (datum.type == type || datum.type == null) -> check(datum.fields.orEmpty(), type)
+                    field == null && !shown.shows(datum.name) -> warning("em.output-unknown", "$does '${datum.name}'.", datum.place)
                     itsType != null && (isOther(datum, itsType, isArray) || (datum.fields != null && !isArray)) ->
-                        warning("em.output-type", "'${datum.name}' of view '${method.name}' is $itsType${if (isArray) "[]" else ""}, not ${typeOf(datum)}.", datum.place)
+                        warning("em.output-type", "'${datum.name}' of $owner is $itsType${if (isArray) "[]" else ""}, not ${typeOf(datum)}.", datum.place)
                     else -> check(datum.fields.orEmpty(), itsType)
                 }
             }
         }
-        check(view.fields.orEmpty(), method.returnType)
+        check(view.fields.orEmpty(), type)
     }
 
     private fun checkView(view: View) {

@@ -39,6 +39,19 @@ class ZdlLookup(val model: ZdlModel) {
         return ZdlMethod(this, owner, name, method, ZdlStateMachines.targetEntity(model, aggregates, method))
     }
 
+    /** The aggregates that [service] is for, by the name that it writes and, for an `aggregate` block, its root entity too. */
+    fun aggregatesOf(service: String): List<String> = ((services[service] as? Map<*, *>)?.get("aggregates") as? List<*>).orEmpty().map { it.toString() }
+        .flatMap { listOfNotNull(it, (model.getAggregates()[it] as? Map<*, *>)?.get("aggregateRoot") as? String) }.distinct()
+
+    /** The services and the aggregates that each one is for. */
+    val aggregatesByService: Map<String, List<String>> by lazy { services.keys.map { it.toString() }.associateWith(::aggregatesOf) }
+
+    /** Whether [name] is an entity, an input or an output, which a method may return. */
+    fun hasType(name: String): Boolean = listOf(model.getEntities(), model.getInputs(), model.getOutputs()).any { name in it }
+
+    /** An entity, an input, an output or an event, as the parser gives it. */
+    fun definitionOf(type: String): Map<*, *>? = type(type)
+
     /** The commands called [name] of the `aggregate` blocks. */
     fun aggregateCommands(name: String): List<ZdlMethod> = model.getAggregates().mapNotNull { (owner, value) ->
         val aggregate = value as? Map<*, *> ?: return@mapNotNull null
@@ -75,6 +88,23 @@ class ZdlLookup(val model: ZdlModel) {
             fields[name.toString()] = ZdlTypeField(name.toString(), field as? Map<*, *> ?: emptyMap<Any, Any>(), isCopied = false)
         }
         return fields
+    }
+
+    /** The data that something of [type] has; none when it is null. */
+    fun shownBy(type: String?): ZdlShownData {
+        val fields = mutableSetOf<String>()
+        val identified = mutableSetOf<String>()
+        val seen = mutableSetOf<String>()
+        fun read(type: String) {
+            if (type(type) == null || !seen.add(type)) return
+            val ofType = fieldsOf(type)
+            val isIdentified = isIdentified(type)
+            if (isIdentified) identified += type
+            fields += ofType.map { it.name }.filterNot { isIdentified && it == "id" }
+            ofType.forEach { field -> (field.definition["type"] as? String)?.let(::read) }
+        }
+        type?.let(::read)
+        return ZdlShownData(fields, identified, complete = type == null || seen.isNotEmpty())
     }
 
     /** Whether [type] is an entity with an id of its own: not one written inside a field. */
@@ -176,19 +206,8 @@ class ZdlMethod internal constructor(
     val idOf: String? get() =
         (options.firstOrNull { it["name"] == "entityForId" }?.get("value") as? String) ?: entity ?: returnType?.takeIf { zdl.isIdentified(it) }
 
-    val shown: ZdlShownData get() {
-        val fields = mutableSetOf<String>()
-        val identified = mutableSetOf<String>()
-        val seen = mutableSetOf<String>()
-        fun read(type: String) {
-            if (zdl.type(type) == null || !seen.add(type)) return
-            val ofType = zdl.fieldsOf(type)
-            val isIdentified = zdl.isIdentified(type)
-            if (isIdentified) identified += type
-            fields += ofType.map { it.name }.filterNot { isIdentified && it == "id" }
-            ofType.forEach { field -> (field.definition["type"] as? String)?.let(::read) }
-        }
-        returnType?.let(::read)
-        return ZdlShownData(fields, identified, complete = returnType == null || seen.isNotEmpty())
-    }
+    val shown: ZdlShownData get() = zdl.shownBy(returnType)
+
+    /** Whether [type] is what it returns, or one of the others of its result union. */
+    fun returns(type: String): Boolean = type == returnType || (definition["errors"] as? List<*>).orEmpty().any { (it as? Map<*, *>)?.get("name") == type }
 }

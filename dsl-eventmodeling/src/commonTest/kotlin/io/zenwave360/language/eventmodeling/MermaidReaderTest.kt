@@ -90,9 +90,9 @@ class MermaidReaderTest {
     @Test
     fun aNameHasItsModule() = assertEquals(
         listOf(
-            "ERROR em.name 2:11-16 A command is written Module.command or Module.Service.command, not 'place'.",
+            "ERROR em.name 2:11-16 A command is written Module.command, Aggregate.command or Module.Service.command, not 'place'.",
             "ERROR em.name 3:11-17 An event is written Module.Event, not 'Placed'.",
-            "ERROR em.name 4:11-18 A view is written Module.query or Module.Service.query, not 'A.B.C.D'.",
+            "ERROR em.name 4:11-18 A view is written Module.query, Aggregate.query or Module.Service.query, not 'A.B.C.D'.",
         ),
         findings("eventmodeling\ntf 01 cmd place\ntf 02 evt Placed\ntf 03 rmo A.B.C.D\n"),
     )

@@ -698,10 +698,10 @@ class NavigationMapTest {
         val expected = """
             {"screens":[{"id":"Client.Order","actor":"Client","actorTitle":"Client","title":"Order","origin":"model","isEntry":true,"views":[],"actions":["Client.Order/Shop.S.close"],"journeys":["a"],
             "sources":[{"file":"a.mmd","line":3,"column":10,"endColumn":22}]}],
-            "actions":[{"id":"Client.Order/Shop.S.close","screen":"Client.Order","module":"Shop","service":"S","name":"close","title":"Close","description":null,"isInZdl":true,"fieldsFrom":"zdl","states":[],
+            "actions":[{"id":"Client.Order/Shop.S.close","screen":"Client.Order","module":"Shop","service":"S","aggregate":"Order","name":"close","title":"Close","description":null,"isInZdl":true,"fieldsFrom":"zdl","states":[],
             "input":[{"name":"id","title":"Id","type":null,"isList":false,"required":true,"values":[],"description":null,"fields":[],"origin":"missing"}],
-            "results":[{"kind":"event","name":"Closed","title":"Closed","description":null,"to":null,"staysOnForm":false,"page":null},
-            {"kind":"error","name":"Late","title":"Late","description":null,"to":null,"staysOnForm":true,"page":null}],
+            "results":[{"kind":"event","name":"Closed","title":"Closed","description":null,"to":null,"staysOnForm":false,"page":null,"arrival":null},
+            {"kind":"error","name":"Late","title":"Late","description":null,"to":null,"staysOnForm":true,"page":null,"arrival":null}],
             "journeys":["a"],"sources":[{"file":"a.mmd","line":4,"column":11,"endColumn":21}],"zdl":{"file":"s.zdl","line":4,"column":3,"endColumn":8}}],
             "views":[],
             "edges":[{"from":"Client.Order","to":"Client.Order/Shop.S.close","kind":"action","names":[]}],

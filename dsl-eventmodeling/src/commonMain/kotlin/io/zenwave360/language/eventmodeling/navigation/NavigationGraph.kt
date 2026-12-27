@@ -56,13 +56,14 @@ data class NavigationScreen(
 
 /**
  * A command on a screen (spec:flows/navigation-map#nav-r3). [isInZdl] is false when it is in no ZDL, and then nobody knows its errors,
- * and its input is what the event model writes, as [fieldsFrom] says: null when nothing does. [states] are the ones where it can be used, none when it is in any. [zdl] is where the ZDL has it.
+ * and its input is what the event model writes, as [fieldsFrom] says: null when nothing does. [aggregate] is the one it changes, null when no ZDL says it. [states] are the ones where it can be used, none when it is in any. [zdl] is where the ZDL has it.
  */
 data class NavigationAction(
     val id: String,
     val screen: String,
     val module: String?,
     val service: String?,
+    val aggregate: String?,
     val name: String,
     val title: String,
     val description: String?,
@@ -100,11 +101,27 @@ enum class NavigationDatumOrigin { SHOWN, TYPED, MISSING }
 /** In the JSON, a field with one more property: [origin], null when it is not known because a view before it is not. */
 data class NavigationDatum(val field: NavigationField, val origin: NavigationDatumOrigin?)
 
-enum class NavigationResultKind { EVENT, ERROR }
+enum class NavigationResultKind {
+    EVENT,
+    ERROR,
+
+    /** What comes back from the command without an event. */
+    VIEW,
+}
+
+/** How the screen after a result has its data (spec:flows/navigation-map#nav-r18). */
+enum class NavigationArrival {
+    /** The command returns them. */
+    RESPONSE,
+
+    /** A query loads them. */
+    REDIRECT,
+}
 
 /**
- * An event or an error of a command (spec:flows/navigation-map#nav-r4). [to] is the screen it leads to, null when it leads to none. An
+ * An event or an error of a command, or a view that comes back from it (spec:flows/navigation-map#nav-r4, nav-r18). [to] is the screen it leads to, null when it leads to none. An
  * error [staysOnForm] when its `@ui` does not say a page; [page] is the one it says, which may be on no screen.
+ * [arrival] is null for an error, and when nothing says it.
  */
 data class NavigationResult(
     val kind: NavigationResultKind,
@@ -114,12 +131,13 @@ data class NavigationResult(
     val to: String?,
     val staysOnForm: Boolean,
     val page: String?,
+    val arrival: NavigationArrival? = null,
 )
 
 enum class NavigationViewKind { LIST, DETAIL }
 
 /**
- * A query. It is a list when it returns an array, [type] is what it returns, [output] its fields and [input] what it asks for. In no ZDL
+ * A query, or the response of a command: the type [name] that it returns. It is a list when it returns an array, [type] is what it returns, [output] its fields and [input] what it asks for. In no ZDL
  * it has no [type] or [input], its [output] is what the event model writes, as [fieldsFrom] says, and it is a list by its name; without
  * any of those its [kind] is null (spec:flows/navigation-map#nav-r16).
  */
@@ -143,7 +161,7 @@ enum class NavigationEdgeKind {
     /** From a screen to one of its actions. */
     ACTION,
 
-    /** From an action to a screen, by the events in `names`. */
+    /** From an action to a screen, by the events or the views in `names`. */
     SUCCESS,
 
     /** From an action to a screen, by the errors in `names`. One that stays on the form has no edge. */

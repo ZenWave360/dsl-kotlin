@@ -72,7 +72,7 @@ class NavigationMaps(private val modeling: EventModeling = EventModeling()) {
     /** Those of the modules that the event models name, and the ones in a folder with them: the host may offer those of other systems. */
     private fun brokenZdls(models: List<NavigationModel>, modules: Modules): List<NavigationProblem> {
         val named = models.flatMap { model -> model.references.values.map { it.module } }.distinct().mapNotNull { name ->
-            when (val match = modules.find(name)) {
+            when (val match = modules.findLane(name)) {
                 is ModuleMatch.Found -> match.module
                 is ModuleMatch.Failed -> match.module
             }

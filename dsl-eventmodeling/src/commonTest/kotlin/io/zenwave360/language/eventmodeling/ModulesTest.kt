@@ -32,7 +32,7 @@ class ModulesTest {
 
     @Test
     fun aNameThatIsNotAtTheEndIsMissingAndIsReportedOnce() {
-        assertEquals(listOf("em.module-missing" to "No ZDL has an id that ends in 'Orders'."), find("Orders", checkout))
+        assertEquals(listOf("em.module-missing" to "No ZDL has an id that ends in 'Orders', nor an aggregate with that name."), find("Orders", checkout))
         val finding = check("slices:\n  A:\n    - e: Orders/Done\n    - c: orders/X.y\n", listOf(checkout)).single()
         assertEquals("ERROR em.module-missing emlang a.em.yaml:3:10-21", finding.at)
     }

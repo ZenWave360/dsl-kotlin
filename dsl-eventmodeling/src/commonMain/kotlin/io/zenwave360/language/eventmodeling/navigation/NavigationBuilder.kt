@@ -35,14 +35,14 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         val isNothing: Boolean get() = views.isEmpty() && screens.isEmpty()
     }
 
-    /** An event of an action. [toFrom] is where it leads each time, by the place of the command, and [to] the first of those. */
-    private class Outcome(val name: String, val to: Screen?, val toFrom: Map<NavigationPlace, Screen>, val isSeen: Boolean, val places: List<NavigationPlace>)
+    /** An event of an action, or a view that comes back from it. [toFrom] is where it leads each time, by the place of the command, and [to] the first of those. */
+    private class Outcome(val kind: NavigationResultKind, val name: String, val arrival: NavigationArrival?, val to: Screen?, val toFrom: Map<NavigationPlace, Screen>, val isSeen: Boolean, val places: List<NavigationPlace>)
 
     private val stretches = models.flatMap { it.stretches }
 
     /** What the event models write of the commands and the views that are in no ZDL (spec:flows/navigation-map#nav-r15). */
     private val written: Map<Operation, WrittenFields> = stretches.flatMap { stretch -> stretch.blocks.mapNotNull { block -> operation(stretch.model, block)?.let { it to block.fields } } }
-        .filter { (operation, fields) -> operation.method == null && fields != null }.groupBy({ it.first }, { it.second!! }).mapValues { WrittenFields(it.value) }
+        .filter { (operation, fields) -> !operation.isInZdl && fields != null }.groupBy({ it.first }, { it.second!! }).mapValues { WrittenFields(it.value) }
     private val seenBefore = models.associateWith { model -> model.seenBefore { view -> operation(model, view)?.let(::shownBy) } }
     private val screens = linkedMapOf<String, Screen>()
     private val actions = linkedMapOf<String, Action>()
@@ -127,6 +127,23 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
                 screen.views += views.map { task.view(it) }
                 if (task.lastPerson == null) views.forEach { screensOf.getOrPut(it) { linkedSetOf() } += screen }
             }
+        }
+        addResponses()
+    }
+
+    /** spec:flows/navigation-map#nav-r18: a response that no screen follows stays on the one of its command, and none is drawn twice. */
+    private fun addResponses() {
+        forEachBlock { at, block, _ ->
+            val model = at.stretch.model
+            if (block !is View || model.isResponse(block) != true || model.after(block).isNotEmpty() || block in screensOf) return@forEachBlock
+            model.answeredBy(block).flatMap(model::before).filter { it.isPerson }.map { screen(it as Trigger) }.forEach { screen ->
+                screensOf.getOrPut(block) { linkedSetOf() } += screen
+                screen.views += at.stretch.view(block)
+            }
+        }
+        screens.values.forEach { screen ->
+            val queried = screen.views.filter { it.method != null }.map { it.type to it.isList }.toSet()
+            screen.views.removeAll { it.response != null && (it.type to it.isList) in queried }
         }
     }
 
@@ -243,8 +260,28 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         return times.map { (id, all) ->
             val event = all.first().second
             val toFrom = screensFrom[id].orEmpty()
-            Outcome(event.name, toFrom.values.firstOrNull(), toFrom, all.any { !it.third.isNothing } || id in seenEvents, all.map { place(it.second.place) })
+            val arrival = all.firstNotNullOfOrNull { (stretch, _, after) -> arrival(stretch.model, after.views) }
+            Outcome(NavigationResultKind.EVENT, event.name, arrival, toFrom.values.firstOrNull(), toFrom, all.any { !it.third.isNothing } || id in seenEvents, all.map { place(it.second.place) })
+        } + answers(action)
+    }
+
+    /** What comes back from an action without an event, one for each time that it is another (spec:flows/navigation-map#nav-r18). */
+    private fun answers(action: Action): List<Outcome> {
+        class Answer(val time: Pair<Stretch, Command>, val views: List<View>)
+        return action.times.mapNotNull { time ->
+            val model = time.first.model
+            val views = model.after(time.second).filterIsInstance<View>().filterNot(model::isForNobody)
+            if (views.isEmpty()) null else Answer(time, views)
+        }.groupBy { answer -> answer.views.map { answer.time.first.view(it) } }.map { (views, all) ->
+            val toFrom = linkedMapOf<NavigationPlace, Screen>()
+            all.forEach { answer -> destination(action.screen, answer.time.first, After(answer.views, emptyList()))?.let { toFrom.getOrPut(place(answer.time.second.place)) { it } } }
+            val first = all.first()
+            Outcome(NavigationResultKind.VIEW, views.first().name, arrival(first.time.first.model, first.views), toFrom.values.firstOrNull(), toFrom, true, all.flatMap { it.views }.map { place(it.place) })
         }
+    }
+
+    private fun arrival(model: NavigationModel, views: List<View>): NavigationArrival? = views.mapNotNull(model::isResponse).let {
+        if (true in it) NavigationArrival.RESPONSE else if (false in it) NavigationArrival.REDIRECT else null
     }
 
     private val seenEvents: Set<String> by lazy {
@@ -267,7 +304,7 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
             model.after(block).forEach { next ->
                 when {
                     next is View && !model.isForNobody(next) -> // of a row, not those that come after another event
-                        views += model.rowOf(next).filter { it == next || (!model.isForNobody(it) && model.before(it).none { cause -> cause is Event && cause != block }) }
+                        views += model.rowOf(next).filter { it == next || (!model.isForNobody(it) && model.before(it).none { cause -> (cause is Event || cause is Command) && cause != block }) }
                     next.isPerson -> people += next as Trigger
                     next is Command && model.isAskedByPerson(next) -> Unit
                     else -> pending += next
@@ -293,7 +330,7 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
     private fun built(action: Action, events: List<Outcome>): NavigationAction {
         val command = action.command
         events.forEach { event -> event.to?.let { join(action.id, it.id, NavigationEdgeKind.SUCCESS, event.name) } }
-        val results = events.map { NavigationResult(NavigationResultKind.EVENT, it.name, Names.title(it.name), null, it.to?.id, staysOnForm = false, page = null) } +
+        val results = events.map { NavigationResult(it.kind, it.name, if (it.kind == NavigationResultKind.VIEW) Names.titleOfQuery(it.name) else Names.title(it.name), null, it.to?.id, staysOnForm = false, page = null, it.arrival) } +
             command.errors.map { error ->
                 val page = UiPage.afterFailure(command, error)
                 val to = page?.let { screensOf(it, action.screen) }?.let { found -> found.firstOrNull { it.journeys.any(action.journeys::contains) } ?: found.firstOrNull() }
@@ -309,7 +346,7 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
             find("nav.input-missing", Severity.WARNING, "'${command.name}' needs ${missing.joinToString(", ")}, which no screen shows before and nobody knows by heart.", missingAt(action, missing), action.screen, action)
         }
         return NavigationAction(
-            action.id, action.screen.id, command.module, command.service, command.name, Names.title(command.name), command.description, command.method != null, fieldsFrom(command), command.states,
+            action.id, action.screen.id, command.module, command.service, command.aggregate, command.name, Names.title(command.name), command.description, command.method != null, fieldsFrom(command), command.states,
             input, results, action.journeys.names(), action.sources.toList(), zdls.placeOf(command),
         )
     }
@@ -394,12 +431,12 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
     private fun List<SeenBefore.Data>.has(name: String, idOf: String?): Boolean? =
         map { it.has(name, idOf) }.let { if (true in it) true else if (null in it) null else false }
 
-    private fun shownBy(view: Operation): SeenBefore.Shown? = if (view.method != null) view.shown else written[view]?.shown
+    private fun shownBy(view: Operation): SeenBefore.Shown? = if (view.isInZdl) view.shown else written[view]?.shown
 
     private fun inputOf(operation: Operation): List<NavigationField> = if (operation.method != null) zdls.inputOf(operation) else written[operation]?.toFields().orEmpty()
 
     private fun fieldsFrom(operation: Operation): NavigationFieldsFrom? =
-        if (operation.method != null) NavigationFieldsFrom.ZDL else if (operation in written) NavigationFieldsFrom.MODEL else null
+        if (operation.isInZdl) NavigationFieldsFrom.ZDL else if (operation in written) NavigationFieldsFrom.MODEL else null
 
     /** The first place of the action where one of the data [missing] is not shown. */
     private fun missingAt(action: Action, missing: List<String>): NavigationPlace {
@@ -436,16 +473,16 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
     )
 
     private fun built(view: Operation, sources: Set<NavigationPlace>): NavigationView {
-        val output = if (view.method != null) zdls.outputOf(view) else inputOf(view)
+        val output = if (view.isInZdl) zdls.outputOf(view) else inputOf(view)
         return NavigationView(
             view.id, view.module, view.service, view.name, Names.titleOfQuery(view.name), view.description, kindOf(view, output), fieldsFrom(view),
-            view.method?.returnType, zdls.inputOf(view), output, sources.toList(), zdls.placeOf(view),
+            view.type, zdls.inputOf(view), output, sources.toList(), zdls.placeOf(view),
         )
     }
 
     /** spec:flows/navigation-map#nav-r16: a list that is written as a field is a table inside a detail. */
     private fun kindOf(view: Operation, output: List<NavigationField>): NavigationViewKind? = when {
-        view.method != null -> if (view.isList) NavigationViewKind.LIST else NavigationViewKind.DETAIL
+        view.isInZdl -> if (view.isList) NavigationViewKind.LIST else NavigationViewKind.DETAIL
         output.any { it.isList } -> NavigationViewKind.DETAIL
         Names.isList(view.name) -> NavigationViewKind.LIST
         else -> if (output.isEmpty()) null else NavigationViewKind.DETAIL

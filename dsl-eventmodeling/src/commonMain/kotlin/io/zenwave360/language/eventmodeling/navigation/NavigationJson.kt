@@ -20,9 +20,9 @@ import kotlinx.serialization.json.put
  * field    { name, title, type?, isList, required, values: [string], description?, fields: [field] }
  * graph    { screens, actions, views, edges, unused, findings, files }
  * screens  [{ id, actor?, actorTitle?, title, origin: "model" | "unnamed" | "zdl", isEntry, views: [id], actions: [id], journeys: [string], sources: [place] }]
- * actions  [{ id, screen: id, module?, service?, name, title, description?, isInZdl, fieldsFrom?: "zdl" | "model", states: [string],
+ * actions  [{ id, screen: id, module?, service?, aggregate?, name, title, description?, isInZdl, fieldsFrom?: "zdl" | "model", states: [string],
  *             input: [field & { origin?: "shown" | "typed" | "missing" }],
- *             results: [{ kind: "event" | "error", name, title, description?, to?: id, staysOnForm, page? }],
+ *             results: [{ kind: "event" | "error" | "view", name, title, description?, to?: id, staysOnForm, page?, arrival?: "response" | "redirect" }],
  *             journeys: [string], sources: [place], zdl?: place }]
  * views    [{ id, module?, service?, name, title, description?, kind?: "list" | "detail", fieldsFrom?: "zdl" | "model", type?, input: [field], output: [field], sources: [place], zdl?: place }]
  * edges    [{ from: id, to: id, kind: "action" | "success" | "failure" | "open" | "next", names: [string] }]
@@ -56,6 +56,7 @@ private fun json(graph: NavigationGraph): JsonObject = buildJsonObject {
         put("screen", it.screen)
         put("module", it.module)
         put("service", it.service)
+        put("aggregate", it.aggregate)
         put("name", it.name)
         put("title", it.title)
         put("description", it.description)
@@ -74,6 +75,7 @@ private fun json(graph: NavigationGraph): JsonObject = buildJsonObject {
             put("to", result.to)
             put("staysOnForm", result.staysOnForm)
             put("page", result.page)
+            put("arrival", result.arrival?.let(::name))
         }
         strings("journeys", it.journeys)
         list("sources", it.sources) { place -> place(place) }

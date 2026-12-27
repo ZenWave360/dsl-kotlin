@@ -35,6 +35,11 @@ class ZdlFile private constructor(val path: String, private val text: (() -> Str
     /** False when it surely has no `@listener` of [event], without parsing it. */
     internal fun mayListenTo(event: String): Boolean = content?.let { "@listener" in it && event in it } ?: true
 
+    private val words: String? by lazy { content?.replace("_", "")?.lowercase() }
+
+    /** False when it surely has nothing called [normalized], without parsing it. */
+    internal fun mayName(normalized: String): Boolean = words?.contains(normalized) ?: true
+
     companion object {
         /** A file whose text is read when it is needed. */
         @JvmStatic
