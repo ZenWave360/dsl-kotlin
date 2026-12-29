@@ -2,6 +2,7 @@ package io.zenwave360.language.zdl.internal
 
 import io.zenwave360.language.zdl.ZdlParser
 import io.zenwave360.language.utils.JSONPath
+import io.zenwave360.language.zdl.ZdlLookup
 import io.zenwave360.language.zdl.ZdlModel
 import kotlin.collections.iterator
 
@@ -174,7 +175,7 @@ class ZdlModelValidator {
 
         // Validate field exists on the aggregate root entity
         val fieldType = if (aggregateRoot != null && field != null)
-            JSONPath.get(model, "$.entities.$aggregateRoot.fields.$field.type") as? String
+            ZdlLookup(model).fieldType(aggregateRoot, field)
         else null
 
         if (field == null || fieldType == null) {
@@ -319,7 +320,7 @@ class ZdlModelValidator {
             val initial = lifecycle["initial"] as? String
 
             val fieldType = if (field != null)
-                JSONPath.get(model, "$.entities.$name.fields.$field.type") as? String
+                ZdlLookup(model).fieldType(name, field)
             else null
 
             if (field == null || fieldType == null) {
@@ -364,7 +365,7 @@ class ZdlModelValidator {
         val lifecycle = ((JSONPath.get(model, "$.entities.$entityName") as? Map<String, Any?>)
             ?.get("options") as? Map<String, Any?>)?.get("lifecycle") as? Map<String, Any?> ?: return null
         val field = lifecycle["field"] as? String ?: return null
-        val fieldType = JSONPath.get(model, "$.entities.$entityName.fields.$field.type") as? String ?: return null
+        val fieldType = ZdlLookup(model).fieldType(entityName, field) ?: return null
         if (!isEnum(model, fieldType)) return null
         @Suppress("UNCHECKED_CAST")
         return (JSONPath.get(model, "$.enums.$fieldType.values",

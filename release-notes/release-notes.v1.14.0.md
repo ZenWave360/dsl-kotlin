@@ -44,6 +44,7 @@ The experimental features may change or be removed in a later release.
 
 ## Fixes
 
+- The fields of `@copy(Type)` count as written ones in the linter (correlation, timers, inputs of commands), in `@lifecycle` and in the answers of commands.
 - A javadoc after a `//` line belongs to the next declaration.
 - The line of a flow, `start`, `when`, `do`, timer or `end` is that of its keyword, not of its doc comment.
 - One usage check of a flow that fails does not stop the others.

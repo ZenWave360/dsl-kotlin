@@ -152,7 +152,7 @@ class ZflZdlLinterTest {
         }
     """
 
-    private fun lint(zfl: String): List<String> {
+    private fun lint(zfl: String, ordersZdl: String = this.ordersZdl): List<String> {
         val zdls = mapOf("Orders" to ZdlParser().parseModel(ordersZdl), "Payments" to ZdlParser().parseModel(paymentsZdl))
         zdls.values.forEach { assertEquals(emptyList(), it.getProblems().filter { p -> p["severity"] != "WARNING" }.map { p -> p["message"] }) }
         val result = ZflLinter().lint(zfl, "flow.zfl")
@@ -326,5 +326,35 @@ class ZflZdlLinterTest {
         assertWarns("Outcome 'completed' expects 'Notification' to be SENT, but 'Notification' has no @lifecycle.", actual)
         assertWarns("Outcome 'archived' expects 'Order' to be ARCHIVED, but no command of its ZDL transitions to ARCHIVED.", actual)
         assertTrue(actual.none { "AUTHORIZED" in it || "'none'" in it || "be CONFIRMED" in it }, actual.joinToString("\n"))
+    }
+
+    /** The fields of `@copy` are fields of the type, for the correlation, the data of a start, a timer and a lifecycle. */
+    @Test
+    fun theFieldsOfACopyAreSeenAsTheOnesWrittenInTheType() {
+        fun String.replaced(from: String, to: String) = also { assertTrue(from in it, from) }.replace(from, to)
+        val copied = ordersZdl.trimIndent()
+            .replaced("orderId String required unique\n    customerId String\n    status OrderStatus\n    expiresAt Instant\n    note String", "note String")
+            .replaced("entity Order {", "@copy(OrderData)\nentity Order {")
+            .replaced("event OrderCreated {\n    orderId String\n    customerId String", "@copy(OrderKeys)\nevent OrderCreated {")
+            .replaced("event OrderConfirmed {\n    orderId String", "@copy(OrderKey)\nevent OrderConfirmed {")
+            .replaced("event OrderCancelled {\n    orderId String", "@copy(OrderKey)\nevent OrderCancelled {")
+            .replaced("input ConfirmOrderInput {\n    orderId String", "@copy(OrderKey)\ninput ConfirmOrderInput {") + """
+
+            entity OrderData {
+                orderId String required unique
+                customerId String
+                status OrderStatus
+                expiresAt Instant
+            }
+            input OrderKey { orderId String }
+            @copy(OrderKey) input OrderKeys { customerId String }
+        """.trimIndent()
+        val source = flow(goodView, extra = "timer at Order.expiresAt do cancelOrder", end = "completed: OrderConfirmed { Order: CONFIRMED }")
+
+        assertEquals(lint(source), lint(source, copied))
+        assertWarns(
+            "Event 'OrderConfirmed' cannot be correlated with view 'OrderView': it carries none of 'orderId', 'paymentId', 'notificationId'.",
+            lint(source, copied.replaced("@copy(OrderKey)\nevent OrderConfirmed", "event OrderConfirmed")),
+        )
     }
 }

@@ -80,7 +80,7 @@ data class ZdlCommandAnswers(
             val refused = outcomes.filter { !it.success }.flatMap { it.events }.toSet()
             val successes = outcomes.filter { it.success }.map { it.events }.ifEmpty { withEvents.filter { way -> way.isEmpty() || way.any { it !in refused } }.ifEmpty { listOf(emptyList()) } }
             val succeeding = successes.flatten().toSet()
-            fun fieldsOf(type: String) = ((model.getOutputs()[type] as? Map<*, *>)?.get("fields") as? Map<*, *>).orEmpty().values.mapNotNull { it as? Map<*, *> }
+            fun fieldsOf(type: String) = if (type in model.getOutputs()) ZdlLookup(model).fieldsOf(type).map { it.definition } else emptyList()
             fun typesOf(fields: List<Map<*, *>>) = fields.mapNotNull { it["type"] as? String }.distinct()
             val returned = returnType?.let(::fieldsOf).orEmpty()
             val failed = failures.associateWith(::fieldsOf).filterValues { it.isNotEmpty() }

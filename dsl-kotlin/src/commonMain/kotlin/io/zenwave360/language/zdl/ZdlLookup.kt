@@ -73,6 +73,9 @@ class ZdlLookup(val model: ZdlModel) {
      */
     fun fieldsOf(type: String): List<ZdlTypeField> = fieldsOf(type, emptySet()).values.toList()
 
+    /** The type of [field] of [type], its own or copied. */
+    internal fun fieldType(type: String, field: String): String? = fieldsOf(type).firstOrNull { it.name == field }?.definition?.get("type") as? String
+
     private fun fieldsOf(type: String, copying: Set<String>): Map<String, ZdlTypeField> {
         val definition = type(type) ?: return emptyMap()
         val fields = linkedMapOf<String, ZdlTypeField>()

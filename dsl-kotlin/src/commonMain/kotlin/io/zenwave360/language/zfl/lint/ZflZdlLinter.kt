@@ -130,10 +130,10 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
                 flow.timers.flatMap { listOfNotNull(it.after) + it.unless } + flow.end.endOutcomes.values.flatten())
                 .distinct().filterNot { it in starts || it in responses }
             used.forEach { name ->
-                val event = zdl.event(name)
+                val fields = zdl.eventFields(name)
                 when {
-                    event == null -> warn("Event '$name' cannot be correlated: no ZDL of the flow's systems declares it.", flow.sourceRef)
-                    names.none { it in fields(event) } -> warn(
+                    fields == null -> warn("Event '$name' cannot be correlated: no ZDL of the flow's systems declares it.", flow.sourceRef)
+                    names.none { it in fields } -> warn(
                         "Event '$name' cannot be correlated with view '${view.name}': it carries none of ${names.joinToString(", ") { "'$it'" }}.",
                         flow.sourceRef,
                     )
@@ -154,7 +154,7 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
         private fun checkStartFields() {
             val startFields = flow.starts.flatMap { it.fields.keys }.toSet()
             if (startFields.isEmpty()) return
-            val viewFields = view?.members.orEmpty().flatMap { member -> zdl.entity(member.aggregate)?.second?.let(::fields).orEmpty() }.toSet()
+            val viewFields = view?.members.orEmpty().flatMap { member -> zdl.entity(member.aggregate)?.let { (model) -> fields(model, member.aggregate) }.orEmpty() }.toSet()
             val triggered = flow.policies.flatMap { policy -> policy.triggers.map { policy.command to it } } +
                 flow.timers.map { it.command to it.after }
             val reported = mutableSetOf<String>()
@@ -166,7 +166,7 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
                     val carried = when {
                         trigger == null -> false
                         flow.starts.any { it.name == trigger } -> true
-                        else -> zdl.event(trigger)?.let { field in fields(it) } ?: true
+                        else -> zdl.eventFields(trigger)?.let { field in it } ?: true
                     }
                     if (carried || !reported.add("$field/$trigger/$commandName")) return@forEach
                     val emitters = flow.commands.filter { trigger != null && trigger in it.publishedEvents() }.map { it.name }
@@ -409,8 +409,9 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
         fun entity(name: String): Pair<ZdlModel, Map<String, Any?>>? =
             zdls.values.firstNotNullOfOrNull { model -> model.getEntities().map(name)?.let { model to it } }
 
-        fun event(name: String): Map<String, Any?>? =
-            zdls.values.firstNotNullOfOrNull { it.getEvents().map(name) }
+        /** The fields of the event [name], null when no ZDL declares it. */
+        fun eventFields(name: String): List<String>? =
+            zdls.values.firstOrNull { it.getEvents().map(name) != null }?.let { fields(it, name) }
 
         fun has(system: String): Boolean = system in zdls
 
@@ -426,8 +427,7 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
             models.forEach { model ->
                 val method = ZdlLookup(model).methods(null, command).firstOrNull() ?: return@forEach
                 val parameter = method.definition["parameter"] as? String ?: return emptyList()
-                val type = model.getInputs().map(parameter) ?: model.getEntities().map(parameter) ?: return emptyList()
-                return fields(type)
+                return fields(model, parameter)
             }
             return null
         }
@@ -444,20 +444,19 @@ class ZflZdlLinter(private val walker: ZflLifecycleWalker = ZflLifecycleWalker()
         @Suppress("UNCHECKED_CAST")
         fun MutableMap<String, Any?>.map(name: String): Map<String, Any?>? = this[name] as? Map<String, Any?>
 
-        @Suppress("UNCHECKED_CAST")
-        fun Map<String, Any?>.fieldMap(): Map<String, Any?> = this["fields"] as? Map<String, Any?> ?: emptyMap()
-
-        fun fields(type: Map<String, Any?>): List<String> = type.fieldMap().keys.toList()
+        /** With the ones of `@copy`, as every reader of a ZDL has them. */
+        fun fields(model: ZdlModel, type: String): List<String> = ZdlLookup(model).fieldsOf(type).map { it.name }
 
         /**
          * Follows [path] from [entity] through its fields and nested types. `id` is the implicit identifier of an
          * entity or aggregate, not of an input, output or event: present, unique, and of a type that the ZDL leaves to the generator.
          */
         fun resolve(model: ZdlModel, entity: Map<String, Any?>, path: List<String>): ResolvedField {
+            val lookup = ZdlLookup(model)
             var current: Map<String, Any?> = entity
             var isEntity = true
             path.forEachIndexed { index, segment ->
-                val field = current.fieldMap()[segment] as? Map<*, *>
+                val field = lookup.fieldsOf(current["name"].toString()).firstOrNull { it.name == segment }?.definition
                 if (field == null) {
                     if (segment == "id" && index == path.lastIndex && isEntity) return ResolvedField(type = IMPLICIT_ID, unique = true)
                     return ResolvedField(missing = "'${current["name"]}' has no field '$segment'")
