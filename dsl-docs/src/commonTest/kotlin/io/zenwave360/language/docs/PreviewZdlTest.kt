@@ -88,8 +88,9 @@ class PreviewZdlTest {
         assertTrue(page.contains("## Rules"), page)
         assertTrue(page.contains("<summary>audit</summary>"), page)
         assertTrue(page.contains("<summary>orderNumberUnique</summary>"), page)
-        assertTrue(page.contains("Aggregate: Order"), page)
-        assertFalse(page.contains("Aggregate: Customer"), page)
+        val order = page.substringAfter("<summary>Order</summary>").substringBefore("<summary>Customer</summary>")
+        assertTrue(order.contains("<summary>orderNumberUnique</summary>") && !order.contains("<summary>audit</summary>"), page)
+        assertFalse(page.contains("Aggregate: "), page)
 
         val noApis = preview("@aggregate\nentity Invoice { id UUID }")
         assertFalse(noApis.contains("## APIs"), noApis)
@@ -172,6 +173,41 @@ class PreviewZdlTest {
     }
 
     /** spec:dsl-kotlin/zdl-diagrams#zd-r3 */
+    @Test
+    fun theRulesOfAnAggregateAreInsideItAndTheGlobalOnesInTheirSection() {
+        val page = preview(
+            """
+            @lifecycle(field: status, initial: NEW) entity Order { status Status }
+            enum Status { NEW, PAID }
+            aggregate OrderAggregate (Order) { }
+            @aggregate entity Customer { name String }
+            rules (OrderAggregate) { byName "By name" }
+            rules (Order) { byRoot "By root" }
+            rules (Customer) { ofCustomer "Of the customer" }
+            rules (Missing) { ofNobody "Of nobody" }
+            rules { audit "Every change is audited" }
+            service Orders for (Order) {
+                @transition(from: NEW, to: PAID)
+                @rules(byRoot, audit)
+                pay(id) Order
+            }
+            """.trimIndent(),
+        )
+        fun blocks(text: String) = Regex("<summary>(\\w+)</summary>").findAll(text).map { it.groupValues[1] }.toList()
+
+        val order = page.substringAfter("<summary>OrderAggregate</summary>").substringBefore("<summary>Customer</summary>")
+        assertEquals(listOf("byName", "byRoot"), blocks(order), page)
+        assertTrue(order.indexOf("classDiagram") < order.indexOf("**Lifecycle**") && order.indexOf("**Lifecycle**") < order.indexOf("**Rules**"), page)
+        assertTrue(order.contains("<summary>byRoot</summary>\n\nBy root\n\nApplied by: `Orders.pay`\n\n</details>"), page)
+        assertEquals(listOf("Customer", "ofCustomer"), blocks("<summary>Customer</summary>" + page.substringAfter("<summary>Customer</summary>").substringBefore("\n## Rules\n")), page)
+        assertEquals(listOf("ofNobody", "audit"), blocks(page.substringAfter("\n## Rules\n").substringBefore("\n## ")), page)
+        assertTrue(page.contains("<summary>ofNobody</summary>\n\nAggregate: Missing\n\nOf nobody"), page)
+        assertTrue(page.contains("[byRoot](#byroot), [audit](#audit)"), page)
+        assertTrue(page.contains("  - [audit](#audit)\n") && !page.contains("  - [byRoot]"), page)
+
+        assertFalse(preview("@aggregate entity Order { id UUID }\nrules (Order) { only \"Only\" }").contains("## Rules"))
+    }
+
     @Test
     fun aServiceHasItsDescriptionItsDiagramAndItsCommandsInOneFoldedBlock() {
         val page = preview(

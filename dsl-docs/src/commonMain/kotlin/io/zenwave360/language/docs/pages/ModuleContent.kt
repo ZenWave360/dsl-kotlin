@@ -18,6 +18,7 @@ import io.zenwave360.language.zdl.view.ZdlDomain
 import io.zenwave360.language.zdl.view.ZdlEventToMermaidClassDiagramTransformer
 import io.zenwave360.language.zdl.view.ZdlField
 import io.zenwave360.language.zdl.view.ZdlLifecycleToMermaidStateDiagramTransformer
+import io.zenwave360.language.zdl.view.ZdlRule
 import io.zenwave360.language.zdl.view.ZdlService
 import io.zenwave360.language.zdl.view.ZdlServiceToEventStormingTransformer
 import io.zenwave360.language.zdl.view.ZdlTypeKind
@@ -70,7 +71,7 @@ internal class ModuleContent(
     /** The sections between the architecture and what the module consumes, in page order. */
     fun elements(): String = aggregates() + rules() + domainEvents() + services()
 
-    /** `## Aggregates`: a class diagram and the lifecycle of each one, and the entities and enums that nothing uses. */
+    /** `## Aggregates`: a class diagram, the lifecycle and the rules of each one, and the entities and enums that nothing uses. */
     private fun aggregates(): String {
         val classes = ZdlAggregateToMermaidClassDiagramTransformer().transform(domain)
         if (classes.aggregates.isEmpty() && classes.unused == null) return ""
@@ -86,6 +87,9 @@ internal class ModuleContent(
                         append(Markdown.mermaid(lifecycle.mermaid)).append('\n')
                         append(if (page.safe) lifecycleCaption(lifecycle) else lifecycle.caption).append("\n\n")
                     }
+                    val rules = domain.rules.filter { aggregateOf(it) == diagram.aggregate }
+                    if (rules.isNotEmpty()) append("**Rules**\n\n")
+                    for (rule in rules) append(rule(rule, 4))
                 }
             })
             classes.unused?.let {
@@ -109,28 +113,36 @@ internal class ModuleContent(
         }
     }
 
-    /**
-     * `## Rules`: one folded block per business rule with its aggregate, its text and the commands that apply it
-     * (`@rules(...)`); the table of commands links back to these blocks.
-     */
+    /** `## Rules`: the business rules that are not of an aggregate of the page; the others are inside their aggregate. */
     private fun rules(): String {
-        if (domain.rules.isEmpty()) return ""
-        val ruleList = domain.rules.map { it.aggregate to it.name }
+        val global = domain.rules.filter { aggregateOf(it) == null }
+        if (global.isEmpty()) return ""
         return buildString {
             append(anchors.heading(2, "Rules"))
-            append("The business rules of the module, and the commands that apply them.\n\n")
-            for (rule in domain.rules) {
-                append(anchors.folded(3, rule.name, inline(rule.name), ruleAnchor(rule.aggregate, rule.name)) { buildString {
-                    if (rule.options.isNotEmpty()) append(ruleTags(rule.options)).append("\n\n")
-                    rule.javadoc?.takeIf { it.isNotBlank() }?.let { append(page.paragraph(it)).append("\n\n") }
-                    rule.aggregate?.let { append("Aggregate: ").append(text(it)).append("\n\n") }
-                    if (rule.value.isNotBlank()) append(page.paragraph(rule.value)).append("\n\n")
-                    val appliedBy = domain.services.flatMap { s ->
-                        s.methods.filter { m -> m.rules.any { resolveRuleRef(it, ruleList) == ruleKey(rule.aggregate, rule.name) } }.map { "${s.name}.${it.name}" }
-                    }
-                    if (appliedBy.isNotEmpty()) append("Applied by: ").append(appliedBy.joinToString(", ") { code(it) }).append("\n\n")
-                } })
+            append("The business rules that do not belong to one aggregate, and the commands that apply them.\n\n")
+            for (rule in global) append(rule(rule, 3))
+        }
+    }
+
+    /** The aggregate with the block where [rule] goes, by its name or by that of its root. Null for a global rule. */
+    private fun aggregateOf(rule: ZdlRule): String? {
+        val shown = domain.aggregates.filter { domain.kindOf(it.root) == ZdlTypeKind.ENTITY }
+        return (shown.firstOrNull { it.name == rule.aggregate } ?: shown.firstOrNull { it.root == rule.aggregate })?.name
+    }
+
+    /** One folded block with the text of the rule and the commands that apply it (`@rules(...)`); the table of commands links to it. */
+    private fun rule(rule: ZdlRule, level: Int): String = anchors.folded(level, rule.name, inline(rule.name), ruleAnchor(rule.aggregate, rule.name)) {
+        buildString {
+            if (rule.options.isNotEmpty()) append(ruleTags(rule.options)).append("\n\n")
+            rule.javadoc?.takeIf { it.isNotBlank() }?.let { append(page.paragraph(it)).append("\n\n") }
+            // Only for a rule whose aggregate has no block: inside one it is known.
+            rule.aggregate?.takeIf { aggregateOf(rule) == null }?.let { append("Aggregate: ").append(text(it)).append("\n\n") }
+            if (rule.value.isNotBlank()) append(page.paragraph(rule.value)).append("\n\n")
+            val ruleList = domain.rules.map { it.aggregate to it.name }
+            val appliedBy = domain.services.flatMap { s ->
+                s.methods.filter { m -> m.rules.any { resolveRuleRef(it, ruleList) == ruleKey(rule.aggregate, rule.name) } }.map { "${s.name}.${it.name}" }
             }
+            if (appliedBy.isNotEmpty()) append("Applied by: ").append(appliedBy.joinToString(", ") { code(it) }).append("\n\n")
         }
     }
 
