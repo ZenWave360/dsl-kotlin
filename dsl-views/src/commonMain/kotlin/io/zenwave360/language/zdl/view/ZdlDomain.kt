@@ -275,12 +275,12 @@ class ZdlDomain(private val model: ZdlModel) {
 
     // ---- fields ------------------------------------------------------------------------------
 
-    /** Fields of [type] with `@copy(X)` resolved, by the rule of [ZdlLookup.fieldsOf]. */
+    /** Fields of [type], with those of `@copy(X)`. */
     fun fieldsOf(type: String): List<ZdlField> = lookup.fieldsOf(type).map { field(it.name, it.definition.asMap()).copy(copied = it.isCopied) }
 
     /** Own fields only, ignoring `@copy`. */
     fun ownFieldsOf(type: String): List<ZdlField> =
-        declaration(type)?.sub("fields")?.map { (name, f) -> field(name, f.asMap()) }.orEmpty()
+        fieldsOf(type).filterNot { it.copied }
 
     /** Names given to `@copy` on [type], in order. */
     fun copiesOf(type: String): List<String> = names(declaration(type).asMap().sub("options")["copy"])

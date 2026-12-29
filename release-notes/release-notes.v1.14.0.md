@@ -44,7 +44,7 @@ The experimental features may change or be removed in a later release.
 
 ## Fixes
 
-- The fields of `@copy(Type)` count as written ones in the linter (correlation, timers, inputs of commands), in `@lifecycle` and in the answers of commands.
+- The parser puts the fields of `@copy(Type)` in the `fields` of the type that has it, each with `copiedFrom`, the type that declares it. The linter, `@lifecycle`, the diagrams and the docs see them as written ones. Chains of copies do not depend on the order of the declarations.
 - A javadoc after a `//` line belongs to the next declaration.
 - The line of a flow, `start`, `when`, `do`, timer or `end` is that of its keyword, not of its doc comment.
 - One usage check of a flow that fails does not stop the others.

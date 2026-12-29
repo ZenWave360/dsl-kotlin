@@ -88,6 +88,7 @@ class ZdlModelValidator {
         @Suppress("UNCHECKED_CAST")
         val fields = JSONPath.get(entity, "$.fields", mapOf<String, Map<String, Any?>>()) as Map<String, Map<String, Any?>>
         for (field in fields.values) {
+            if (ZdlCopies.COPIED_FROM in field) continue // told where it is written
             val fieldName = JSONPath.get(field, "$.name") as? String
             val fieldType = JSONPath.get(field, "$.type") as? String
             validateField(model, entityType, entityName, fieldName, fieldType)

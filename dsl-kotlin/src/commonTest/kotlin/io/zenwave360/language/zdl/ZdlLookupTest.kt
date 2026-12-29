@@ -156,4 +156,31 @@ class ZdlLookupTest {
         assertEquals(setOf("a", "b", "items", "sku", "c"), take.shown.fields)
         assertEquals(listOf("d"), copies.method("S", "loop")!!.input.map { it.name })
     }
+
+    /** The model has the fields of `@copy`, whatever the order of the declarations, each with the type that writes it. */
+    @Test
+    fun theModelHasTheCopiedFieldsAndWhereTheyComeFrom() {
+        val text = """
+            @copy(Middle) event Last { d String }
+            @copy(Base) event Middle { b Long }
+            @copy(One) event Two { two String }
+            @copy(Two) event One { one String }
+            @copy(Nobody) event Alone { e String }
+            event Base { a Wrong, b String }
+        """
+        fun fields(model: ZdlModel, type: String) = ((model.getEvents()[type] as Map<*, *>)["fields"] as Map<*, *>).map { (name, field) ->
+            val from = (field as Map<*, *>)["copiedFrom"]
+            "$name ${field["type"]}" + if (from == null) "" else " $from"
+        }
+        // With a syntax error at the end too: the diagrams of a text being written keep the fields.
+        for (model in listOf(text, "$text entity {").map { ZdlParser().parseModel(it) }) {
+            assertEquals(listOf("a Wrong Base", "b Long Middle", "d String"), fields(model, "Last"))
+            assertEquals(listOf("a Wrong Base", "b Long"), fields(model, "Middle"))
+            assertEquals(listOf("one String One", "two String"), fields(model, "Two"))
+            assertEquals(listOf("two String Two", "one String"), fields(model, "One"))
+            assertEquals(listOf("e String"), fields(model, "Alone"))
+            assertEquals(listOf("a Wrong", "b String"), fields(model, "Base"))
+        }
+        assertEquals(listOf("events.Base.fields.a.type"), ZdlParser().parseModel(text).getProblems().map { it["path"] }, "a wrong type is told once, where it is written")
+    }
 }
