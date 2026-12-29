@@ -21,14 +21,13 @@ Back to the [architecture](../architecture.md).
 - [Architecture](#architecture)
 - [Aggregates](#aggregates)
   - [Payment](#payment)
-- [Inputs](#inputs)
 - [Domain events](#domain-events)
 - [Services](#services)
   - [PaymentsProcessingService](#paymentsprocessingservice)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
-  - [Inputs](#inputs-1)
+  - [Inputs](#inputs)
   - [Domain events](#domain-events-1)
 
 ## Architecture
@@ -203,107 +202,6 @@ stateDiagram-v2
 ```
 
 Field `status`, initial `AUTHORIZATION_REQUESTED`.
-
-</details>
-
-## Inputs
-
-Each input with the entities and enums it reaches.
-
-<details id="authorizepaymentinput">
-<summary>AuthorizePaymentInput</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class AuthorizePaymentInput {
-        <<input>>
-        String orderId
-        String customerId
-        String customerEmail
-        BigDecimal amount
-        String currency
-        String paymentMethodId
-    }
-    style AuthorizePaymentInput fill:#ffffff,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="retrypaymentinput">
-<summary>RetryPaymentInput</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class RetryPaymentInput {
-        <<input>>
-        String orderId
-    }
-    style RetryPaymentInput fill:#ffffff,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="capturepaymentinput">
-<summary>CapturePaymentInput</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class CapturePaymentInput {
-        <<input>>
-        String orderId
-    }
-    style CapturePaymentInput fill:#ffffff,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="voidpaymentinput">
-<summary>VoidPaymentInput</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class VoidPaymentInput {
-        <<input>>
-        String reason
-    }
-    style VoidPaymentInput fill:#ffffff,stroke:#333333,color:#111111
-```
 
 </details>
 
@@ -596,10 +494,10 @@ flowchart LR
 
 | Command | Input | Returns | Events | Triggered by | Description |
 | --- | --- | --- | --- | --- | --- |
-| authorizePayment | [AuthorizePaymentInput](#authorizepaymentinput-1) | [Payment](#payment-1) | [PaymentAuthorized](#paymentauthorized-1), [PaymentDeclined](#paymentdeclined-1), [PaymentFailed](#paymentfailed-1) | listener [OrderCreated](orders-checkout.md) |  |
-| retryPayment | id, [RetryPaymentInput](#retrypaymentinput-1) | [Payment](#payment-1) | [PaymentRetried](#paymentretried-1), [PaymentRetryExhausted](#paymentretryexhausted-1) | listener [PaymentFailed](#paymentfailed-1) |  |
-| capturePayment | id, [CapturePaymentInput](#capturepaymentinput-1) | [Payment](#payment-1) | [PaymentCaptured](#paymentcaptured-1), [PaymentCaptureFailed](#paymentcapturefailed-1) | listener [FulfillmentScheduled](fulfillment-shipping.md) |  |
-| voidPayment | id, [VoidPaymentInput](#voidpaymentinput-1) | [Payment](#payment-1) | [PaymentVoided](#paymentvoided-1) | listener [FulfillmentFailed](fulfillment-shipping.md)<br>listener [PaymentCaptureFailed](#paymentcapturefailed-1) |  |
+| authorizePayment | [AuthorizePaymentInput](#authorizepaymentinput) | [Payment](#payment-1) | [PaymentAuthorized](#paymentauthorized-1), [PaymentDeclined](#paymentdeclined-1), [PaymentFailed](#paymentfailed-1) | listener [OrderCreated](orders-checkout.md) |  |
+| retryPayment | id, [RetryPaymentInput](#retrypaymentinput) | [Payment](#payment-1) | [PaymentRetried](#paymentretried-1), [PaymentRetryExhausted](#paymentretryexhausted-1) | listener [PaymentFailed](#paymentfailed-1) |  |
+| capturePayment | id, [CapturePaymentInput](#capturepaymentinput) | [Payment](#payment-1) | [PaymentCaptured](#paymentcaptured-1), [PaymentCaptureFailed](#paymentcapturefailed-1) | listener [FulfillmentScheduled](fulfillment-shipping.md) |  |
+| voidPayment | id, [VoidPaymentInput](#voidpaymentinput) | [Payment](#payment-1) | [PaymentVoided](#paymentvoided-1) | listener [FulfillmentFailed](fulfillment-shipping.md)<br>listener [PaymentCaptureFailed](#paymentcapturefailed-1) |  |
 
 <details id="authorizepayment">
 <summary>authorizePayment</summary>
@@ -1055,7 +953,7 @@ Aggregate root
 
 ### Inputs
 
-<details id="authorizepaymentinput-1">
+<details id="authorizepaymentinput">
 <summary>AuthorizePaymentInput</summary>
 
 | Field | Type | Description |
@@ -1069,7 +967,7 @@ Aggregate root
 
 </details>
 
-<details id="retrypaymentinput-1">
+<details id="retrypaymentinput">
 <summary>RetryPaymentInput</summary>
 
 | Field | Type | Description |
@@ -1078,7 +976,7 @@ Aggregate root
 
 </details>
 
-<details id="capturepaymentinput-1">
+<details id="capturepaymentinput">
 <summary>CapturePaymentInput</summary>
 
 The payment is resolved by orderId (Payment.orderId is unique); fulfillment events carry no paymentId.
@@ -1089,7 +987,7 @@ The payment is resolved by orderId (Payment.orderId is unique); fulfillment even
 
 </details>
 
-<details id="voidpaymentinput-1">
+<details id="voidpaymentinput">
 <summary>VoidPaymentInput</summary>
 
 The payment is resolved by orderId (Payment.orderId is unique); fulfillment events carry no paymentId.

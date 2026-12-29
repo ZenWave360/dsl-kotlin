@@ -5,14 +5,13 @@
 - [APIs](#apis)
 - [Aggregates](#aggregates)
   - [Order](#order)
-- [Inputs](#inputs)
 - [Domain events](#domain-events)
 - [Services](#services)
   - [OrdersCheckoutService](#orderscheckoutservice)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
-  - [Inputs](#inputs-1)
+  - [Inputs](#inputs)
   - [Domain events](#domain-events-1)
 
 ## APIs
@@ -84,79 +83,6 @@ stateDiagram-v2
 ```
 
 Field `status`, initial `CREATED`.
-
-</details>
-
-## Inputs
-
-Each input with the entities and enums it reaches.
-
-<details id="startordercheckoutinput">
-<summary>StartOrderCheckoutInput</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class StartOrderCheckoutInput {
-        <<input>>
-        String[] items
-    }
-    style StartOrderCheckoutInput fill:#ffffff,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="confirmorderinput">
-<summary>ConfirmOrderInput</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class ConfirmOrderInput {
-        <<input>>
-        String orderId
-    }
-    style ConfirmOrderInput fill:#ffffff,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="cancelorderinput">
-<summary>CancelOrderInput</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class CancelOrderInput {
-        <<input>>
-        String orderId
-    }
-    style CancelOrderInput fill:#ffffff,stroke:#333333,color:#111111
-```
 
 </details>
 
@@ -307,9 +233,9 @@ flowchart LR
 
 | Command | Input | Returns | Events | Triggered by | Description |
 | --- | --- | --- | --- | --- | --- |
-| startOrderCheckout | [StartOrderCheckoutInput](#startordercheckoutinput-1) | [Order](#order-1) | [OrderCreated](#ordercreated-1) \| [StockUnavailable](#stockunavailable-1) | `POST /orders` |  |
-| confirmOrder | [ConfirmOrderInput](#confirmorderinput-1) | [Order](#order-1) | [OrderConfirmed](#orderconfirmed-1) | asyncapi `payment-authorized-event-v1` (PaymentsProcessingApi) |  |
-| cancelOrder | [CancelOrderInput](#cancelorderinput-1) | [Order](#order-1) | [OrderCancelled](#ordercancelled-1) | asyncapi `stock-released-event-v1` (CatalogInventoryApi) |  |
+| startOrderCheckout | [StartOrderCheckoutInput](#startordercheckoutinput) | [Order](#order-1) | [OrderCreated](#ordercreated-1) \| [StockUnavailable](#stockunavailable-1) | `POST /orders` |  |
+| confirmOrder | [ConfirmOrderInput](#confirmorderinput) | [Order](#order-1) | [OrderConfirmed](#orderconfirmed-1) | asyncapi `payment-authorized-event-v1` (PaymentsProcessingApi) |  |
+| cancelOrder | [CancelOrderInput](#cancelorderinput) | [Order](#order-1) | [OrderCancelled](#ordercancelled-1) | asyncapi `stock-released-event-v1` (CatalogInventoryApi) |  |
 
 <details id="startordercheckout">
 <summary>startOrderCheckout</summary>
@@ -563,7 +489,7 @@ Aggregate root
 
 ### Inputs
 
-<details id="startordercheckoutinput-1">
+<details id="startordercheckoutinput">
 <summary>StartOrderCheckoutInput</summary>
 
 | Field | Type | Description |
@@ -572,7 +498,7 @@ Aggregate root
 
 </details>
 
-<details id="confirmorderinput-1">
+<details id="confirmorderinput">
 <summary>ConfirmOrderInput</summary>
 
 | Field | Type | Description |
@@ -581,7 +507,7 @@ Aggregate root
 
 </details>
 
-<details id="cancelorderinput-1">
+<details id="cancelorderinput">
 <summary>CancelOrderInput</summary>
 
 | Field | Type | Description |

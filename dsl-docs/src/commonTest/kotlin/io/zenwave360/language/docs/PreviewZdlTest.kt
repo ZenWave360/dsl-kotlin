@@ -37,7 +37,7 @@ class PreviewZdlTest {
         val page = preview(ordersCheckout)
 
         assertTrue(page.startsWith("# Arcadia Editions - Orders Checkout\n"), page.take(80))
-        for (heading in listOf("## Contents", "## Aggregates", "## Inputs", "## Domain events", "## Services", "## Glossary").also { headings ->
+        for (heading in listOf("## Contents", "## Aggregates", "## Domain events", "## Services", "## Glossary").also { headings ->
             assertEquals(headings, page.lines().filter { it in headings }, "the order of the sections")
         }) {
             assertTrue(page.contains("\n$heading\n"), heading)
@@ -117,7 +117,7 @@ class PreviewZdlTest {
     }
 
     @Test
-    fun aggregatesIncludeInputsOutputsAndOnlyUnusedEntitiesAndEnums() {
+    fun inputsAndOutputsAreInTheGlossaryAndOnlyUnusedEntitiesAndEnumsAmongTheAggregates() {
         val page = preview(
             """
                 input CreateOrder { details InputDetails }
@@ -133,8 +133,10 @@ class PreviewZdlTest {
             """.trimIndent(),
         )
 
-        assertTrue(page.contains("## Inputs\n\nEach input with the entities and enums it reaches.\n\n<details id=\"createorder\">\n<summary>CreateOrder</summary>\n\n```mermaid\n"), page)
-        assertTrue(page.contains("## Outputs\n\nEach output with the entities and enums it reaches.\n\n<details id=\"orderview\">\n<summary>OrderView</summary>\n\n```mermaid\n"), page)
+        // Inputs and outputs have no section of their own: they are in the diagram of their command and in the glossary.
+        assertFalse(page.lines().any { it == "## Inputs" || it == "## Outputs" }, page)
+        assertTrue(page.contains("### Inputs\n\n<details id=\"createorder\">\n<summary>CreateOrder</summary>\n\n| Field |"), page)
+        assertTrue(page.contains("### Outputs\n\n<details id=\"orderview\">\n<summary>OrderView</summary>\n\n| Field |"), page)
         assertTrue(page.contains("<summary>Unused entities and enums</summary>\n\nEntities and enums that no aggregate, input, output, event or service method reaches."), page)
         assertTrue(page.contains("class Unused"), page)
         assertFalse(page.contains("### Other entities"), page)

@@ -17,14 +17,13 @@ Back to the [architecture](../architecture.md).
 - [Architecture](#architecture)
 - [Aggregates](#aggregates)
   - [Fulfillment](#fulfillment)
-- [Inputs](#inputs)
 - [Domain events](#domain-events)
 - [Services](#services)
   - [FulfillmentShippingService](#fulfillmentshippingservice)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
-  - [Inputs](#inputs-1)
+  - [Inputs](#inputs)
   - [Domain events](#domain-events-1)
 
 ## Architecture
@@ -172,108 +171,6 @@ Field `status`, initial `SCHEDULED`.
 
 </details>
 
-## Inputs
-
-Each input with the entities and enums it reaches.
-
-<details id="schedulefulfillmentinput">
-<summary>ScheduleFulfillmentInput</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class ScheduleFulfillmentInput {
-        <<input>>
-        String orderId
-        String customerId
-        ShippingAddressInput shippingAddress
-        FulfillmentItemInput[] items
-    }
-    class ShippingAddressInput {
-        <<input>>
-        String name
-        String line1
-        String line2
-        String city
-        String region
-        String postalCode
-        String country
-    }
-    class FulfillmentItemInput {
-        <<input>>
-        String sku
-        Integer quantity
-    }
-    ScheduleFulfillmentInput --> ShippingAddressInput : shippingAddress
-    ScheduleFulfillmentInput --> "*" FulfillmentItemInput : items
-    style ScheduleFulfillmentInput fill:#ffffff,stroke:#333333,color:#111111
-    style ShippingAddressInput fill:#ffffff,stroke:#333333,color:#111111
-    style FulfillmentItemInput fill:#ffffff,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="shippingaddressinput">
-<summary>ShippingAddressInput</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class ShippingAddressInput {
-        <<input>>
-        String name
-        String line1
-        String line2
-        String city
-        String region
-        String postalCode
-        String country
-    }
-    style ShippingAddressInput fill:#ffffff,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="fulfillmentiteminput">
-<summary>FulfillmentItemInput</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class FulfillmentItemInput {
-        <<input>>
-        String sku
-        Integer quantity
-    }
-    style FulfillmentItemInput fill:#ffffff,stroke:#333333,color:#111111
-```
-
-</details>
-
 ## Domain events
 
 The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
@@ -399,7 +296,7 @@ flowchart LR
 
 | Command | Input | Returns | Events | Triggered by | Description |
 | --- | --- | --- | --- | --- | --- |
-| scheduleFulfillment | [ScheduleFulfillmentInput](#schedulefulfillmentinput-1) | [Fulfillment](#fulfillment-1) | [FulfillmentScheduled](#fulfillmentscheduled-1) \| [FulfillmentFailed](#fulfillmentfailed-1) | listener [OrderConfirmed](orders-checkout.md) |  |
+| scheduleFulfillment | [ScheduleFulfillmentInput](#schedulefulfillmentinput) | [Fulfillment](#fulfillment-1) | [FulfillmentScheduled](#fulfillmentscheduled-1) \| [FulfillmentFailed](#fulfillmentfailed-1) | listener [OrderConfirmed](orders-checkout.md) |  |
 | markReadyToShip | id | [Fulfillment](#fulfillment-1) | [FulfillmentReadyToShip](#fulfillmentreadytoship-1) |  |  |
 
 <details id="schedulefulfillment">
@@ -706,19 +603,19 @@ Embedded entity of `Fulfillment`
 
 ### Inputs
 
-<details id="schedulefulfillmentinput-1">
+<details id="schedulefulfillmentinput">
 <summary>ScheduleFulfillmentInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
 | orderId | String |  |
 | customerId | String |  |
-| shippingAddress | [ShippingAddressInput](#shippingaddressinput-1) |  |
-| items | [FulfillmentItemInput](#fulfillmentiteminput-1)[] |  |
+| shippingAddress | [ShippingAddressInput](#shippingaddressinput) |  |
+| items | [FulfillmentItemInput](#fulfillmentiteminput)[] |  |
 
 </details>
 
-<details id="shippingaddressinput-1">
+<details id="shippingaddressinput">
 <summary>ShippingAddressInput</summary>
 
 | Field | Type | Description |
@@ -733,7 +630,7 @@ Embedded entity of `Fulfillment`
 
 </details>
 
-<details id="fulfillmentiteminput-1">
+<details id="fulfillmentiteminput">
 <summary>FulfillmentItemInput</summary>
 
 | Field | Type | Description |

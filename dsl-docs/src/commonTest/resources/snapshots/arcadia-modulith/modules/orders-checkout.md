@@ -14,14 +14,13 @@ Back to the [architecture](../architecture.md).
 - [Architecture](#architecture)
 - [Aggregates](#aggregates)
   - [Order](#order)
-- [Inputs](#inputs)
 - [Domain events](#domain-events)
 - [Services](#services)
   - [OrdersCheckoutService](#orderscheckoutservice)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
-  - [Inputs](#inputs-1)
+  - [Inputs](#inputs)
   - [Domain events](#domain-events-1)
 
 ## Architecture
@@ -196,81 +195,6 @@ stateDiagram-v2
 ```
 
 Field `status`, initial `CREATED`.
-
-</details>
-
-## Inputs
-
-Each input with the entities and enums it reaches.
-
-<details id="startordercheckoutinput">
-<summary>StartOrderCheckoutInput</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class StartOrderCheckoutInput {
-        <<input>>
-        String customerId
-        String customerEmail
-        String paymentMethodId
-        String currency
-        OrderItemInput[] items
-        ShippingAddressInput shippingAddress
-    }
-    class OrderItemInput {
-        <<embedded>>
-        String sku
-        Integer quantity
-        BigDecimal unitPrice
-    }
-    class ShippingAddressInput {
-        <<embedded>>
-        String name
-        String line1
-        String line2
-        String city
-        String region
-        String postalCode
-        String country
-    }
-    StartOrderCheckoutInput *-- "*" OrderItemInput : items
-    StartOrderCheckoutInput *-- ShippingAddressInput : shippingAddress
-    style StartOrderCheckoutInput fill:#ffffff,stroke:#333333,color:#111111
-    style OrderItemInput fill:#ffffff,stroke:#333333,color:#111111
-    style ShippingAddressInput fill:#ffffff,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="cancelorderinput">
-<summary>CancelOrderInput</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class CancelOrderInput {
-        <<input>>
-        String reason
-    }
-    style CancelOrderInput fill:#ffffff,stroke:#333333,color:#111111
-```
 
 </details>
 
@@ -461,9 +385,9 @@ flowchart LR
 
 | Command | Input | Returns | Events | Triggered by | Description |
 | --- | --- | --- | --- | --- | --- |
-| startOrderCheckout | [StartOrderCheckoutInput](#startordercheckoutinput-1) | [Order](#order-1) | [OrderCreated](#ordercreated-1) \| [StockUnavailable](#stockunavailable-1) | `POST /orders/start-checkout` |  |
+| startOrderCheckout | [StartOrderCheckoutInput](#startordercheckoutinput) | [Order](#order-1) | [OrderCreated](#ordercreated-1) \| [StockUnavailable](#stockunavailable-1) | `POST /orders/start-checkout` |  |
 | confirmOrder | id | [Order](#order-1) | [OrderConfirmed](#orderconfirmed-1) | listener [PaymentAuthorized](payments-processing.md) |  |
-| cancelOrder | id, [CancelOrderInput](#cancelorderinput-1) | [Order](#order-1) | [OrderCancelled](#ordercancelled-1) | listener [StockReleased](catalog-inventory.md) |  |
+| cancelOrder | id, [CancelOrderInput](#cancelorderinput) | [Order](#order-1) | [OrderCancelled](#ordercancelled-1) | listener [StockReleased](catalog-inventory.md) |  |
 
 <details id="startordercheckout">
 <summary>startOrderCheckout</summary>
@@ -933,7 +857,7 @@ Embedded entity of `Order`
 
 ### Inputs
 
-<details id="startordercheckoutinput-1">
+<details id="startordercheckoutinput">
 <summary>StartOrderCheckoutInput</summary>
 
 | Field | Type | Description |
@@ -973,7 +897,7 @@ Embedded entity of `Order`
 
 </details>
 
-<details id="cancelorderinput-1">
+<details id="cancelorderinput">
 <summary>CancelOrderInput</summary>
 
 | Field | Type | Description |

@@ -14,16 +14,14 @@ Back to the [architecture](../architecture.md).
 - [Architecture](#architecture)
 - [Aggregates](#aggregates)
   - [Product](#product)
-- [Inputs](#inputs)
-- [Outputs](#outputs)
 - [Domain events](#domain-events)
 - [Services](#services)
   - [ProductCatalogService](#productcatalogservice)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
-  - [Inputs](#inputs-1)
-  - [Outputs](#outputs-1)
+  - [Inputs](#inputs)
+  - [Outputs](#outputs)
   - [Domain events](#domain-events-1)
 
 ## Architecture
@@ -140,103 +138,6 @@ Field `status`, initial `DRAFT`.
 
 </details>
 
-## Inputs
-
-Each input with the entities and enums it reaches.
-
-<details id="createproductinput">
-<summary>CreateProductInput</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class CreateProductInput {
-        <<input>>
-        String sku
-        String name
-        String description
-        BigDecimal price
-        String currency
-        Integer editionSize
-        InventoryTrackingMode trackingMode
-        Instant launchAt
-    }
-    class InventoryTrackingMode {
-        <<enumeration>>
-        QUANTITY
-        SERIALIZED
-    }
-    CreateProductInput --> InventoryTrackingMode : trackingMode
-    style CreateProductInput fill:#ffffff,stroke:#333333,color:#111111
-    style InventoryTrackingMode fill:#f2f2f2,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="updateproductinput">
-<summary>UpdateProductInput</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class UpdateProductInput {
-        <<input>>
-        String name
-        String description
-        BigDecimal price
-        String currency
-        Instant launchAt
-    }
-    style UpdateProductInput fill:#ffffff,stroke:#333333,color:#111111
-```
-
-</details>
-
-## Outputs
-
-Each output with the entities and enums it reaches.
-
-<details id="productpublishedresponse">
-<summary>ProductPublishedResponse</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class ProductPublishedResponse {
-        <<output>>
-        String productId
-        String sku
-        Instant publishedAt
-    }
-    style ProductPublishedResponse fill:#ffffff,stroke:#333333,color:#111111
-```
-
-</details>
-
 ## Domain events
 
 The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
@@ -345,8 +246,8 @@ flowchart LR
 
 | Command | Input | Returns | Events | Triggered by | Description |
 | --- | --- | --- | --- | --- | --- |
-| createProduct | [CreateProductInput](#createproductinput-1) | [Product](#product-1) |  | `POST /products` |  |
-| updateProduct | id, [UpdateProductInput](#updateproductinput-1) | [Product](#product-1) |  | `PUT /products/{id}` |  |
+| createProduct | [CreateProductInput](#createproductinput) | [Product](#product-1) |  | `POST /products` |  |
+| updateProduct | id, [UpdateProductInput](#updateproductinput) | [Product](#product-1) |  | `PUT /products/{id}` |  |
 | publishProduct | id | [Product](#product-1) | [ProductPublished](#productpublished-1) | `POST /products/{id}/publish` |  |
 | retireProduct | id | [Product](#product-1) | [ProductRetired](#productretired-1) | `POST /products/{id}/retire` |  |
 
@@ -696,7 +597,7 @@ Aggregate root
 
 ### Inputs
 
-<details id="createproductinput-1">
+<details id="createproductinput">
 <summary>CreateProductInput</summary>
 
 | Field | Type | Description |
@@ -712,7 +613,7 @@ Aggregate root
 
 </details>
 
-<details id="updateproductinput-1">
+<details id="updateproductinput">
 <summary>UpdateProductInput</summary>
 
 | Field | Type | Description |
@@ -727,7 +628,7 @@ Aggregate root
 
 ### Outputs
 
-<details id="productpublishedresponse-1">
+<details id="productpublishedresponse">
 <summary>ProductPublishedResponse</summary>
 
 | Field | Type | Description |

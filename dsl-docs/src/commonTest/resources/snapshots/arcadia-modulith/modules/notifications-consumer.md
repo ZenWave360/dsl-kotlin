@@ -18,14 +18,13 @@ Back to the [architecture](../architecture.md).
 - [Architecture](#architecture)
 - [Aggregates](#aggregates)
   - [Notification](#notification)
-- [Inputs](#inputs)
 - [Domain events](#domain-events)
 - [Services](#services)
   - [NotificationsConsumerService](#notificationsconsumerservice)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
-  - [Inputs](#inputs-1)
+  - [Inputs](#inputs)
   - [Domain events](#domain-events-1)
 
 ## Architecture
@@ -183,95 +182,6 @@ stateDiagram-v2
 ```
 
 Field `status`, initial `PENDING`.
-
-</details>
-
-## Inputs
-
-Each input with the entities and enums it reaches.
-
-<details id="sendorderconfirmationinput">
-<summary>SendOrderConfirmationInput</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class SendOrderConfirmationInput {
-        <<input>>
-        String orderId
-        String customerId
-        String customerEmail
-    }
-    style SendOrderConfirmationInput fill:#ffffff,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="sendstockunavailablenotificationinput">
-<summary>SendStockUnavailableNotificationInput</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class SendStockUnavailableNotificationInput {
-        <<input>>
-        String orderId
-        String customerId
-        String customerEmail
-        StockUnavailableItemInput[] unavailableItems
-    }
-    class StockUnavailableItemInput {
-        <<embedded>>
-        String sku
-        Integer requestedQuantity
-        Integer availableQuantity
-    }
-    SendStockUnavailableNotificationInput *-- "*" StockUnavailableItemInput : unavailableItems
-    style SendStockUnavailableNotificationInput fill:#ffffff,stroke:#333333,color:#111111
-    style StockUnavailableItemInput fill:#ffffff,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="sendordercancellednotificationinput">
-<summary>SendOrderCancelledNotificationInput</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class SendOrderCancelledNotificationInput {
-        <<input>>
-        String orderId
-        String customerId
-        String reason
-        String customerEmail
-    }
-    style SendOrderCancelledNotificationInput fill:#ffffff,stroke:#333333,color:#111111
-```
 
 </details>
 
@@ -483,9 +393,9 @@ flowchart LR
 
 | Command | Input | Returns | Events | Triggered by | Description |
 | --- | --- | --- | --- | --- | --- |
-| sendOrderConfirmation | [SendOrderConfirmationInput](#sendorderconfirmationinput-1) | [Notification](#notification-1) | [OrderConfirmationSent](#orderconfirmationsent-1) \| [NotificationDeliveryFailed](#notificationdeliveryfailed-1) | listener [PaymentCaptured](payments-processing.md) |  |
-| sendStockUnavailableNotification | [SendStockUnavailableNotificationInput](#sendstockunavailablenotificationinput-1) | [Notification](#notification-1) | [StockUnavailableNotificationSent](#stockunavailablenotificationsent-1) \| [NotificationDeliveryFailed](#notificationdeliveryfailed-1) | listener [StockUnavailable](orders-checkout.md) |  |
-| sendOrderCancelledNotification | [SendOrderCancelledNotificationInput](#sendordercancellednotificationinput-1) | [Notification](#notification-1) | [OrderCancelledNotificationSent](#ordercancellednotificationsent-1) \| [NotificationDeliveryFailed](#notificationdeliveryfailed-1) | listener [OrderCancelled](orders-checkout.md) |  |
+| sendOrderConfirmation | [SendOrderConfirmationInput](#sendorderconfirmationinput) | [Notification](#notification-1) | [OrderConfirmationSent](#orderconfirmationsent-1) \| [NotificationDeliveryFailed](#notificationdeliveryfailed-1) | listener [PaymentCaptured](payments-processing.md) |  |
+| sendStockUnavailableNotification | [SendStockUnavailableNotificationInput](#sendstockunavailablenotificationinput) | [Notification](#notification-1) | [StockUnavailableNotificationSent](#stockunavailablenotificationsent-1) \| [NotificationDeliveryFailed](#notificationdeliveryfailed-1) | listener [StockUnavailable](orders-checkout.md) |  |
+| sendOrderCancelledNotification | [SendOrderCancelledNotificationInput](#sendordercancellednotificationinput) | [Notification](#notification-1) | [OrderCancelledNotificationSent](#ordercancellednotificationsent-1) \| [NotificationDeliveryFailed](#notificationdeliveryfailed-1) | listener [OrderCancelled](orders-checkout.md) |  |
 
 <details id="sendorderconfirmation">
 <summary>sendOrderConfirmation</summary>
@@ -918,7 +828,7 @@ Aggregate root
 
 ### Inputs
 
-<details id="sendorderconfirmationinput-1">
+<details id="sendorderconfirmationinput">
 <summary>SendOrderConfirmationInput</summary>
 
 | Field | Type | Description |
@@ -929,7 +839,7 @@ Aggregate root
 
 </details>
 
-<details id="sendstockunavailablenotificationinput-1">
+<details id="sendstockunavailablenotificationinput">
 <summary>SendStockUnavailableNotificationInput</summary>
 
 | Field | Type | Description |
@@ -952,7 +862,7 @@ Aggregate root
 
 </details>
 
-<details id="sendordercancellednotificationinput-1">
+<details id="sendordercancellednotificationinput">
 <summary>SendOrderCancelledNotificationInput</summary>
 
 | Field | Type | Description |

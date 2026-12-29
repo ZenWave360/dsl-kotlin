@@ -278,7 +278,7 @@ internal object ArchitecturePage {
 
 /**
  * `modules/<slug>.md`: one module (several ZDL files) or `domain.md` (one ZDL file). Sections in this
- * order: Contents, Architecture, Aggregates, Inputs, Outputs, Rules, Domain events, Services, Consumes, Consumed by, Calls, Called by, Glossary (which ends with the domain events).
+ * order: Contents, Architecture, Aggregates, Rules, Domain events, Services, Consumes, Consumed by, Calls, Called by, Glossary (which ends with the domain events).
  */
 internal object ModulePage {
 

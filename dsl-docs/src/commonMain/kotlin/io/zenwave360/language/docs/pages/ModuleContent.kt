@@ -23,8 +23,8 @@ import io.zenwave360.language.zdl.view.ZdlServiceToEventStormingTransformer
 import io.zenwave360.language.zdl.view.ZdlTypeKind
 
 /**
- * The sections of a module page that come from its ZDL: Architecture, Aggregates, Inputs, Outputs, Rules,
- * Domain events, Services with their commands and (last) Glossary. Each element is a folded block (spec:dsl-kotlin/zdl-diagrams#zd-r3). Shared by `modules/<slug>.md` and `domain.md`.
+ * The sections of a module page that come from its ZDL: Architecture, Aggregates, Rules,
+ * Domain events, Services with their commands and (last) Glossary. Inputs and outputs are in the diagrams of the commands and in the glossary. Each element is a folded block (spec:dsl-kotlin/zdl-diagrams#zd-r3). Shared by `modules/<slug>.md` and `domain.md`.
  *
  * Intra-page links go through [Anchors], keyed `type:<Name>` for glossary terms and nested event
  * types and `event:<Name>` for the event headings of the glossary.
@@ -68,7 +68,7 @@ internal class ModuleContent(
     }
 
     /** The sections between the architecture and what the module consumes, in page order. */
-    fun elements(): String = aggregates() + inputs() + outputs() + rules() + domainEvents() + services()
+    fun elements(): String = aggregates() + rules() + domainEvents() + services()
 
     /** `## Aggregates`: a class diagram and the lifecycle of each one, and the entities and enums that nothing uses. */
     private fun aggregates(): String {
@@ -93,22 +93,6 @@ internal class ModuleContent(
                     "Entities and enums that no aggregate, input, output, event or service method reaches.\n\n" + Markdown.mermaid(it)
                 })
             }
-        }
-    }
-
-    /** `## Inputs`: one class diagram per input. */
-    private fun inputs(): String = types(ZdlTypeKind.INPUT, "Inputs", "Each input with the entities and enums it reaches.")
-
-    /** `## Outputs`: one class diagram per output. */
-    private fun outputs(): String = types(ZdlTypeKind.OUTPUT, "Outputs", "Each output with the entities and enums it reaches.")
-
-    private fun types(kind: ZdlTypeKind, title: String, about: String): String {
-        val types = domain.typesOf(kind).filter { !it.embedded }
-        if (types.isEmpty()) return ""
-        val transformer = ZdlAggregateToMermaidClassDiagramTransformer()
-        return buildString {
-            append(anchors.heading(2, title)).append(about).append("\n\n")
-            for (type in types) transformer.transform(domain, type.name)?.let { append(folded(type.name, it)) }
         }
     }
 
