@@ -148,8 +148,8 @@ class DevViewsExport {
             ZdlLifecycleToMermaidStateDiagramTransformer().transform(domain).forEach {
                 add(Diagram("state-machine:${it.aggregate}", it.aggregate, it.mermaid, "State Machines"))
             }
-            ZdlEventToMermaidClassDiagramTransformer().transform(domain)?.let {
-                add(Diagram("events", "Events", it, "Events"))
+            ZdlEventToMermaidClassDiagramTransformer().transformEach(domain).forEach { event ->
+                add(Diagram("event:${event.event}", event.event, event.mermaid, "Events"))
             }
             GenerateMermaidCommandDiagramFromZdl().execute(text).forEach {
                 add(Diagram("command:${it.service}:${it.command}", "${it.service}.${it.command}", it.mermaid, "Commands"))

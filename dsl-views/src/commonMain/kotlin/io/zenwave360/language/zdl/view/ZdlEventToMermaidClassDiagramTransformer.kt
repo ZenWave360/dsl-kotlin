@@ -15,6 +15,12 @@ import io.zenwave360.language.zdl.view.ZdlToMermaidClassDiagramTransformer.Compa
  */
 class ZdlEventToMermaidClassDiagramTransformer {
 
+    /** One named diagram per event, in declaration order. */
+    fun transformEach(model: ZdlModel): List<EventClassDiagram> = transformEach(ZdlDomain(model))
+
+    fun transformEach(domain: ZdlDomain): List<EventClassDiagram> =
+        domain.events.mapNotNull { event -> transform(domain, event.name)?.let { EventClassDiagram(event.name, it) } }
+
     /** Null when the ZDL declares no events. */
     fun transform(model: ZdlModel): String? = transform(ZdlDomain(model))
 
@@ -65,3 +71,5 @@ class ZdlEventToMermaidClassDiagramTransformer {
         }
     }
 }
+
+data class EventClassDiagram(val event: String, val mermaid: String)

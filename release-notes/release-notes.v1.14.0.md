@@ -19,6 +19,9 @@ On Maven Central only the `-jvm` artifacts are published. The Kotlin Multiplatfo
 
 - Outcomes: once a method has `@success` or `@failure`, each `from` and each `to` of its `@transition` needs one, not every pair. The state diagrams leave out the pairs that lead nowhere.
 - Public lookup of services, methods, inputs, events and listeners (`ZdlLookup`).
+- **Changed:** the diagram of a command or query has its input, the commands it calls in order, what it returns, its errors and its events, with their fields, enums and entities.
+- One diagram per event (`ZdlEventToMermaidClassDiagramTransformer.transformEach`).
+- ZDL Docs: a folded diagram for each command and each event.
 
 ### Experimental: event models (`dsl-eventmodeling`)
 

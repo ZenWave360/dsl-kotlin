@@ -13,6 +13,7 @@ import io.zenwave360.language.zdl.view.CommandAdapter
 import io.zenwave360.language.zdl.view.ZdlAggregateToMermaidClassDiagramTransformer
 import io.zenwave360.language.zdl.view.ZdlArchitectureToMermaidTransformer
 import io.zenwave360.language.zdl.view.ZdlCommand
+import io.zenwave360.language.zdl.view.ZdlCommandToMermaidClassDiagramTransformer
 import io.zenwave360.language.zdl.view.ZdlDomain
 import io.zenwave360.language.zdl.view.ZdlEventToMermaidClassDiagramTransformer
 import io.zenwave360.language.zdl.view.ZdlField
@@ -31,6 +32,8 @@ import io.zenwave360.language.zdl.view.ZdlTypeKind
  * gives the adapters of a command with the owner module of listener and AsyncAPI events resolved (null:
  * use the unresolved ones). [modulePage] is the page of a module, relative to this page.
  *
+ * [clients] gives the ZDL of a `zdl client X`, when it is one of the sources.
+ *
  * [page] says how the text the user wrote (descriptions, names) is written; in a safe page it cannot add HTML, images or links.
  */
 internal class ModuleContent(
@@ -40,6 +43,7 @@ internal class ModuleContent(
     private val resolvedAdapters: (service: String, method: String) -> List<CommandAdapter>? = { _, _ -> null },
     private val modulePage: (moduleId: String) -> String? = { null },
     private val page: PageText = PageText.GENERATED,
+    private val clients: (client: String) -> ZdlDomain? = { null },
 ) {
 
     private fun inline(text: String?): String = page.heading(text)
@@ -118,13 +122,16 @@ internal class ModuleContent(
         }
     }
 
-    /** `## Domain events`: a class diagram per service with the events its commands emit, then the events no command emits. */
+    /** `## Domain events`: one folded diagram per event (spec:dsl-kotlin/zdl-diagrams#zd-r2). */
     fun domainEvents(): String {
-        val diagram = ZdlEventToMermaidClassDiagramTransformer().transform(domain) ?: return ""
+        if (domain.events.isEmpty()) return ""
+        val transformer = ZdlEventToMermaidClassDiagramTransformer()
         return buildString {
             append(anchors.heading(2, "Domain events"))
             append("The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.\n\n")
-            append(Markdown.mermaid(diagram)).append('\n')
+            for (event in domain.events) {
+                transformer.transform(domain, event.name)?.let { append(folded(event.name, it)) }
+            }
         }
     }
 
@@ -155,13 +162,15 @@ internal class ModuleContent(
     /**
      * `## Commands`: the methods of the services; input, return type and events link to their headings, and
      * `Triggered by` lists the REST endpoints, listeners and AsyncAPI channels. One `### <Service>` table per
-     * service when there are several.
+     * service when there are several, and below each table one folded diagram per command
+     * (spec:dsl-kotlin/zdl-diagrams#zd-r1).
      */
     fun commands(): String {
         val services = domain.services.filter { it.methods.isNotEmpty() }
         if (services.isEmpty()) return ""
         val ruleList = domain.rules.map { it.aggregate to it.name }
         val withRules = services.any { s -> s.methods.any { it.rules.isNotEmpty() } }
+        val diagrams = ZdlCommandToMermaidClassDiagramTransformer(clients)
         val headers = listOf("Command", "Input", "Returns", "Events", "Triggered by") + listOfNotNull(if (withRules) "Rules" else null) + "Description"
         return buildString {
             append(anchors.heading(2, "Commands"))
@@ -176,9 +185,14 @@ internal class ModuleContent(
                     ) + listOfNotNull(if (withRules) m.rules.joinToString(", ") { resolveRuleRef(it, ruleList)?.let { key -> anchors.link("rule:$key", text(it)) } ?: text(it) } else null) + javadoc(m.javadoc)
                 }
                 append(Markdown.table(headers, rows)).append('\n')
+                for (m in service.methods) append(folded(m.name, diagrams.transform(domain, service, m).mermaid))
             }
         }
     }
+
+    /** A diagram that opens with a click on its title. The title is plain text on one line, as the preview needs (MP-R21). */
+    private fun folded(title: String, mermaid: String): String =
+        "<details>\n<summary>${Markdown.inline(title).replace(Regex("[<>&]"), "")}</summary>\n\n${Markdown.mermaid(mermaid)}\n</details>\n\n"
 
     private fun adapter(a: CommandAdapter): String = when (a) {
         is CommandAdapter.Rest -> code("${a.method} ${a.path}")

@@ -251,6 +251,9 @@ classDiagram
 
 The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
 
+<details>
+<summary>FulfillmentScheduled</summary>
+
 ```mermaid
 ---
 config:
@@ -269,6 +272,25 @@ classDiagram
         String customerId
         Instant scheduledAt
     }
+    style FulfillmentScheduled fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>FulfillmentFailed</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class FulfillmentFailed {
         <<event>>
         String fulfillmentId
@@ -277,6 +299,25 @@ classDiagram
         String reason
         Instant failedAt
     }
+    style FulfillmentFailed fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>FulfillmentReadyToShip</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class FulfillmentReadyToShip {
         <<event>>
         String fulfillmentId
@@ -286,10 +327,10 @@ classDiagram
         String trackingNumber
         Instant readyAt
     }
-    style FulfillmentScheduled fill:#ffe0bf,stroke:#333333,color:#111111
-    style FulfillmentFailed fill:#ffe0bf,stroke:#333333,color:#111111
     style FulfillmentReadyToShip fill:#ffe0bf,stroke:#333333,color:#111111
 ```
+
+</details>
 
 ## Commands
 
@@ -299,6 +340,216 @@ The methods of the module's services, the events each one emits and what trigger
 | --- | --- | --- | --- | --- | --- |
 | scheduleFulfillment | [ScheduleFulfillmentInput](#schedulefulfillmentinput) | [Fulfillment](#fulfillment-1) | [FulfillmentScheduled](#fulfillmentscheduled) \| [FulfillmentFailed](#fulfillmentfailed) | listener [OrderConfirmed](orders-checkout.md) |  |
 | markReadyToShip | id | [Fulfillment](#fulfillment-1) | [FulfillmentReadyToShip](#fulfillmentreadytoship) |  |  |
+
+<details>
+<summary>scheduleFulfillment</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["ScheduleFulfillmentInput"]
+    class input {
+        <<input>>
+        orderId String
+        customerId String
+        shippingAddress ShippingAddressInput
+        items FulfillmentItemInput#91;#93;
+    }
+    class service["FulfillmentShippingService"]
+    class service {
+        <<service>>
+        scheduleFulfillment(ScheduleFulfillmentInput) Fulfillment
+    }
+    class output["Fulfillment"]
+    class output {
+        <<output>>
+        fulfillmentId String
+        orderId String
+        customerId String
+        status FulfillmentStatus
+        shippingAddress ShippingAddress
+        items FulfillmentItem#91;#93;
+        carrierCode String
+        trackingNumber String
+        scheduledAt Instant
+        readyAt Instant
+        failedAt Instant
+        failureReason String
+    }
+    class event_0["FulfillmentScheduled"]
+    class event_0 {
+        <<event>>
+        fulfillmentId String
+        orderId String
+        customerId String
+        scheduledAt Instant
+    }
+    class event_1["FulfillmentFailed"]
+    class event_1 {
+        <<event>>
+        fulfillmentId String
+        orderId String
+        customerId String
+        reason String
+        failedAt Instant
+    }
+    class type_4["ShippingAddressInput"]
+    class type_4 {
+        <<input>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    class type_5["FulfillmentItemInput"]
+    class type_5 {
+        <<input>>
+        sku String
+        quantity Integer
+    }
+    class type_6["FulfillmentStatus"]
+    class type_6 {
+        <<enumeration>>
+        SCHEDULED
+        READY_TO_SHIP
+        FAILED
+    }
+    class type_7["ShippingAddress"]
+    class type_7 {
+        <<embedded>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    class type_8["FulfillmentItem"]
+    class type_8 {
+        <<embedded>>
+        sku String
+        quantity Integer
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    type_4 <-- input : shippingAddress
+    type_5 "*" <-- input : items
+    output --> type_6 : status
+    output --> type_7 : shippingAddress
+    output --> "*" type_8 : items
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+    style type_5 fill:#ffffff,stroke:#333333,color:#111111
+    style type_6 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_7 fill:#ffffff,stroke:#333333,color:#111111
+    style type_8 fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>markReadyToShip</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class service["FulfillmentShippingService"]
+    class service {
+        <<service>>
+        markReadyToShip(id) Fulfillment
+    }
+    class output["Fulfillment"]
+    class output {
+        <<output>>
+        fulfillmentId String
+        orderId String
+        customerId String
+        status FulfillmentStatus
+        shippingAddress ShippingAddress
+        items FulfillmentItem#91;#93;
+        carrierCode String
+        trackingNumber String
+        scheduledAt Instant
+        readyAt Instant
+        failedAt Instant
+        failureReason String
+    }
+    class event_0["FulfillmentReadyToShip"]
+    class event_0 {
+        <<event>>
+        fulfillmentId String
+        orderId String
+        customerId String
+        carrierCode String
+        trackingNumber String
+        readyAt Instant
+    }
+    class type_2["FulfillmentStatus"]
+    class type_2 {
+        <<enumeration>>
+        SCHEDULED
+        READY_TO_SHIP
+        FAILED
+    }
+    class type_3["ShippingAddress"]
+    class type_3 {
+        <<embedded>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    class type_4["FulfillmentItem"]
+    class type_4 {
+        <<embedded>>
+        sku String
+        quantity Integer
+    }
+    service --> output : returns
+    service --> event_0 : publishes
+    output --> type_2 : status
+    output --> type_3 : shippingAddress
+    output --> "*" type_4 : items
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_2 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_3 fill:#ffffff,stroke:#333333,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
 
 ## Consumes
 

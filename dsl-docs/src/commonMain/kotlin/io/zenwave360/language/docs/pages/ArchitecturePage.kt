@@ -1,7 +1,9 @@
 package io.zenwave360.language.docs.pages
 
+import io.zenwave360.language.docs.dossier.Paths
 import io.zenwave360.language.docs.internal.Anchors
 import io.zenwave360.language.docs.internal.Markdown
+import io.zenwave360.language.docs.internal.asMap
 import io.zenwave360.language.docs.internal.string
 import io.zenwave360.language.zdl.architecture.ArchEvent
 import io.zenwave360.language.zdl.architecture.ArchModule
@@ -33,6 +35,14 @@ internal class ArchitectureContext(
         val path = module.path
         return documents.firstOrNull { simplify(it.source.path) == path }
             ?: documents.firstOrNull { it.source.path.substringAfterLast('/') == path.substringAfterLast('/') }
+    }
+
+    /** The document of `zdl client X "./x.zdl"` of [document]. Null when it is not among the sources. */
+    fun client(document: ZdlDocument, client: String): ZdlDocument? {
+        val uri = document.apis[client].asMap()["uri"] as? String ?: return null
+        val paths = Paths(null)
+        val path = paths.resolve(document.source.path, uri)
+        return documents.firstOrNull { paths.of(it.source.path) == path }
     }
 
     /** Page of a module, relative to the output folder. Referenced modules have none. */
@@ -302,6 +312,7 @@ internal object ModulePage {
                 module?.let { m -> context.architecture.commandsOf(m.id).firstOrNull { it.service == service && it.method == method }?.adapters }
             },
             modulePage = { id -> context.architecture.module(id)?.let { page(context, it) } },
+            clients = { client -> context.client(document, client)?.let { ZdlDomain(it.model) } },
         )
         append(anchors.toc())
         if (module != null) append(content.architecture(context.architecture, module.id))

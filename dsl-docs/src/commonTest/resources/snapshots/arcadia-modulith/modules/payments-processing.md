@@ -304,6 +304,9 @@ classDiagram
 
 The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
 
+<details>
+<summary>PaymentAuthorized</summary>
+
 ```mermaid
 ---
 config:
@@ -325,6 +328,25 @@ classDiagram
         String providerReference
         Instant authorizedAt
     }
+    style PaymentAuthorized fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>PaymentDeclined</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class PaymentDeclined {
         <<event>>
         String paymentId
@@ -335,6 +357,25 @@ classDiagram
         String reason
         Instant declinedAt
     }
+    style PaymentDeclined fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>PaymentFailed</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class PaymentFailed {
         <<event>>
         String paymentId
@@ -344,6 +385,25 @@ classDiagram
         String reason
         Instant failedAt
     }
+    style PaymentFailed fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>PaymentRetried</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class PaymentRetried {
         <<event>>
         String paymentId
@@ -352,6 +412,25 @@ classDiagram
         Integer attemptCount
         Instant retriedAt
     }
+    style PaymentRetried fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>PaymentRetryExhausted</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class PaymentRetryExhausted {
         <<event>>
         String paymentId
@@ -361,6 +440,25 @@ classDiagram
         String reason
         Instant exhaustedAt
     }
+    style PaymentRetryExhausted fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>PaymentCaptured</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class PaymentCaptured {
         <<event>>
         String paymentId
@@ -372,6 +470,25 @@ classDiagram
         String providerReference
         Instant capturedAt
     }
+    style PaymentCaptured fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>PaymentCaptureFailed</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class PaymentCaptureFailed {
         <<event>>
         String paymentId
@@ -380,6 +497,25 @@ classDiagram
         String reason
         Instant failedAt
     }
+    style PaymentCaptureFailed fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>PaymentVoided</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class PaymentVoided {
         <<event>>
         String paymentId
@@ -389,15 +525,10 @@ classDiagram
         String reason
         Instant voidedAt
     }
-    style PaymentAuthorized fill:#ffe0bf,stroke:#333333,color:#111111
-    style PaymentDeclined fill:#ffe0bf,stroke:#333333,color:#111111
-    style PaymentFailed fill:#ffe0bf,stroke:#333333,color:#111111
-    style PaymentRetried fill:#ffe0bf,stroke:#333333,color:#111111
-    style PaymentRetryExhausted fill:#ffe0bf,stroke:#333333,color:#111111
-    style PaymentCaptured fill:#ffe0bf,stroke:#333333,color:#111111
-    style PaymentCaptureFailed fill:#ffe0bf,stroke:#333333,color:#111111
     style PaymentVoided fill:#ffe0bf,stroke:#333333,color:#111111
 ```
+
+</details>
 
 ## Commands
 
@@ -409,6 +540,373 @@ The methods of the module's services, the events each one emits and what trigger
 | retryPayment | id, [RetryPaymentInput](#retrypaymentinput) | [Payment](#payment-1) | [PaymentRetried](#paymentretried), [PaymentRetryExhausted](#paymentretryexhausted) | listener [PaymentFailed](#paymentfailed) |  |
 | capturePayment | id, [CapturePaymentInput](#capturepaymentinput) | [Payment](#payment-1) | [PaymentCaptured](#paymentcaptured), [PaymentCaptureFailed](#paymentcapturefailed) | listener [FulfillmentScheduled](fulfillment-shipping.md) |  |
 | voidPayment | id, [VoidPaymentInput](#voidpaymentinput) | [Payment](#payment-1) | [PaymentVoided](#paymentvoided) | listener [FulfillmentFailed](fulfillment-shipping.md)<br>listener [PaymentCaptureFailed](#paymentcapturefailed) |  |
+
+<details>
+<summary>authorizePayment</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["AuthorizePaymentInput"]
+    class input {
+        <<input>>
+        orderId String
+        customerId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        paymentMethodId String
+    }
+    class service["PaymentsProcessingService"]
+    class service {
+        <<service>>
+        authorizePayment(AuthorizePaymentInput) Payment
+    }
+    class output["Payment"]
+    class output {
+        <<output>>
+        paymentId String
+        orderId String
+        customerId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        status PaymentStatus
+        providerReference String
+        attemptCount Integer
+        authorizedAt Instant
+        declinedAt Instant
+        failedAt Instant
+        capturedAt Instant
+        voidedAt Instant
+        failureReason String
+    }
+    class event_0["PaymentAuthorized"]
+    class event_0 {
+        <<event>>
+        paymentId String
+        orderId String
+        customerId String
+        amount BigDecimal
+        currency String
+        providerReference String
+        authorizedAt Instant
+    }
+    class event_1["PaymentDeclined"]
+    class event_1 {
+        <<event>>
+        paymentId String
+        orderId String
+        customerId String
+        amount BigDecimal
+        currency String
+        reason String
+        declinedAt Instant
+    }
+    class event_2["PaymentFailed"]
+    class event_2 {
+        <<event>>
+        paymentId String
+        orderId String
+        customerId String
+        attemptCount Integer
+        reason String
+        failedAt Instant
+    }
+    class type_5["PaymentStatus"]
+    class type_5 {
+        <<enumeration>>
+        AUTHORIZATION_REQUESTED
+        AUTHORIZED
+        DECLINED
+        FAILED
+        RETRY_EXHAUSTED
+        CAPTURED
+        VOIDED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    service --> event_2 : publishes
+    output --> type_5 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_2 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_5 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>retryPayment</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["RetryPaymentInput"]
+    class input {
+        <<input>>
+        orderId String
+    }
+    class service["PaymentsProcessingService"]
+    class service {
+        <<service>>
+        retryPayment(id, RetryPaymentInput) Payment
+    }
+    class output["Payment"]
+    class output {
+        <<output>>
+        paymentId String
+        orderId String
+        customerId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        status PaymentStatus
+        providerReference String
+        attemptCount Integer
+        authorizedAt Instant
+        declinedAt Instant
+        failedAt Instant
+        capturedAt Instant
+        voidedAt Instant
+        failureReason String
+    }
+    class event_0["PaymentRetried"]
+    class event_0 {
+        <<event>>
+        paymentId String
+        orderId String
+        customerId String
+        attemptCount Integer
+        retriedAt Instant
+    }
+    class event_1["PaymentRetryExhausted"]
+    class event_1 {
+        <<event>>
+        paymentId String
+        orderId String
+        customerId String
+        attemptCount Integer
+        reason String
+        exhaustedAt Instant
+    }
+    class type_4["PaymentStatus"]
+    class type_4 {
+        <<enumeration>>
+        AUTHORIZATION_REQUESTED
+        AUTHORIZED
+        DECLINED
+        FAILED
+        RETRY_EXHAUSTED
+        CAPTURED
+        VOIDED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    output --> type_4 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>capturePayment</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["CapturePaymentInput"]
+    class input {
+        <<input>>
+        orderId String
+    }
+    class service["PaymentsProcessingService"]
+    class service {
+        <<service>>
+        capturePayment(id, CapturePaymentInput) Payment
+    }
+    class output["Payment"]
+    class output {
+        <<output>>
+        paymentId String
+        orderId String
+        customerId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        status PaymentStatus
+        providerReference String
+        attemptCount Integer
+        authorizedAt Instant
+        declinedAt Instant
+        failedAt Instant
+        capturedAt Instant
+        voidedAt Instant
+        failureReason String
+    }
+    class event_0["PaymentCaptured"]
+    class event_0 {
+        <<event>>
+        paymentId String
+        orderId String
+        customerId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        providerReference String
+        capturedAt Instant
+    }
+    class event_1["PaymentCaptureFailed"]
+    class event_1 {
+        <<event>>
+        paymentId String
+        orderId String
+        customerId String
+        reason String
+        failedAt Instant
+    }
+    class type_4["PaymentStatus"]
+    class type_4 {
+        <<enumeration>>
+        AUTHORIZATION_REQUESTED
+        AUTHORIZED
+        DECLINED
+        FAILED
+        RETRY_EXHAUSTED
+        CAPTURED
+        VOIDED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    output --> type_4 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>voidPayment</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["VoidPaymentInput"]
+    class input {
+        <<input>>
+        reason String
+    }
+    class service["PaymentsProcessingService"]
+    class service {
+        <<service>>
+        voidPayment(id, VoidPaymentInput) Payment
+    }
+    class output["Payment"]
+    class output {
+        <<output>>
+        paymentId String
+        orderId String
+        customerId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        status PaymentStatus
+        providerReference String
+        attemptCount Integer
+        authorizedAt Instant
+        declinedAt Instant
+        failedAt Instant
+        capturedAt Instant
+        voidedAt Instant
+        failureReason String
+    }
+    class event_0["PaymentVoided"]
+    class event_0 {
+        <<event>>
+        paymentId String
+        orderId String
+        customerId String
+        providerReference String
+        reason String
+        voidedAt Instant
+    }
+    class type_3["PaymentStatus"]
+    class type_3 {
+        <<enumeration>>
+        AUTHORIZATION_REQUESTED
+        AUTHORIZED
+        DECLINED
+        FAILED
+        RETRY_EXHAUSTED
+        CAPTURED
+        VOIDED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    output --> type_3 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
 
 ## Consumes
 

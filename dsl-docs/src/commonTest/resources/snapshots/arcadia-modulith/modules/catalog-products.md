@@ -247,6 +247,9 @@ classDiagram
 
 The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
 
+<details>
+<summary>ProductPublished</summary>
+
 ```mermaid
 ---
 config:
@@ -270,15 +273,42 @@ classDiagram
         Instant launchAt
         Instant publishedAt
     }
+    class InventoryTrackingMode {
+        <<enumeration>>
+        QUANTITY
+        SERIALIZED
+    }
+    ProductPublished --> InventoryTrackingMode : trackingMode
+    style ProductPublished fill:#ffe0bf,stroke:#333333,color:#111111
+    style InventoryTrackingMode fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>ProductRetired</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class ProductRetired {
         <<event>>
         String productId
         String sku
         Instant retiredAt
     }
-    style ProductPublished fill:#ffe0bf,stroke:#333333,color:#111111
     style ProductRetired fill:#ffe0bf,stroke:#333333,color:#111111
 ```
+
+</details>
 
 ## Commands
 
@@ -290,6 +320,292 @@ The methods of the module's services, the events each one emits and what trigger
 | updateProduct | id, [UpdateProductInput](#updateproductinput) | [Product](#product-1) |  | `PUT /products/{id}` |  |
 | publishProduct | id | [Product](#product-1) | [ProductPublished](#productpublished) | `POST /products/{id}/publish` |  |
 | retireProduct | id | [Product](#product-1) | [ProductRetired](#productretired) | `POST /products/{id}/retire` |  |
+
+<details>
+<summary>createProduct</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["CreateProductInput"]
+    class input {
+        <<input>>
+        sku String
+        name String
+        description String
+        price BigDecimal
+        currency String
+        editionSize Integer
+        trackingMode InventoryTrackingMode
+        launchAt Instant
+    }
+    class service["ProductCatalogService"]
+    class service {
+        <<service>>
+        createProduct(CreateProductInput) Product
+    }
+    class output["Product"]
+    class output {
+        <<output>>
+        sku String
+        name String
+        description String
+        price BigDecimal
+        currency String
+        editionSize Integer
+        trackingMode InventoryTrackingMode
+        launchAt Instant
+        status ProductStatus
+    }
+    class type_2["InventoryTrackingMode"]
+    class type_2 {
+        <<enumeration>>
+        QUANTITY
+        SERIALIZED
+    }
+    class type_3["InventoryTrackingMode"]
+    class type_3 {
+        <<enumeration>>
+        QUANTITY
+        SERIALIZED
+    }
+    class type_4["ProductStatus"]
+    class type_4 {
+        <<enumeration>>
+        DRAFT
+        PUBLISHED
+        RETIRED
+    }
+    input --> service
+    service --> output : returns
+    type_2 <-- input : trackingMode
+    output --> type_3 : trackingMode
+    output --> type_4 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style type_2 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>updateProduct</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["UpdateProductInput"]
+    class input {
+        <<input>>
+        name String
+        description String
+        price BigDecimal
+        currency String
+        launchAt Instant
+    }
+    class service["ProductCatalogService"]
+    class service {
+        <<service>>
+        updateProduct(id, UpdateProductInput) Product
+    }
+    class output["Product"]
+    class output {
+        <<output>>
+        sku String
+        name String
+        description String
+        price BigDecimal
+        currency String
+        editionSize Integer
+        trackingMode InventoryTrackingMode
+        launchAt Instant
+        status ProductStatus
+    }
+    class type_2["InventoryTrackingMode"]
+    class type_2 {
+        <<enumeration>>
+        QUANTITY
+        SERIALIZED
+    }
+    class type_3["ProductStatus"]
+    class type_3 {
+        <<enumeration>>
+        DRAFT
+        PUBLISHED
+        RETIRED
+    }
+    input --> service
+    service --> output : returns
+    output --> type_2 : trackingMode
+    output --> type_3 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style type_2 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>publishProduct</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class service["ProductCatalogService"]
+    class service {
+        <<service>>
+        publishProduct(id) Product
+    }
+    class output["Product"]
+    class output {
+        <<output>>
+        sku String
+        name String
+        description String
+        price BigDecimal
+        currency String
+        editionSize Integer
+        trackingMode InventoryTrackingMode
+        launchAt Instant
+        status ProductStatus
+    }
+    class event_0["ProductPublished"]
+    class event_0 {
+        <<event>>
+        productId String
+        sku String
+        name String
+        price BigDecimal
+        currency String
+        editionSize Integer
+        trackingMode InventoryTrackingMode
+        launchAt Instant
+        publishedAt Instant
+    }
+    class type_2["InventoryTrackingMode"]
+    class type_2 {
+        <<enumeration>>
+        QUANTITY
+        SERIALIZED
+    }
+    class type_3["ProductStatus"]
+    class type_3 {
+        <<enumeration>>
+        DRAFT
+        PUBLISHED
+        RETIRED
+    }
+    service --> output : returns
+    service --> event_0 : publishes
+    output --> type_2 : trackingMode
+    output --> type_3 : status
+    event_0 --> type_2 : trackingMode
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_2 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>retireProduct</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class service["ProductCatalogService"]
+    class service {
+        <<service>>
+        retireProduct(id) Product
+    }
+    class output["Product"]
+    class output {
+        <<output>>
+        sku String
+        name String
+        description String
+        price BigDecimal
+        currency String
+        editionSize Integer
+        trackingMode InventoryTrackingMode
+        launchAt Instant
+        status ProductStatus
+    }
+    class event_0["ProductRetired"]
+    class event_0 {
+        <<event>>
+        productId String
+        sku String
+        retiredAt Instant
+    }
+    class type_2["InventoryTrackingMode"]
+    class type_2 {
+        <<enumeration>>
+        QUANTITY
+        SERIALIZED
+    }
+    class type_3["ProductStatus"]
+    class type_3 {
+        <<enumeration>>
+        DRAFT
+        PUBLISHED
+        RETIRED
+    }
+    service --> output : returns
+    service --> event_0 : publishes
+    output --> type_2 : trackingMode
+    output --> type_3 : status
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_2 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
 
 ## Glossary
 

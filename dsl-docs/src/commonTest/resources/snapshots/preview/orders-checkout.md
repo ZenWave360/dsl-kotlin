@@ -161,6 +161,9 @@ classDiagram
 
 The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
 
+<details>
+<summary>OrderCreated</summary>
+
 ```mermaid
 ---
 config:
@@ -177,28 +180,84 @@ classDiagram
         String orderId
         Integer version
     }
+    style OrderCreated fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>StockUnavailable</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class StockUnavailable {
         <<event>>
         String productId
         Integer requestedQuantity
     }
+    style StockUnavailable fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>OrderConfirmed</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class OrderConfirmed {
         <<event>>
         String orderId
         Integer version
         Instant confirmedAt
     }
+    style OrderConfirmed fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>OrderCancelled</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class OrderCancelled {
         <<event>>
         String orderId
         Integer version
         Instant cancelledAt
     }
-    style OrderCreated fill:#ffe0bf,stroke:#333333,color:#111111
-    style StockUnavailable fill:#ffe0bf,stroke:#333333,color:#111111
-    style OrderConfirmed fill:#ffe0bf,stroke:#333333,color:#111111
     style OrderCancelled fill:#ffe0bf,stroke:#333333,color:#111111
 ```
+
+</details>
 
 ## Commands
 
@@ -209,6 +268,213 @@ The methods of the module's services, the events each one emits and what trigger
 | startOrderCheckout | [StartOrderCheckoutInput](#startordercheckoutinput) | [Order](#order-1) | [OrderCreated](#ordercreated) \| [StockUnavailable](#stockunavailable) | `POST /orders` |  |
 | confirmOrder | [ConfirmOrderInput](#confirmorderinput) | [Order](#order-1) | [OrderConfirmed](#orderconfirmed) | asyncapi `payment-authorized-event-v1` (PaymentsProcessingApi) |  |
 | cancelOrder | [CancelOrderInput](#cancelorderinput) | [Order](#order-1) | [OrderCancelled](#ordercancelled) | asyncapi `stock-released-event-v1` (CatalogInventoryApi) |  |
+
+<details>
+<summary>startOrderCheckout</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["StartOrderCheckoutInput"]
+    class input {
+        <<input>>
+        items String#91;#93;
+    }
+    class service["OrdersCheckoutService"]
+    class service {
+        <<service>>
+        startOrderCheckout(StartOrderCheckoutInput) Order
+    }
+    class called_0["InventoryService"]
+    class called_0 {
+        <<catalog-inventory>>
+        reserveStock
+    }
+    class output["Order"]
+    class output {
+        <<output>>
+        orderId String
+        status OrderStatus
+        items String#91;#93;
+        createdAt Instant
+        confirmedAt Instant
+        cancelledAt Instant
+    }
+    class event_0["OrderCreated"]
+    class event_0 {
+        <<event>>
+        orderId String
+        version Integer
+    }
+    class event_1["StockUnavailable"]
+    class event_1 {
+        <<event>>
+        productId String
+        requestedQuantity Integer
+    }
+    class type_4["OrderStatus"]
+    class type_4 {
+        <<enumeration>>
+        CREATED
+        CONFIRMED
+        CANCELLED
+    }
+    input --> service
+    service ..> called_0 : 1. calls
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    output --> type_4 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style called_0 fill:#f3f4f6,stroke:#888888,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>confirmOrder</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["ConfirmOrderInput"]
+    class input {
+        <<input>>
+        orderId String
+    }
+    class service["OrdersCheckoutService"]
+    class service {
+        <<service>>
+        confirmOrder(ConfirmOrderInput) Order
+    }
+    class called_0["InventoryService"]
+    class called_0 {
+        <<catalog-inventory>>
+        confirmStockReservation
+    }
+    class output["Order"]
+    class output {
+        <<output>>
+        orderId String
+        status OrderStatus
+        items String#91;#93;
+        createdAt Instant
+        confirmedAt Instant
+        cancelledAt Instant
+    }
+    class event_0["OrderConfirmed"]
+    class event_0 {
+        <<event>>
+        orderId String
+        version Integer
+        confirmedAt Instant
+    }
+    class type_3["OrderStatus"]
+    class type_3 {
+        <<enumeration>>
+        CREATED
+        CONFIRMED
+        CANCELLED
+    }
+    input --> service
+    service ..> called_0 : 1. calls
+    service --> output : returns
+    service --> event_0 : publishes
+    output --> type_3 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style called_0 fill:#f3f4f6,stroke:#888888,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>cancelOrder</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["CancelOrderInput"]
+    class input {
+        <<input>>
+        orderId String
+    }
+    class service["OrdersCheckoutService"]
+    class service {
+        <<service>>
+        cancelOrder(CancelOrderInput) Order
+    }
+    class output["Order"]
+    class output {
+        <<output>>
+        orderId String
+        status OrderStatus
+        items String#91;#93;
+        createdAt Instant
+        confirmedAt Instant
+        cancelledAt Instant
+    }
+    class event_0["OrderCancelled"]
+    class event_0 {
+        <<event>>
+        orderId String
+        version Integer
+        cancelledAt Instant
+    }
+    class type_3["OrderStatus"]
+    class type_3 {
+        <<enumeration>>
+        CREATED
+        CONFIRMED
+        CANCELLED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    output --> type_3 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
 
 ## Glossary
 

@@ -88,6 +88,9 @@ data class ZdlRule(
     val javadoc: String? = null,
 )
 
+/** `@calls(zdl: X, command: Service.command)` of a method. [zdl] is the client name, null for a command of the same ZDL. */
+data class ZdlCall(val zdl: String?, val service: String, val command: String)
+
 /**
  * A service method or an aggregate command.
  *
@@ -115,6 +118,8 @@ data class ZdlCommand(
     val rules: List<String> = emptyList(),
     /** The other types of the return, `Fail` and `Unknown` in `Order | Fail | Unknown`: how the command fails. */
     val errors: List<String> = emptyList(),
+    /** The commands of its `@calls(...)`, in the order in which they are written, which is the one of execution. */
+    val calls: List<ZdlCall> = emptyList(),
 ) {
     /** Every event name, in order of appearance, without repeats. */
     val eventNames: List<String>
@@ -179,6 +184,9 @@ internal class ZdlRelationship(
  * lifecycle, `@copy` field resolution and reachability from an aggregate root.
  */
 class ZdlDomain(private val model: ZdlModel) {
+
+    /** The last part of the `id` of `config`: `bookings` in `urn:gal.pistaaberta:bookings`. Null without one. */
+    val module: String? = model.sub("config").text("id")?.substringAfterLast(':')
 
     private val lookup = ZdlLookup(model)
     private val sections = ZdlTypeKind.entries.associateWith { kind -> model.sub(sectionOf(kind)) }
@@ -463,6 +471,13 @@ class ZdlDomain(private val model: ZdlModel) {
             events, query, parsed, m.text("javadoc"), adaptersOf(m, restBase),
             (m["rules"] as? List<*>).orEmpty().mapNotNull { it?.toString() },
             (m["errors"] as? List<*>).orEmpty().mapNotNull { it.asMap().text("name") },
+            (m["optionsList"] as? List<*>).orEmpty().mapNotNull { raw ->
+                val option = raw.asMap()
+                val args = option["value"].asMap()
+                val target = args.text("command")
+                if (option["name"] != "calls" || target == null || !target.contains('.')) null
+                else ZdlCall(args.text("zdl"), target.substringBeforeLast('.'), target.substringAfterLast('.'))
+            },
         )
     }
 

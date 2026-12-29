@@ -277,6 +277,9 @@ classDiagram
 
 The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
 
+<details>
+<summary>OrderConfirmationSent</summary>
+
 ```mermaid
 ---
 config:
@@ -297,6 +300,33 @@ classDiagram
         String recipient
         Instant sentAt
     }
+    class NotificationChannel {
+        <<enumeration>>
+        EMAIL
+        SMS
+        PUSH
+    }
+    OrderConfirmationSent --> NotificationChannel : channel
+    style OrderConfirmationSent fill:#ffe0bf,stroke:#333333,color:#111111
+    style NotificationChannel fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>StockUnavailableNotificationSent</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class StockUnavailableNotificationSent {
         <<event>>
         String notificationId
@@ -307,6 +337,33 @@ classDiagram
         String recipient
         Instant sentAt
     }
+    class NotificationChannel {
+        <<enumeration>>
+        EMAIL
+        SMS
+        PUSH
+    }
+    StockUnavailableNotificationSent --> NotificationChannel : channel
+    style StockUnavailableNotificationSent fill:#ffe0bf,stroke:#333333,color:#111111
+    style NotificationChannel fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>OrderCancelledNotificationSent</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class OrderCancelledNotificationSent {
         <<event>>
         String notificationId
@@ -317,6 +374,33 @@ classDiagram
         String recipient
         Instant sentAt
     }
+    class NotificationChannel {
+        <<enumeration>>
+        EMAIL
+        SMS
+        PUSH
+    }
+    OrderCancelledNotificationSent --> NotificationChannel : channel
+    style OrderCancelledNotificationSent fill:#ffe0bf,stroke:#333333,color:#111111
+    style NotificationChannel fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>NotificationDeliveryFailed</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class NotificationDeliveryFailed {
         <<event>>
         String notificationId
@@ -329,11 +413,26 @@ classDiagram
         String reason
         Instant failedAt
     }
-    style OrderConfirmationSent fill:#ffe0bf,stroke:#333333,color:#111111
-    style StockUnavailableNotificationSent fill:#ffe0bf,stroke:#333333,color:#111111
-    style OrderCancelledNotificationSent fill:#ffe0bf,stroke:#333333,color:#111111
+    class NotificationType {
+        <<enumeration>>
+        ORDER_CONFIRMATION
+        STOCK_UNAVAILABLE
+        ORDER_CANCELLED
+    }
+    class NotificationChannel {
+        <<enumeration>>
+        EMAIL
+        SMS
+        PUSH
+    }
+    NotificationDeliveryFailed --> NotificationType : type
+    NotificationDeliveryFailed --> NotificationChannel : channel
     style NotificationDeliveryFailed fill:#ffe0bf,stroke:#333333,color:#111111
+    style NotificationType fill:#f2f2f2,stroke:#333333,color:#111111
+    style NotificationChannel fill:#f2f2f2,stroke:#333333,color:#111111
 ```
+
+</details>
 
 ## Commands
 
@@ -344,6 +443,352 @@ The methods of the module's services, the events each one emits and what trigger
 | sendOrderConfirmation | [SendOrderConfirmationInput](#sendorderconfirmationinput) | [Notification](#notification-1) | [OrderConfirmationSent](#orderconfirmationsent) \| [NotificationDeliveryFailed](#notificationdeliveryfailed) | listener [PaymentCaptured](payments-processing.md) |  |
 | sendStockUnavailableNotification | [SendStockUnavailableNotificationInput](#sendstockunavailablenotificationinput) | [Notification](#notification-1) | [StockUnavailableNotificationSent](#stockunavailablenotificationsent) \| [NotificationDeliveryFailed](#notificationdeliveryfailed) | listener [StockUnavailable](orders-checkout.md) |  |
 | sendOrderCancelledNotification | [SendOrderCancelledNotificationInput](#sendordercancellednotificationinput) | [Notification](#notification-1) | [OrderCancelledNotificationSent](#ordercancellednotificationsent) \| [NotificationDeliveryFailed](#notificationdeliveryfailed) | listener [OrderCancelled](orders-checkout.md) |  |
+
+<details>
+<summary>sendOrderConfirmation</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["SendOrderConfirmationInput"]
+    class input {
+        <<input>>
+        orderId String
+        customerId String
+        customerEmail String
+    }
+    class service["NotificationsConsumerService"]
+    class service {
+        <<service>>
+        sendOrderConfirmation(SendOrderConfirmationInput) Notification
+    }
+    class output["Notification"]
+    class output {
+        <<output>>
+        notificationId String
+        customerId String
+        orderId String
+        skus String#91;#93;
+        type NotificationType
+        channel NotificationChannel
+        status NotificationStatus
+        subject String
+        body String
+        recipient String
+        createdAt Instant
+        sentAt Instant
+        failedAt Instant
+        failureReason String
+    }
+    class event_0["OrderConfirmationSent"]
+    class event_0 {
+        <<event>>
+        notificationId String
+        orderId String
+        customerId String
+        channel NotificationChannel
+        recipient String
+        sentAt Instant
+    }
+    class event_1["NotificationDeliveryFailed"]
+    class event_1 {
+        <<event>>
+        notificationId String
+        orderId String
+        customerId String
+        skus String#91;#93;
+        type NotificationType
+        channel NotificationChannel
+        recipient String
+        reason String
+        failedAt Instant
+    }
+    class type_4["NotificationType"]
+    class type_4 {
+        <<enumeration>>
+        ORDER_CONFIRMATION
+        STOCK_UNAVAILABLE
+        ORDER_CANCELLED
+    }
+    class type_5["NotificationChannel"]
+    class type_5 {
+        <<enumeration>>
+        EMAIL
+        SMS
+        PUSH
+    }
+    class type_6["NotificationStatus"]
+    class type_6 {
+        <<enumeration>>
+        PENDING
+        SENT
+        FAILED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    output --> type_4 : type
+    output --> type_5 : channel
+    output --> type_6 : status
+    event_0 --> type_5 : channel
+    event_1 --> type_4 : type
+    event_1 --> type_5 : channel
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_5 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_6 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>sendStockUnavailableNotification</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["SendStockUnavailableNotificationInput"]
+    class input {
+        <<input>>
+        orderId String
+        customerId String
+        customerEmail String
+        unavailableItems StockUnavailableItemInput#91;#93;
+    }
+    class service["NotificationsConsumerService"]
+    class service {
+        <<service>>
+        sendStockUnavailableNotification(SendStockUnavailableNotificationInput) Notification
+    }
+    class output["Notification"]
+    class output {
+        <<output>>
+        notificationId String
+        customerId String
+        orderId String
+        skus String#91;#93;
+        type NotificationType
+        channel NotificationChannel
+        status NotificationStatus
+        subject String
+        body String
+        recipient String
+        createdAt Instant
+        sentAt Instant
+        failedAt Instant
+        failureReason String
+    }
+    class event_0["StockUnavailableNotificationSent"]
+    class event_0 {
+        <<event>>
+        notificationId String
+        orderId String
+        customerId String
+        skus String#91;#93;
+        channel NotificationChannel
+        recipient String
+        sentAt Instant
+    }
+    class event_1["NotificationDeliveryFailed"]
+    class event_1 {
+        <<event>>
+        notificationId String
+        orderId String
+        customerId String
+        skus String#91;#93;
+        type NotificationType
+        channel NotificationChannel
+        recipient String
+        reason String
+        failedAt Instant
+    }
+    class type_4["StockUnavailableItemInput"]
+    class type_4 {
+        <<embedded>>
+        sku String
+        requestedQuantity Integer
+        availableQuantity Integer
+    }
+    class type_5["NotificationType"]
+    class type_5 {
+        <<enumeration>>
+        ORDER_CONFIRMATION
+        STOCK_UNAVAILABLE
+        ORDER_CANCELLED
+    }
+    class type_6["NotificationChannel"]
+    class type_6 {
+        <<enumeration>>
+        EMAIL
+        SMS
+        PUSH
+    }
+    class type_7["NotificationStatus"]
+    class type_7 {
+        <<enumeration>>
+        PENDING
+        SENT
+        FAILED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    type_4 "*" <-- input : unavailableItems
+    output --> type_5 : type
+    output --> type_6 : channel
+    output --> type_7 : status
+    event_0 --> type_6 : channel
+    event_1 --> type_5 : type
+    event_1 --> type_6 : channel
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+    style type_5 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_6 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_7 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>sendOrderCancelledNotification</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["SendOrderCancelledNotificationInput"]
+    class input {
+        <<input>>
+        orderId String
+        customerId String
+        reason String
+        customerEmail String
+    }
+    class service["NotificationsConsumerService"]
+    class service {
+        <<service>>
+        sendOrderCancelledNotification(SendOrderCancelledNotificationInput) Notification
+    }
+    class output["Notification"]
+    class output {
+        <<output>>
+        notificationId String
+        customerId String
+        orderId String
+        skus String#91;#93;
+        type NotificationType
+        channel NotificationChannel
+        status NotificationStatus
+        subject String
+        body String
+        recipient String
+        createdAt Instant
+        sentAt Instant
+        failedAt Instant
+        failureReason String
+    }
+    class event_0["OrderCancelledNotificationSent"]
+    class event_0 {
+        <<event>>
+        notificationId String
+        orderId String
+        customerId String
+        reason String
+        channel NotificationChannel
+        recipient String
+        sentAt Instant
+    }
+    class event_1["NotificationDeliveryFailed"]
+    class event_1 {
+        <<event>>
+        notificationId String
+        orderId String
+        customerId String
+        skus String#91;#93;
+        type NotificationType
+        channel NotificationChannel
+        recipient String
+        reason String
+        failedAt Instant
+    }
+    class type_4["NotificationType"]
+    class type_4 {
+        <<enumeration>>
+        ORDER_CONFIRMATION
+        STOCK_UNAVAILABLE
+        ORDER_CANCELLED
+    }
+    class type_5["NotificationChannel"]
+    class type_5 {
+        <<enumeration>>
+        EMAIL
+        SMS
+        PUSH
+    }
+    class type_6["NotificationStatus"]
+    class type_6 {
+        <<enumeration>>
+        PENDING
+        SENT
+        FAILED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    output --> type_4 : type
+    output --> type_5 : channel
+    output --> type_6 : status
+    event_0 --> type_5 : channel
+    event_1 --> type_4 : type
+    event_1 --> type_5 : channel
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_5 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_6 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
 
 ## Consumes
 

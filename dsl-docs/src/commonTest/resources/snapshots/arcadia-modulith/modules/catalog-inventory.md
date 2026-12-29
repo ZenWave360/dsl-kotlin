@@ -406,6 +406,9 @@ classDiagram
 
 The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
 
+<details>
+<summary>StockReleased</summary>
+
 ```mermaid
 ---
 config:
@@ -424,12 +427,42 @@ classDiagram
         Instant releasedAt
         StockReleasedItem[] items
     }
+    class StockReleaseReason {
+        <<enumeration>>
+        PAYMENT_DECLINED
+        PAYMENT_RETRY_EXHAUSTED
+        PAYMENT_VOIDED
+        RESERVATION_EXPIRED
+    }
     class StockReleasedItem {
         <<embedded>>
         String reservationId
         String sku
         Integer quantity
     }
+    StockReleased --> StockReleaseReason : reason
+    StockReleased *-- "*" StockReleasedItem : items
+    style StockReleased fill:#ffe0bf,stroke:#333333,color:#111111
+    style StockReleaseReason fill:#f2f2f2,stroke:#333333,color:#111111
+    style StockReleasedItem fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>StockReservationConfirmed</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class StockReservationConfirmed {
         <<event>>
         String orderId
@@ -442,6 +475,27 @@ classDiagram
         String sku
         Integer quantity
     }
+    StockReservationConfirmed *-- "*" StockReservationConfirmedItem : items
+    style StockReservationConfirmed fill:#ffe0bf,stroke:#333333,color:#111111
+    style StockReservationConfirmedItem fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>StockReceived</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class StockReceived {
         <<event>>
         String sku
@@ -453,6 +507,25 @@ classDiagram
         String reference
         Instant receivedAt
     }
+    style StockReceived fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>StockAdjusted</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class StockAdjusted {
         <<event>>
         String sku
@@ -464,15 +537,20 @@ classDiagram
         String reference
         Instant adjustedAt
     }
-    StockReleased *-- "*" StockReleasedItem : items
-    StockReservationConfirmed *-- "*" StockReservationConfirmedItem : items
-    style StockReleased fill:#ffe0bf,stroke:#333333,color:#111111
-    style StockReleasedItem fill:#ffffff,stroke:#333333,color:#111111
-    style StockReservationConfirmed fill:#ffe0bf,stroke:#333333,color:#111111
-    style StockReservationConfirmedItem fill:#ffffff,stroke:#333333,color:#111111
-    style StockReceived fill:#ffe0bf,stroke:#333333,color:#111111
+    class StockAdjustmentReason {
+        <<enumeration>>
+        DAMAGED
+        LOST
+        FOUND
+        MANUAL_CORRECTION
+        RETURNED
+    }
+    StockAdjusted --> StockAdjustmentReason : reason
     style StockAdjusted fill:#ffe0bf,stroke:#333333,color:#111111
+    style StockAdjustmentReason fill:#f2f2f2,stroke:#333333,color:#111111
 ```
+
+</details>
 
 ## Commands
 
@@ -486,6 +564,276 @@ The methods of the module's services, the events each one emits and what trigger
 | releaseStock | [ReleaseStockInput](#releasestockinput) | [StockReservation](#stockreservation-1)[] | [StockReleased](#stockreleased) | listener [PaymentDeclined](payments-processing.md)<br>listener [PaymentRetryExhausted](payments-processing.md)<br>listener [PaymentVoided](payments-processing.md) |  |
 | confirmStockReservation | id | [StockReservation](#stockreservation-1)[] | [StockReservationConfirmed](#stockreservationconfirmed) |  |  |
 
+<details>
+<summary>reserveStock</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["ReserveStockInput"]
+    class input {
+        <<input>>
+        orderId String
+        items ReserveStockItemInput#91;#93;
+    }
+    class service["InventoryService"]
+    class service {
+        <<service>>
+        reserveStock(ReserveStockInput) ReserveStockResult
+    }
+    class output["ReserveStockResult"]
+    class output {
+        <<output>>
+        outcome ReserveStockOutcome
+        reserved StockReservedResult
+        unavailable StockUnavailableResult
+    }
+    class type_2["ReserveStockItemInput"]
+    class type_2 {
+        <<embedded>>
+        sku String
+        quantity Integer
+    }
+    class type_3["ReserveStockOutcome"]
+    class type_3 {
+        <<enumeration>>
+        RESERVED
+        UNAVAILABLE
+    }
+    class type_4["StockReservedResult"]
+    class type_4 {
+        <<output>>
+        orderId String
+        expiresAt Instant
+        reservations StockReservedLine#91;#93;
+    }
+    class type_5["StockUnavailableResult"]
+    class type_5 {
+        <<output>>
+        orderId String
+        unavailableItems StockUnavailableLine#91;#93;
+    }
+    class type_6["StockReservedLine"]
+    class type_6 {
+        <<embedded>>
+        reservationId String
+        sku String
+        quantity Integer
+        reservedAt Instant
+    }
+    class type_7["StockUnavailableLine"]
+    class type_7 {
+        <<embedded>>
+        sku String
+        requestedQuantity Integer
+        availableQuantity Integer
+    }
+    input --> service
+    service --> output : returns
+    type_2 "*" <-- input : items
+    output --> type_3 : outcome
+    output --> type_4 : reserved
+    output --> type_5 : unavailable
+    type_4 --> "*" type_6 : reservations
+    type_5 --> "*" type_7 : unavailableItems
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style type_2 fill:#ffffff,stroke:#333333,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+    style type_5 fill:#ffffff,stroke:#333333,color:#111111
+    style type_6 fill:#ffffff,stroke:#333333,color:#111111
+    style type_7 fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>releaseStock</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["ReleaseStockInput"]
+    class input {
+        <<input>>
+        orderId String
+        reason StockReleaseReason
+    }
+    class service["InventoryService"]
+    class service {
+        <<service>>
+        releaseStock(ReleaseStockInput) StockReservation#91;#93;
+    }
+    class output["StockReservation"]
+    class output {
+        <<output>>
+        reservationId String
+        orderId String
+        sku String
+        quantity Integer
+        status ReservationStatus
+        reservedAt Instant
+        expiresAt Instant
+        confirmedAt Instant
+        releasedAt Instant
+        releaseReason StockReleaseReason
+    }
+    class event_0["StockReleased"]
+    class event_0 {
+        <<event>>
+        orderId String
+        reason StockReleaseReason
+        releasedAt Instant
+        items StockReleasedItem#91;#93;
+    }
+    class type_3["StockReleaseReason"]
+    class type_3 {
+        <<enumeration>>
+        PAYMENT_DECLINED
+        PAYMENT_RETRY_EXHAUSTED
+        PAYMENT_VOIDED
+        RESERVATION_EXPIRED
+    }
+    class type_4["ReservationStatus"]
+    class type_4 {
+        <<enumeration>>
+        RESERVED
+        RELEASED
+        CONFIRMED
+    }
+    class type_5["StockReleaseReason"]
+    class type_5 {
+        <<enumeration>>
+        PAYMENT_DECLINED
+        PAYMENT_RETRY_EXHAUSTED
+        PAYMENT_VOIDED
+        RESERVATION_EXPIRED
+    }
+    class type_6["StockReleasedItem"]
+    class type_6 {
+        <<embedded>>
+        reservationId String
+        sku String
+        quantity Integer
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    type_3 <-- input : reason
+    output --> type_4 : status
+    output --> type_5 : releaseReason
+    event_0 --> type_5 : reason
+    event_0 --> "*" type_6 : items
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_5 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_6 fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>confirmStockReservation</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class service["InventoryService"]
+    class service {
+        <<service>>
+        confirmStockReservation(id) StockReservation#91;#93;
+    }
+    class output["StockReservation"]
+    class output {
+        <<output>>
+        reservationId String
+        orderId String
+        sku String
+        quantity Integer
+        status ReservationStatus
+        reservedAt Instant
+        expiresAt Instant
+        confirmedAt Instant
+        releasedAt Instant
+        releaseReason StockReleaseReason
+    }
+    class event_0["StockReservationConfirmed"]
+    class event_0 {
+        <<event>>
+        orderId String
+        confirmedAt Instant
+        items StockReservationConfirmedItem#91;#93;
+    }
+    class type_2["ReservationStatus"]
+    class type_2 {
+        <<enumeration>>
+        RESERVED
+        RELEASED
+        CONFIRMED
+    }
+    class type_3["StockReleaseReason"]
+    class type_3 {
+        <<enumeration>>
+        PAYMENT_DECLINED
+        PAYMENT_RETRY_EXHAUSTED
+        PAYMENT_VOIDED
+        RESERVATION_EXPIRED
+    }
+    class type_4["StockReservationConfirmedItem"]
+    class type_4 {
+        <<embedded>>
+        reservationId String
+        sku String
+        quantity Integer
+    }
+    service --> output : returns
+    service --> event_0 : publishes
+    output --> type_2 : status
+    output --> type_3 : releaseReason
+    event_0 --> "*" type_4 : items
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_2 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
 ### InventoryBackofficeService
 
 | Command | Input | Returns | Events | Triggered by | Description |
@@ -493,6 +841,189 @@ The methods of the module's services, the events each one emits and what trigger
 | createInventoryPosition | [CreateInventoryPositionInput](#createinventorypositioninput) | [InventoryPosition](#inventoryposition-1) |  | `POST /inventory/positions` |  |
 | receiveStock | [ReceiveStockInput](#receivestockinput) | [InventoryPosition](#inventoryposition-1) | [StockReceived](#stockreceived) | `POST /inventory/{sku}/stock-intakes` |  |
 | adjustStock | [AdjustStockInput](#adjuststockinput) | [InventoryPosition](#inventoryposition-1) | [StockAdjusted](#stockadjusted) | `POST /inventory/{sku}/adjustments` |  |
+
+<details>
+<summary>createInventoryPosition</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["CreateInventoryPositionInput"]
+    class input {
+        <<input>>
+        sku String
+        initialQuantity Integer
+    }
+    class service["InventoryBackofficeService"]
+    class service {
+        <<service>>
+        createInventoryPosition(CreateInventoryPositionInput) InventoryPosition
+    }
+    class output["InventoryPosition"]
+    class output {
+        <<output>>
+        sku String
+        availableQuantity Integer
+        reservedQuantity Integer
+        soldQuantity Integer
+    }
+    input --> service
+    service --> output : returns
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
+<summary>receiveStock</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["ReceiveStockInput"]
+    class input {
+        <<input>>
+        sku String
+        quantity Integer
+        reason String
+        reference String
+    }
+    class service["InventoryBackofficeService"]
+    class service {
+        <<service>>
+        receiveStock(ReceiveStockInput) InventoryPosition
+    }
+    class output["InventoryPosition"]
+    class output {
+        <<output>>
+        sku String
+        availableQuantity Integer
+        reservedQuantity Integer
+        soldQuantity Integer
+    }
+    class event_0["StockReceived"]
+    class event_0 {
+        <<event>>
+        sku String
+        quantity Integer
+        availableQuantity Integer
+        reservedQuantity Integer
+        soldQuantity Integer
+        reason String
+        reference String
+        receivedAt Instant
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+```
+
+</details>
+
+<details>
+<summary>adjustStock</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["AdjustStockInput"]
+    class input {
+        <<input>>
+        sku String
+        quantityDelta Integer
+        reason StockAdjustmentReason
+        reference String
+    }
+    class service["InventoryBackofficeService"]
+    class service {
+        <<service>>
+        adjustStock(AdjustStockInput) InventoryPosition
+    }
+    class output["InventoryPosition"]
+    class output {
+        <<output>>
+        sku String
+        availableQuantity Integer
+        reservedQuantity Integer
+        soldQuantity Integer
+    }
+    class event_0["StockAdjusted"]
+    class event_0 {
+        <<event>>
+        sku String
+        quantityDelta Integer
+        availableQuantity Integer
+        reservedQuantity Integer
+        soldQuantity Integer
+        reason StockAdjustmentReason
+        reference String
+        adjustedAt Instant
+    }
+    class type_3["StockAdjustmentReason"]
+    class type_3 {
+        <<enumeration>>
+        DAMAGED
+        LOST
+        FOUND
+        MANUAL_CORRECTION
+        RETURNED
+    }
+    class type_4["StockAdjustmentReason"]
+    class type_4 {
+        <<enumeration>>
+        DAMAGED
+        LOST
+        FOUND
+        MANUAL_CORRECTION
+        RETURNED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    type_3 <-- input : reason
+    event_0 --> type_4 : reason
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
 
 ## Consumes
 
