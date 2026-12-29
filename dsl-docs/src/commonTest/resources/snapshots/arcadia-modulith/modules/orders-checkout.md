@@ -12,17 +12,15 @@ Back to the [architecture](../architecture.md).
 ## Contents
 
 - [Architecture](#architecture)
-- [Services](#services)
-  - [OrdersCheckoutService](#orderscheckoutservice)
 - [Aggregates](#aggregates)
   - [Order](#order)
-  - [Inputs](#inputs)
+- [Services](#services)
+  - [OrdersCheckoutService](#orderscheckoutservice)
 - [Domain events](#domain-events)
-- [Commands](#commands)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
-  - [Inputs](#inputs-1)
+  - [Inputs](#inputs)
   - [Domain events](#domain-events-1)
 
 ## Architecture
@@ -111,51 +109,12 @@ flowchart LR
 
 Box = module. Blue = command. Orange = event; a pipe outside the boxes is an external event (has a topic). Solid = emits. Dashed = consumed by. Thick = direct call.
 
-## Services
-
-Each service with its commands (blue), queries (pale yellow) and the events commands emit (orange), inside the aggregate it works on.
-
-### OrdersCheckoutService
-
-```mermaid
----
-config:
-  themeVariables:
-    titleColor: "#111111"
----
-flowchart LR
-  classDef command fill:#a7c7f2,stroke:#3b6fb6,color:#111
-  classDef query fill:#fefce8,stroke:#ca8a04,color:#111
-  classDef event fill:#ffb76b,stroke:#d9822b,color:#111
-  subgraph agg_OrdersCheckoutService["service OrdersCheckoutService for Order"]
-    direction LR
-    cmd_startOrderCheckout["startOrderCheckout"]
-    cmd_confirmOrder["confirmOrder"]
-    cmd_cancelOrder["cancelOrder"]
-    evt_OrderCreated["OrderCreated"]
-    evt_StockUnavailable["StockUnavailable"]
-    evt_OrderConfirmed["OrderConfirmed"]
-    evt_OrderCancelled["OrderCancelled"]
-  end
-  style agg_OrdersCheckoutService fill:#fbd3ee,stroke:#c2569b,color:#111
-  class cmd_startOrderCheckout command
-  class cmd_confirmOrder command
-  class cmd_cancelOrder command
-  class evt_OrderCreated event
-  class evt_StockUnavailable event
-  class evt_OrderConfirmed event
-  class evt_OrderCancelled event
-  cmd_startOrderCheckout --> evt_OrderCreated
-  cmd_startOrderCheckout --> evt_StockUnavailable
-  cmd_confirmOrder --> evt_OrderConfirmed
-  cmd_cancelOrder --> evt_OrderCancelled
-```
-
 ## Aggregates
 
 Each aggregate root with the entities and enums it owns, and how they relate.
 
-### Order
+<details id="order">
+<summary>Order</summary>
 
 ```mermaid
 ---
@@ -215,7 +174,7 @@ classDiagram
     style OrderStatus fill:#f2f2f2,stroke:#333333,color:#111111
 ```
 
-#### Lifecycle
+**Lifecycle**
 
 ```mermaid
 ---
@@ -237,9 +196,59 @@ stateDiagram-v2
 
 Field `status`, initial `CREATED`.
 
-### Inputs
+</details>
 
-Inputs and the entities and enums they reach.
+## Services
+
+Each service with its commands (blue), queries (pale yellow) and the events commands emit (orange), inside the aggregate it works on.
+
+<details id="orderscheckoutservice">
+<summary>OrdersCheckoutService</summary>
+
+```mermaid
+---
+config:
+  themeVariables:
+    titleColor: "#111111"
+---
+flowchart LR
+  classDef command fill:#a7c7f2,stroke:#3b6fb6,color:#111
+  classDef query fill:#fefce8,stroke:#ca8a04,color:#111
+  classDef event fill:#ffb76b,stroke:#d9822b,color:#111
+  subgraph agg_OrdersCheckoutService["service OrdersCheckoutService for Order"]
+    direction LR
+    cmd_startOrderCheckout["startOrderCheckout"]
+    cmd_confirmOrder["confirmOrder"]
+    cmd_cancelOrder["cancelOrder"]
+    evt_OrderCreated["OrderCreated"]
+    evt_StockUnavailable["StockUnavailable"]
+    evt_OrderConfirmed["OrderConfirmed"]
+    evt_OrderCancelled["OrderCancelled"]
+  end
+  style agg_OrdersCheckoutService fill:#fbd3ee,stroke:#c2569b,color:#111
+  class cmd_startOrderCheckout command
+  class cmd_confirmOrder command
+  class cmd_cancelOrder command
+  class evt_OrderCreated event
+  class evt_StockUnavailable event
+  class evt_OrderConfirmed event
+  class evt_OrderCancelled event
+  cmd_startOrderCheckout --> evt_OrderCreated
+  cmd_startOrderCheckout --> evt_StockUnavailable
+  cmd_confirmOrder --> evt_OrderConfirmed
+  cmd_cancelOrder --> evt_OrderCancelled
+```
+
+**Commands**
+
+| Command | Input | Returns | Events | Triggered by | Description |
+| --- | --- | --- | --- | --- | --- |
+| startOrderCheckout | [StartOrderCheckoutInput](#startordercheckoutinput) | [Order](#order-1) | [OrderCreated](#ordercreated-1) \| [StockUnavailable](#stockunavailable-1) | `POST /orders/start-checkout` |  |
+| confirmOrder | id | [Order](#order-1) | [OrderConfirmed](#orderconfirmed-1) | listener [PaymentAuthorized](payments-processing.md) |  |
+| cancelOrder | id, [CancelOrderInput](#cancelorderinput) | [Order](#order-1) | [OrderCancelled](#ordercancelled-1) | listener [StockReleased](catalog-inventory.md) |  |
+
+<details id="startordercheckout">
+<summary>startOrderCheckout</summary>
 
 ```mermaid
 ---
@@ -252,44 +261,363 @@ config:
     transitionLabelColor: "#111111"
 ---
 classDiagram
-    class StartOrderCheckoutInput {
+    direction LR
+    class input["StartOrderCheckoutInput"]
+    class input {
         <<input>>
-        String customerId
-        String customerEmail
-        String paymentMethodId
-        String currency
-        OrderItemInput[] items
-        ShippingAddressInput shippingAddress
+        customerId String
+        customerEmail String
+        paymentMethodId String
+        currency String
+        items OrderItemInput#91;#93;
+        shippingAddress ShippingAddressInput
     }
-    class OrderItemInput {
-        <<input>>
-        String sku
-        Integer quantity
-        BigDecimal unitPrice
+    class service["OrdersCheckoutService"]
+    class service {
+        <<service>>
+        @post#40;"/start-checkout"#41;
+        @transition#40;to: CREATED#41;
+        startOrderCheckout(StartOrderCheckoutInput) Order
     }
-    class ShippingAddressInput {
-        <<input>>
-        String name
-        String line1
-        String line2
-        String city
-        String region
-        String postalCode
-        String country
+    class called_0["InventoryService"]
+    class called_0 {
+        <<inventory>>
+        reserveStock(ReserveStockInput) ReserveStockResult
     }
-    class CancelOrderInput {
-        <<input>>
-        String reason
+    class output["Order"]
+    class output {
+        <<output>>
+        orderId String
+        status OrderStatus
+        customerId String
+        customerEmail String
+        paymentMethodId String
+        items OrderItem#91;#93;
+        shippingAddress ShippingAddress
+        totalAmount BigDecimal
+        currency String
+        createdAt Instant
+        confirmedAt Instant
+        cancelledAt Instant
+        cancellationReason String
     }
-    style StartOrderCheckoutInput fill:#ffffff,stroke:#333333,color:#111111
-    style OrderItemInput fill:#ffffff,stroke:#333333,color:#111111
-    style ShippingAddressInput fill:#ffffff,stroke:#333333,color:#111111
-    style CancelOrderInput fill:#ffffff,stroke:#333333,color:#111111
+    class event_0["OrderCreated"]
+    class event_0 {
+        <<event>>
+        orderId String
+        version Integer
+        customerId String
+        customerEmail String
+        paymentMethodId String
+        amount BigDecimal
+        currency String
+    }
+    class event_1["StockUnavailable"]
+    class event_1 {
+        <<event>>
+        orderId String
+        customerId String
+        customerEmail String
+        unavailableItems StockUnavailableItem#91;#93;
+    }
+    class type_4["OrderItemInput"]
+    class type_4 {
+        <<embedded>>
+        sku String
+        quantity Integer
+        unitPrice BigDecimal
+    }
+    class type_5["ShippingAddressInput"]
+    class type_5 {
+        <<embedded>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    class type_6["OrderStatus"]
+    class type_6 {
+        <<enumeration>>
+        CREATED
+        CONFIRMED
+        CANCELLED
+    }
+    class type_7["OrderItem"]
+    class type_7 {
+        <<embedded>>
+        sku String
+        quantity Integer
+        unitPrice BigDecimal
+    }
+    class type_8["ShippingAddress"]
+    class type_8 {
+        <<embedded>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    class type_9["StockUnavailableItem"]
+    class type_9 {
+        <<embedded>>
+        sku String
+        requestedQuantity Integer
+        availableQuantity Integer
+    }
+    input --> service
+    service ..> called_0 : 1. calls
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    type_4 "*" <-- input : items
+    type_5 <-- input : shippingAddress
+    output --> type_6 : status
+    output --> "*" type_7 : items
+    output --> type_8 : shippingAddress
+    event_1 --> "*" type_9 : unavailableItems
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style called_0 fill:#f3f4f6,stroke:#888888,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+    style type_5 fill:#ffffff,stroke:#333333,color:#111111
+    style type_6 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_7 fill:#ffffff,stroke:#333333,color:#111111
+    style type_8 fill:#ffffff,stroke:#333333,color:#111111
+    style type_9 fill:#ffffff,stroke:#333333,color:#111111
 ```
+
+</details>
+
+<details id="confirmorder">
+<summary>confirmOrder</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class service["OrdersCheckoutService"]
+    class service {
+        <<service>>
+        @listener#40;zdl: PaymentsProcessingZdl, event: PaymentAuthorized#41;
+        @transition#40;from: CREATED, to: CONFIRMED#41;
+        confirmOrder(id) Order
+    }
+    class called_0["InventoryService"]
+    class called_0 {
+        <<inventory>>
+        confirmStockReservation(id) StockReservation#91;#93;
+    }
+    class output["Order"]
+    class output {
+        <<output>>
+        orderId String
+        status OrderStatus
+        customerId String
+        customerEmail String
+        paymentMethodId String
+        items OrderItem#91;#93;
+        shippingAddress ShippingAddress
+        totalAmount BigDecimal
+        currency String
+        createdAt Instant
+        confirmedAt Instant
+        cancelledAt Instant
+        cancellationReason String
+    }
+    class event_0["OrderConfirmed"]
+    class event_0 {
+        <<event>>
+        orderId String
+        version Integer
+        customerId String
+        confirmedAt Instant
+        items OrderConfirmedItem#91;#93;
+        shippingAddress OrderConfirmedShippingAddress
+    }
+    class type_2["OrderStatus"]
+    class type_2 {
+        <<enumeration>>
+        CREATED
+        CONFIRMED
+        CANCELLED
+    }
+    class type_3["OrderItem"]
+    class type_3 {
+        <<embedded>>
+        sku String
+        quantity Integer
+        unitPrice BigDecimal
+    }
+    class type_4["ShippingAddress"]
+    class type_4 {
+        <<embedded>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    class type_5["OrderConfirmedItem"]
+    class type_5 {
+        <<embedded>>
+        sku String
+        quantity Integer
+    }
+    class type_6["OrderConfirmedShippingAddress"]
+    class type_6 {
+        <<embedded>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    service ..> called_0 : 1. calls
+    service --> output : returns
+    service --> event_0 : publishes
+    output --> type_2 : status
+    output --> "*" type_3 : items
+    output --> type_4 : shippingAddress
+    event_0 --> "*" type_5 : items
+    event_0 --> type_6 : shippingAddress
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style called_0 fill:#f3f4f6,stroke:#888888,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_2 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_3 fill:#ffffff,stroke:#333333,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+    style type_5 fill:#ffffff,stroke:#333333,color:#111111
+    style type_6 fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="cancelorder">
+<summary>cancelOrder</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["CancelOrderInput"]
+    class input {
+        <<input>>
+        reason String
+    }
+    class service["OrdersCheckoutService"]
+    class service {
+        <<service>>
+        @listener#40;zdl: CatalogInventoryZdl, event: StockReleased#41;
+        @transition#40;from: #91;CREATED, CONFIRMED#93;, to: CANCELLED#41;
+        cancelOrder(id, CancelOrderInput) Order
+    }
+    class output["Order"]
+    class output {
+        <<output>>
+        orderId String
+        status OrderStatus
+        customerId String
+        customerEmail String
+        paymentMethodId String
+        items OrderItem#91;#93;
+        shippingAddress ShippingAddress
+        totalAmount BigDecimal
+        currency String
+        createdAt Instant
+        confirmedAt Instant
+        cancelledAt Instant
+        cancellationReason String
+    }
+    class event_0["OrderCancelled"]
+    class event_0 {
+        <<event>>
+        orderId String
+        version Integer
+        customerId String
+        customerEmail String
+        reason String
+        cancelledAt Instant
+    }
+    class type_3["OrderStatus"]
+    class type_3 {
+        <<enumeration>>
+        CREATED
+        CONFIRMED
+        CANCELLED
+    }
+    class type_4["OrderItem"]
+    class type_4 {
+        <<embedded>>
+        sku String
+        quantity Integer
+        unitPrice BigDecimal
+    }
+    class type_5["ShippingAddress"]
+    class type_5 {
+        <<embedded>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    output --> type_3 : status
+    output --> "*" type_4 : items
+    output --> type_5 : shippingAddress
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+    style type_5 fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+</details>
 
 ## Domain events
 
 The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
+
+<details id="ordercreated">
+<summary>OrderCreated</summary>
 
 ```mermaid
 ---
@@ -312,6 +640,25 @@ classDiagram
         BigDecimal amount
         String currency
     }
+    style OrderCreated fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="stockunavailable">
+<summary>StockUnavailable</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class StockUnavailable {
         <<event>>
         String orderId
@@ -325,6 +672,27 @@ classDiagram
         Integer requestedQuantity
         Integer availableQuantity
     }
+    StockUnavailable *-- "*" StockUnavailableItem : unavailableItems
+    style StockUnavailable fill:#ffe0bf,stroke:#333333,color:#111111
+    style StockUnavailableItem fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="orderconfirmed">
+<summary>OrderConfirmed</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class OrderConfirmed {
         <<event>>
         String orderId
@@ -349,6 +717,29 @@ classDiagram
         String postalCode
         String country
     }
+    OrderConfirmed *-- "*" OrderConfirmedItem : items
+    OrderConfirmed *-- OrderConfirmedShippingAddress : shippingAddress
+    style OrderConfirmed fill:#ffe0bf,stroke:#333333,color:#111111
+    style OrderConfirmedItem fill:#ffffff,stroke:#333333,color:#111111
+    style OrderConfirmedShippingAddress fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="ordercancelled">
+<summary>OrderCancelled</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class OrderCancelled {
         <<event>>
         String orderId
@@ -358,27 +749,10 @@ classDiagram
         String reason
         Instant cancelledAt
     }
-    StockUnavailable *-- "*" StockUnavailableItem : unavailableItems
-    OrderConfirmed *-- "*" OrderConfirmedItem : items
-    OrderConfirmed *-- OrderConfirmedShippingAddress : shippingAddress
-    style OrderCreated fill:#ffe0bf,stroke:#333333,color:#111111
-    style StockUnavailable fill:#ffe0bf,stroke:#333333,color:#111111
-    style StockUnavailableItem fill:#ffffff,stroke:#333333,color:#111111
-    style OrderConfirmed fill:#ffe0bf,stroke:#333333,color:#111111
-    style OrderConfirmedItem fill:#ffffff,stroke:#333333,color:#111111
-    style OrderConfirmedShippingAddress fill:#ffffff,stroke:#333333,color:#111111
     style OrderCancelled fill:#ffe0bf,stroke:#333333,color:#111111
 ```
 
-## Commands
-
-The methods of the module's services, the events each one emits and what triggers it.
-
-| Command | Input | Returns | Events | Triggered by | Description |
-| --- | --- | --- | --- | --- | --- |
-| startOrderCheckout | [StartOrderCheckoutInput](#startordercheckoutinput) | [Order](#order-1) | [OrderCreated](#ordercreated) \| [StockUnavailable](#stockunavailable) | `POST /orders/start-checkout` |  |
-| confirmOrder | id | [Order](#order-1) | [OrderConfirmed](#orderconfirmed) | listener [PaymentAuthorized](payments-processing.md) |  |
-| cancelOrder | id, [CancelOrderInput](#cancelorderinput) | [Order](#order-1) | [OrderCancelled](#ordercancelled) | listener [StockReleased](catalog-inventory.md) |  |
+</details>
 
 ## Consumes
 
@@ -415,7 +789,8 @@ Every named type of this module, by kind.
 
 ### Aggregates
 
-#### Order
+<details id="order-1">
+<summary>Order</summary>
 
 Aggregate root
 
@@ -435,7 +810,10 @@ Aggregate root
 | cancelledAt | Instant |  |
 | cancellationReason | String |  |
 
-#### OrderItem
+</details>
+
+<details id="orderitem">
+<summary>OrderItem</summary>
 
 Embedded entity of `Order`
 
@@ -445,7 +823,10 @@ Embedded entity of `Order`
 | quantity | Integer |  |
 | unitPrice | BigDecimal |  |
 
-#### ShippingAddress
+</details>
+
+<details id="shippingaddress">
+<summary>ShippingAddress</summary>
 
 Embedded entity of `Order`
 
@@ -459,9 +840,12 @@ Embedded entity of `Order`
 | postalCode | String |  |
 | country | String |  |
 
+</details>
+
 ### Enums
 
-#### OrderStatus
+<details id="orderstatus">
+<summary>OrderStatus</summary>
 
 | Value | Description |
 | --- | --- |
@@ -469,9 +853,12 @@ Embedded entity of `Order`
 | CONFIRMED |  |
 | CANCELLED |  |
 
+</details>
+
 ### Inputs
 
-#### StartOrderCheckoutInput
+<details id="startordercheckoutinput">
+<summary>StartOrderCheckoutInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -482,7 +869,10 @@ Embedded entity of `Order`
 | items | [OrderItemInput](#orderiteminput)[] |  |
 | shippingAddress | [ShippingAddressInput](#shippingaddressinput) |  |
 
-#### OrderItemInput
+</details>
+
+<details id="orderiteminput">
+<summary>OrderItemInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -490,7 +880,10 @@ Embedded entity of `Order`
 | quantity | Integer |  |
 | unitPrice | BigDecimal |  |
 
-#### ShippingAddressInput
+</details>
+
+<details id="shippingaddressinput">
+<summary>ShippingAddressInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -502,15 +895,21 @@ Embedded entity of `Order`
 | postalCode | String |  |
 | country | String |  |
 
-#### CancelOrderInput
+</details>
+
+<details id="cancelorderinput">
+<summary>CancelOrderInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
 | reason | String | From StockReleased.reason (StockReleaseReason name). |
 
+</details>
+
 ### Domain events
 
-#### OrderCreated
+<details id="ordercreated-1">
+<summary>OrderCreated</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -522,7 +921,10 @@ Embedded entity of `Order`
 | amount | BigDecimal | Order total (Order.totalAmount), named to match AuthorizePaymentInput. |
 | currency | String |  |
 
-#### StockUnavailable
+</details>
+
+<details id="stockunavailable-1">
+<summary>StockUnavailable</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -531,7 +933,10 @@ Embedded entity of `Order`
 | customerEmail | String |  |
 | unavailableItems | [StockUnavailableItem](#stockunavailableitem)[] |  |
 
-#### StockUnavailableItem
+</details>
+
+<details id="stockunavailableitem">
+<summary>StockUnavailableItem</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -539,7 +944,10 @@ Embedded entity of `Order`
 | requestedQuantity | Integer |  |
 | availableQuantity | Integer |  |
 
-#### OrderConfirmed
+</details>
+
+<details id="orderconfirmed-1">
+<summary>OrderConfirmed</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -550,14 +958,20 @@ Embedded entity of `Order`
 | items | [OrderConfirmedItem](#orderconfirmeditem)[] |  |
 | shippingAddress | [OrderConfirmedShippingAddress](#orderconfirmedshippingaddress) |  |
 
-#### OrderConfirmedItem
+</details>
+
+<details id="orderconfirmeditem">
+<summary>OrderConfirmedItem</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
 | sku | String |  |
 | quantity | Integer |  |
 
-#### OrderConfirmedShippingAddress
+</details>
+
+<details id="orderconfirmedshippingaddress">
+<summary>OrderConfirmedShippingAddress</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -569,7 +983,10 @@ Embedded entity of `Order`
 | postalCode | String |  |
 | country | String |  |
 
-#### OrderCancelled
+</details>
+
+<details id="ordercancelled-1">
+<summary>OrderCancelled</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -579,4 +996,6 @@ Embedded entity of `Order`
 | customerEmail | String |  |
 | reason | String | Order.cancellationReason |
 | cancelledAt | Instant |  |
+
+</details>
 

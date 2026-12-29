@@ -28,6 +28,8 @@ kotlin {
         commonMain {
             dependencies {
                 api(project(":dsl-kotlin"))
+                // The diagrams of the commands and the events in the navigation map.
+                implementation(project(":dsl-views"))
                 implementation("it.krzeminski:snakeyaml-engine-kmp:4.0.1")
                 // Needed on the JS compile classpath to name Severity, a serializable enum of dsl-kotlin, which has it at runtime already.
                 implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")

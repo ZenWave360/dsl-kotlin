@@ -10,8 +10,12 @@ import io.zenwave360.language.eventmodeling.lint.Reactions
 import io.zenwave360.language.eventmodeling.lint.SeenBefore
 import io.zenwave360.language.eventmodeling.lint.ZdlBlocks
 import io.zenwave360.language.eventmodeling.model.EventModelBlock
+import io.zenwave360.language.source.SourceRef
 import io.zenwave360.language.zdl.ZdlLookup
 import io.zenwave360.language.zdl.ZdlMethod
+import io.zenwave360.language.zdl.view.ZdlCommandToMermaidClassDiagramTransformer
+import io.zenwave360.language.zdl.view.ZdlDomain
+import io.zenwave360.language.zdl.view.ZdlEventToMermaidClassDiagramTransformer
 
 /** A service of a ZDL. */
 internal class Service(val module: Module, val zdl: ZdlLookup, val name: String) {
@@ -130,6 +134,45 @@ internal class NavigationZdls(private val modules: Modules, models: List<Navigat
     fun event(model: NavigationModel, block: EventModelBlock.Event): String {
         val module = model.blocks.events[block.id]?.let { nameOf(it.module) } ?: (model.references[block.id]?.module ?: block.context)?.let(::known)
         return listOfNotNull(module, model.references[block.id]?.name ?: block.name).joinToString(".")
+    }
+
+    /** The name of the module of an event, as it is in its id. */
+    fun moduleOf(model: NavigationModel, block: EventModelBlock.Event): String? = event(model, block).substringBeforeLast('.', "").ifEmpty { null }
+
+    private val domains = mutableMapOf<Module, ZdlDomain?>()
+
+    private fun domainOf(module: Module): ZdlDomain? = domains.getOrPut(module) { module.zdl?.let { ZdlDomain(it.model) } }
+
+    /** spec:dsl-kotlin/zdl-diagrams#zd-r1, of a command or a query. */
+    fun diagramOf(operation: Operation): String? {
+        val service = operation.ownedBy ?: return null
+        val domain = domainOf(service.module) ?: return null
+        return ZdlCommandToMermaidClassDiagramTransformer { api -> reactions.moduleOf(service.module, api)?.let(::domainOf) }.transform(domain, service.name, operation.name)?.mermaid
+    }
+
+    /** spec:dsl-kotlin/zdl-diagrams#zd-r2 */
+    fun diagramOf(event: EventRef): String? = domainOf(event.module)?.let { ZdlEventToMermaidClassDiagramTransformer().transform(it, event.name) }
+
+    fun placeOf(event: EventRef): NavigationPlace? = event.module.zdl?.let { place(event.module, it, "events.${event.name}.name") }
+
+    fun fieldsOf(event: EventRef): List<NavigationField> = event.module.zdl?.let { fieldsOf(it, event.name) }.orEmpty()
+
+    fun descriptionOf(event: EventRef): String? = text(event.module.zdl?.definitionOf(event.name)?.get("javadoc"))
+
+    /** What the ZFLs and the ZDLs do with [event] (spec:flows/navigation-map#nav-r20): the flows that start with it, the ones that wait for it, and the listeners. */
+    fun reactionsTo(event: EventRef): List<NavigationReaction> {
+        val inFlows = reactions.flowsWith(event).flatMap { of ->
+            fun reaction(kind: NavigationReactionKind, command: String?, at: SourceRef) =
+                NavigationReaction(kind, of.flow.name, null, null, command, NavigationPlace(of.file, at.line, at.column, at.column))
+            of.starts.map { reaction(NavigationReactionKind.START, null, it.sourceRef) } +
+                of.policies.map { reaction(if (it.fromTimerBlock) NavigationReactionKind.TIMER else NavigationReactionKind.WHEN, it.command, it.sourceRef) }
+        }
+        val listeners = reactions.listenersTo(event).mapNotNull { command ->
+            val zdl = command.module.zdl ?: return@mapNotNull null
+            place(command.module, zdl, "services.${command.service}.methods.${command.name}.name")
+                ?.let { NavigationReaction(NavigationReactionKind.LISTENER, null, nameOf(command.module), command.service, command.name, it) }
+        }
+        return inFlows.distinct().sortedBy { it.kind } + listeners
     }
 
     /** False when neither [command] nor anything after it emits [event]. */

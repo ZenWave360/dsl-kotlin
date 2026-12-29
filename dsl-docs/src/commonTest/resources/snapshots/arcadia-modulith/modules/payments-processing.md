@@ -19,17 +19,15 @@ Back to the [architecture](../architecture.md).
 ## Contents
 
 - [Architecture](#architecture)
-- [Services](#services)
-  - [PaymentsProcessingService](#paymentsprocessingservice)
 - [Aggregates](#aggregates)
   - [Payment](#payment)
-  - [Inputs](#inputs)
+- [Services](#services)
+  - [PaymentsProcessingService](#paymentsprocessingservice)
 - [Domain events](#domain-events)
-- [Commands](#commands)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
-  - [Inputs](#inputs-1)
+  - [Inputs](#inputs)
   - [Domain events](#domain-events-1)
 
 ## Architecture
@@ -129,11 +127,90 @@ flowchart LR
 
 Box = module. Blue = command. Orange = event; a pipe outside the boxes is an external event (has a topic). Solid = emits. Dashed = consumed by. Thick = direct call.
 
+## Aggregates
+
+Each aggregate root with the entities and enums it owns, and how they relate.
+
+<details id="payment">
+<summary>Payment</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class Payment {
+        <<aggregate>>
+        String paymentId
+        String orderId
+        String customerId
+        String customerEmail
+        BigDecimal amount
+        String currency
+        PaymentStatus status
+        String providerReference
+        Integer attemptCount
+        Instant authorizedAt
+        Instant declinedAt
+        Instant failedAt
+        Instant capturedAt
+        Instant voidedAt
+        String failureReason
+    }
+    class PaymentStatus {
+        <<enumeration>>
+        AUTHORIZATION_REQUESTED
+        AUTHORIZED
+        DECLINED
+        FAILED
+        RETRY_EXHAUSTED
+        CAPTURED
+        VOIDED
+    }
+    Payment --> PaymentStatus : status
+    style Payment fill:#fbd3ee,stroke:#333333,color:#111111
+    style PaymentStatus fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+**Lifecycle**
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> AUTHORIZATION_REQUESTED : authorizePayment
+    FAILED --> AUTHORIZATION_REQUESTED : retryPayment
+    AUTHORIZED --> CAPTURED : capturePayment
+    AUTHORIZED --> VOIDED : voidPayment
+    AUTHORIZATION_REQUESTED --> VOIDED : voidPayment
+    FAILED --> VOIDED : voidPayment
+    CAPTURED --> [*]
+    VOIDED --> [*]
+```
+
+Field `status`, initial `AUTHORIZATION_REQUESTED`.
+
+</details>
+
 ## Services
 
 Each service with its commands (blue), queries (pale yellow) and the events commands emit (orange), inside the aggregate it works on.
 
-### PaymentsProcessingService
+<details id="paymentsprocessingservice">
+<summary>PaymentsProcessingService</summary>
 
 ```mermaid
 ---
@@ -183,11 +260,17 @@ flowchart LR
   cmd_voidPayment --> evt_PaymentVoided
 ```
 
-## Aggregates
+**Commands**
 
-Each aggregate root with the entities and enums it owns, and how they relate.
+| Command | Input | Returns | Events | Triggered by | Description |
+| --- | --- | --- | --- | --- | --- |
+| authorizePayment | [AuthorizePaymentInput](#authorizepaymentinput) | [Payment](#payment-1) | [PaymentAuthorized](#paymentauthorized-1), [PaymentDeclined](#paymentdeclined-1), [PaymentFailed](#paymentfailed-1) | listener [OrderCreated](orders-checkout.md) |  |
+| retryPayment | id, [RetryPaymentInput](#retrypaymentinput) | [Payment](#payment-1) | [PaymentRetried](#paymentretried-1), [PaymentRetryExhausted](#paymentretryexhausted-1) | listener [PaymentFailed](#paymentfailed-1) |  |
+| capturePayment | id, [CapturePaymentInput](#capturepaymentinput) | [Payment](#payment-1) | [PaymentCaptured](#paymentcaptured-1), [PaymentCaptureFailed](#paymentcapturefailed-1) | listener [FulfillmentScheduled](fulfillment-shipping.md) |  |
+| voidPayment | id, [VoidPaymentInput](#voidpaymentinput) | [Payment](#payment-1) | [PaymentVoided](#paymentvoided-1) | listener [FulfillmentFailed](fulfillment-shipping.md)<br>listener [PaymentCaptureFailed](#paymentcapturefailed-1) |  |
 
-### Payment
+<details id="authorizepayment">
+<summary>authorizePayment</summary>
 
 ```mermaid
 ---
@@ -200,25 +283,77 @@ config:
     transitionLabelColor: "#111111"
 ---
 classDiagram
-    class Payment {
-        <<aggregate>>
-        String paymentId
-        String orderId
-        String customerId
-        String customerEmail
-        BigDecimal amount
-        String currency
-        PaymentStatus status
-        String providerReference
-        Integer attemptCount
-        Instant authorizedAt
-        Instant declinedAt
-        Instant failedAt
-        Instant capturedAt
-        Instant voidedAt
-        String failureReason
+    direction LR
+    class input["AuthorizePaymentInput"]
+    class input {
+        <<input>>
+        orderId String
+        customerId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        paymentMethodId String
     }
-    class PaymentStatus {
+    class service["PaymentsProcessingService"]
+    class service {
+        <<service>>
+        @listener#40;zdl: OrdersCheckoutZdl, event: OrderCreated#41;
+        @transition#40;to: AUTHORIZATION_REQUESTED#41;
+        authorizePayment(AuthorizePaymentInput) Payment
+    }
+    class output["Payment"]
+    class output {
+        <<output>>
+        paymentId String
+        orderId String
+        customerId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        status PaymentStatus
+        providerReference String
+        attemptCount Integer
+        authorizedAt Instant
+        declinedAt Instant
+        failedAt Instant
+        capturedAt Instant
+        voidedAt Instant
+        failureReason String
+    }
+    class event_0["PaymentAuthorized"]
+    class event_0 {
+        <<event>>
+        paymentId String
+        orderId String
+        customerId String
+        amount BigDecimal
+        currency String
+        providerReference String
+        authorizedAt Instant
+    }
+    class event_1["PaymentDeclined"]
+    class event_1 {
+        <<event>>
+        paymentId String
+        orderId String
+        customerId String
+        amount BigDecimal
+        currency String
+        reason String
+        declinedAt Instant
+    }
+    class event_2["PaymentFailed"]
+    class event_2 {
+        <<event>>
+        paymentId String
+        orderId String
+        customerId String
+        attemptCount Integer
+        reason String
+        failedAt Instant
+    }
+    class type_5["PaymentStatus"]
+    class type_5 {
         <<enumeration>>
         AUTHORIZATION_REQUESTED
         AUTHORIZED
@@ -228,39 +363,25 @@ classDiagram
         CAPTURED
         VOIDED
     }
-    Payment --> PaymentStatus : status
-    style Payment fill:#fbd3ee,stroke:#333333,color:#111111
-    style PaymentStatus fill:#f2f2f2,stroke:#333333,color:#111111
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    service --> event_2 : publishes
+    output --> type_5 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_2 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_5 fill:#f2f2f2,stroke:#333333,color:#111111
 ```
 
-#### Lifecycle
+</details>
 
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-stateDiagram-v2
-    [*] --> AUTHORIZATION_REQUESTED : authorizePayment
-    FAILED --> AUTHORIZATION_REQUESTED : retryPayment
-    AUTHORIZED --> CAPTURED : capturePayment
-    AUTHORIZED --> VOIDED : voidPayment
-    AUTHORIZATION_REQUESTED --> VOIDED : voidPayment
-    FAILED --> VOIDED : voidPayment
-    CAPTURED --> [*]
-    VOIDED --> [*]
-```
-
-Field `status`, initial `AUTHORIZATION_REQUESTED`.
-
-### Inputs
-
-Inputs and the entities and enums they reach.
+<details id="retrypayment">
+<summary>retryPayment</summary>
 
 ```mermaid
 ---
@@ -273,36 +394,265 @@ config:
     transitionLabelColor: "#111111"
 ---
 classDiagram
-    class AuthorizePaymentInput {
+    direction LR
+    class input["RetryPaymentInput"]
+    class input {
         <<input>>
-        String orderId
-        String customerId
-        String customerEmail
-        BigDecimal amount
-        String currency
-        String paymentMethodId
+        orderId String
     }
-    class RetryPaymentInput {
-        <<input>>
-        String orderId
+    class service["PaymentsProcessingService"]
+    class service {
+        <<service>>
+        @listener#40;event: PaymentFailed#41;
+        @transition#40;from: FAILED, to: AUTHORIZATION_REQUESTED#41;
+        retryPayment(id, RetryPaymentInput) Payment
     }
-    class CapturePaymentInput {
-        <<input>>
-        String orderId
+    class output["Payment"]
+    class output {
+        <<output>>
+        paymentId String
+        orderId String
+        customerId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        status PaymentStatus
+        providerReference String
+        attemptCount Integer
+        authorizedAt Instant
+        declinedAt Instant
+        failedAt Instant
+        capturedAt Instant
+        voidedAt Instant
+        failureReason String
     }
-    class VoidPaymentInput {
-        <<input>>
-        String reason
+    class event_0["PaymentRetried"]
+    class event_0 {
+        <<event>>
+        paymentId String
+        orderId String
+        customerId String
+        attemptCount Integer
+        retriedAt Instant
     }
-    style AuthorizePaymentInput fill:#ffffff,stroke:#333333,color:#111111
-    style RetryPaymentInput fill:#ffffff,stroke:#333333,color:#111111
-    style CapturePaymentInput fill:#ffffff,stroke:#333333,color:#111111
-    style VoidPaymentInput fill:#ffffff,stroke:#333333,color:#111111
+    class event_1["PaymentRetryExhausted"]
+    class event_1 {
+        <<event>>
+        paymentId String
+        orderId String
+        customerId String
+        attemptCount Integer
+        reason String
+        exhaustedAt Instant
+    }
+    class type_4["PaymentStatus"]
+    class type_4 {
+        <<enumeration>>
+        AUTHORIZATION_REQUESTED
+        AUTHORIZED
+        DECLINED
+        FAILED
+        RETRY_EXHAUSTED
+        CAPTURED
+        VOIDED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    output --> type_4 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
 ```
+
+</details>
+
+<details id="capturepayment">
+<summary>capturePayment</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["CapturePaymentInput"]
+    class input {
+        <<input>>
+        orderId String
+    }
+    class service["PaymentsProcessingService"]
+    class service {
+        <<service>>
+        @listener#40;zdl: FulfillmentShippingZdl, event: FulfillmentScheduled#41;
+        @transition#40;from: AUTHORIZED, to: CAPTURED#41;
+        capturePayment(id, CapturePaymentInput) Payment
+    }
+    class output["Payment"]
+    class output {
+        <<output>>
+        paymentId String
+        orderId String
+        customerId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        status PaymentStatus
+        providerReference String
+        attemptCount Integer
+        authorizedAt Instant
+        declinedAt Instant
+        failedAt Instant
+        capturedAt Instant
+        voidedAt Instant
+        failureReason String
+    }
+    class event_0["PaymentCaptured"]
+    class event_0 {
+        <<event>>
+        paymentId String
+        orderId String
+        customerId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        providerReference String
+        capturedAt Instant
+    }
+    class event_1["PaymentCaptureFailed"]
+    class event_1 {
+        <<event>>
+        paymentId String
+        orderId String
+        customerId String
+        reason String
+        failedAt Instant
+    }
+    class type_4["PaymentStatus"]
+    class type_4 {
+        <<enumeration>>
+        AUTHORIZATION_REQUESTED
+        AUTHORIZED
+        DECLINED
+        FAILED
+        RETRY_EXHAUSTED
+        CAPTURED
+        VOIDED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    output --> type_4 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="voidpayment">
+<summary>voidPayment</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["VoidPaymentInput"]
+    class input {
+        <<input>>
+        reason String
+    }
+    class service["PaymentsProcessingService"]
+    class service {
+        <<service>>
+        @listener#40;zdl: FulfillmentShippingZdl, event: FulfillmentFailed#41;
+        @listener#40;event: PaymentCaptureFailed#41;
+        @transition#40;from: #91;AUTHORIZED, AUTHORIZATION_REQUESTED, FAILED#93;, to: VOIDED#41;
+        voidPayment(id, VoidPaymentInput) Payment
+    }
+    class output["Payment"]
+    class output {
+        <<output>>
+        paymentId String
+        orderId String
+        customerId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        status PaymentStatus
+        providerReference String
+        attemptCount Integer
+        authorizedAt Instant
+        declinedAt Instant
+        failedAt Instant
+        capturedAt Instant
+        voidedAt Instant
+        failureReason String
+    }
+    class event_0["PaymentVoided"]
+    class event_0 {
+        <<event>>
+        paymentId String
+        orderId String
+        customerId String
+        providerReference String
+        reason String
+        voidedAt Instant
+    }
+    class type_3["PaymentStatus"]
+    class type_3 {
+        <<enumeration>>
+        AUTHORIZATION_REQUESTED
+        AUTHORIZED
+        DECLINED
+        FAILED
+        RETRY_EXHAUSTED
+        CAPTURED
+        VOIDED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    output --> type_3 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+</details>
 
 ## Domain events
 
 The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
+
+<details id="paymentauthorized">
+<summary>PaymentAuthorized</summary>
 
 ```mermaid
 ---
@@ -325,6 +675,25 @@ classDiagram
         String providerReference
         Instant authorizedAt
     }
+    style PaymentAuthorized fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="paymentdeclined">
+<summary>PaymentDeclined</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class PaymentDeclined {
         <<event>>
         String paymentId
@@ -335,6 +704,25 @@ classDiagram
         String reason
         Instant declinedAt
     }
+    style PaymentDeclined fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="paymentfailed">
+<summary>PaymentFailed</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class PaymentFailed {
         <<event>>
         String paymentId
@@ -344,6 +732,25 @@ classDiagram
         String reason
         Instant failedAt
     }
+    style PaymentFailed fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="paymentretried">
+<summary>PaymentRetried</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class PaymentRetried {
         <<event>>
         String paymentId
@@ -352,6 +759,25 @@ classDiagram
         Integer attemptCount
         Instant retriedAt
     }
+    style PaymentRetried fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="paymentretryexhausted">
+<summary>PaymentRetryExhausted</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class PaymentRetryExhausted {
         <<event>>
         String paymentId
@@ -361,6 +787,25 @@ classDiagram
         String reason
         Instant exhaustedAt
     }
+    style PaymentRetryExhausted fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="paymentcaptured">
+<summary>PaymentCaptured</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class PaymentCaptured {
         <<event>>
         String paymentId
@@ -372,6 +817,25 @@ classDiagram
         String providerReference
         Instant capturedAt
     }
+    style PaymentCaptured fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="paymentcapturefailed">
+<summary>PaymentCaptureFailed</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class PaymentCaptureFailed {
         <<event>>
         String paymentId
@@ -380,6 +844,25 @@ classDiagram
         String reason
         Instant failedAt
     }
+    style PaymentCaptureFailed fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="paymentvoided">
+<summary>PaymentVoided</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class PaymentVoided {
         <<event>>
         String paymentId
@@ -389,26 +872,10 @@ classDiagram
         String reason
         Instant voidedAt
     }
-    style PaymentAuthorized fill:#ffe0bf,stroke:#333333,color:#111111
-    style PaymentDeclined fill:#ffe0bf,stroke:#333333,color:#111111
-    style PaymentFailed fill:#ffe0bf,stroke:#333333,color:#111111
-    style PaymentRetried fill:#ffe0bf,stroke:#333333,color:#111111
-    style PaymentRetryExhausted fill:#ffe0bf,stroke:#333333,color:#111111
-    style PaymentCaptured fill:#ffe0bf,stroke:#333333,color:#111111
-    style PaymentCaptureFailed fill:#ffe0bf,stroke:#333333,color:#111111
     style PaymentVoided fill:#ffe0bf,stroke:#333333,color:#111111
 ```
 
-## Commands
-
-The methods of the module's services, the events each one emits and what triggers it.
-
-| Command | Input | Returns | Events | Triggered by | Description |
-| --- | --- | --- | --- | --- | --- |
-| authorizePayment | [AuthorizePaymentInput](#authorizepaymentinput) | [Payment](#payment-1) | [PaymentAuthorized](#paymentauthorized), [PaymentDeclined](#paymentdeclined), [PaymentFailed](#paymentfailed) | listener [OrderCreated](orders-checkout.md) |  |
-| retryPayment | id, [RetryPaymentInput](#retrypaymentinput) | [Payment](#payment-1) | [PaymentRetried](#paymentretried), [PaymentRetryExhausted](#paymentretryexhausted) | listener [PaymentFailed](#paymentfailed) |  |
-| capturePayment | id, [CapturePaymentInput](#capturepaymentinput) | [Payment](#payment-1) | [PaymentCaptured](#paymentcaptured), [PaymentCaptureFailed](#paymentcapturefailed) | listener [FulfillmentScheduled](fulfillment-shipping.md) |  |
-| voidPayment | id, [VoidPaymentInput](#voidpaymentinput) | [Payment](#payment-1) | [PaymentVoided](#paymentvoided) | listener [FulfillmentFailed](fulfillment-shipping.md)<br>listener [PaymentCaptureFailed](#paymentcapturefailed) |  |
+</details>
 
 ## Consumes
 
@@ -442,7 +909,8 @@ Every named type of this module, by kind.
 
 ### Aggregates
 
-#### Payment
+<details id="payment-1">
+<summary>Payment</summary>
 
 Aggregate root
 
@@ -464,9 +932,12 @@ Aggregate root
 | voidedAt | Instant |  |
 | failureReason | String |  |
 
+</details>
+
 ### Enums
 
-#### PaymentStatus
+<details id="paymentstatus">
+<summary>PaymentStatus</summary>
 
 | Value | Description |
 | --- | --- |
@@ -478,9 +949,12 @@ Aggregate root
 | CAPTURED |  |
 | VOIDED |  |
 
+</details>
+
 ### Inputs
 
-#### AuthorizePaymentInput
+<details id="authorizepaymentinput">
+<summary>AuthorizePaymentInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -491,13 +965,19 @@ Aggregate root
 | currency | String |  |
 | paymentMethodId | String |  |
 
-#### RetryPaymentInput
+</details>
+
+<details id="retrypaymentinput">
+<summary>RetryPaymentInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
 | orderId | String |  |
 
-#### CapturePaymentInput
+</details>
+
+<details id="capturepaymentinput">
+<summary>CapturePaymentInput</summary>
 
 The payment is resolved by orderId (Payment.orderId is unique); fulfillment events carry no paymentId.
 
@@ -505,7 +985,10 @@ The payment is resolved by orderId (Payment.orderId is unique); fulfillment even
 | --- | --- | --- |
 | orderId | String |  |
 
-#### VoidPaymentInput
+</details>
+
+<details id="voidpaymentinput">
+<summary>VoidPaymentInput</summary>
 
 The payment is resolved by orderId (Payment.orderId is unique); fulfillment events carry no paymentId.
 
@@ -513,9 +996,12 @@ The payment is resolved by orderId (Payment.orderId is unique); fulfillment even
 | --- | --- | --- |
 | reason | String |  |
 
+</details>
+
 ### Domain events
 
-#### PaymentAuthorized
+<details id="paymentauthorized-1">
+<summary>PaymentAuthorized</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -527,7 +1013,10 @@ The payment is resolved by orderId (Payment.orderId is unique); fulfillment even
 | providerReference | String |  |
 | authorizedAt | Instant |  |
 
-#### PaymentDeclined
+</details>
+
+<details id="paymentdeclined-1">
+<summary>PaymentDeclined</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -539,7 +1028,10 @@ The payment is resolved by orderId (Payment.orderId is unique); fulfillment even
 | reason | String |  |
 | declinedAt | Instant |  |
 
-#### PaymentFailed
+</details>
+
+<details id="paymentfailed-1">
+<summary>PaymentFailed</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -550,7 +1042,10 @@ The payment is resolved by orderId (Payment.orderId is unique); fulfillment even
 | reason | String |  |
 | failedAt | Instant |  |
 
-#### PaymentRetried
+</details>
+
+<details id="paymentretried-1">
+<summary>PaymentRetried</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -560,7 +1055,10 @@ The payment is resolved by orderId (Payment.orderId is unique); fulfillment even
 | attemptCount | Integer |  |
 | retriedAt | Instant |  |
 
-#### PaymentRetryExhausted
+</details>
+
+<details id="paymentretryexhausted-1">
+<summary>PaymentRetryExhausted</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -571,7 +1069,10 @@ The payment is resolved by orderId (Payment.orderId is unique); fulfillment even
 | reason | String |  |
 | exhaustedAt | Instant |  |
 
-#### PaymentCaptured
+</details>
+
+<details id="paymentcaptured-1">
+<summary>PaymentCaptured</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -584,7 +1085,10 @@ The payment is resolved by orderId (Payment.orderId is unique); fulfillment even
 | providerReference | String |  |
 | capturedAt | Instant |  |
 
-#### PaymentCaptureFailed
+</details>
+
+<details id="paymentcapturefailed-1">
+<summary>PaymentCaptureFailed</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -594,7 +1098,10 @@ The payment is resolved by orderId (Payment.orderId is unique); fulfillment even
 | reason | String |  |
 | failedAt | Instant |  |
 
-#### PaymentVoided
+</details>
+
+<details id="paymentvoided-1">
+<summary>PaymentVoided</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -604,4 +1111,6 @@ The payment is resolved by orderId (Payment.orderId is unique); fulfillment even
 | providerReference | String |  |
 | reason | String |  |
 | voidedAt | Instant |  |
+
+</details>
 

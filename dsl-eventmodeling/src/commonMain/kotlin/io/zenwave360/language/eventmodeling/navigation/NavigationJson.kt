@@ -18,13 +18,17 @@ import kotlinx.serialization.json.put
  * ```
  * place    { file, line, column, endColumn }
  * field    { name, title, type?, isList, required, values: [string], description?, fields: [field] }
- * graph    { screens, actions, views, edges, unused, findings, files }
+ * graph    { screens, actions, views, commands, events, flows, edges, unused, findings, files }
  * screens  [{ id, actor?, actorTitle?, title, origin: "model" | "unnamed" | "zdl", isEntry, views: [id], actions: [id], journeys: [string], sources: [place] }]
- * actions  [{ id, screen: id, module?, service?, aggregate?, name, title, description?, isInZdl, fieldsFrom?: "zdl" | "model", states: [string],
+ * actions  [{ id, screen: id, command: id, module?, service?, aggregate?, name, title, description?, isInZdl, fieldsFrom?: "zdl" | "model", states: [string],
  *             input: [field & { origin?: "shown" | "typed" | "missing" }],
  *             results: [{ kind: "event" | "error" | "view", name, title, description?, to?: id, staysOnForm, page?, arrival?: "response" | "redirect" }],
  *             journeys: [string], sources: [place], zdl?: place }]
- * views    [{ id, module?, service?, name, title, description?, kind?: "list" | "detail", fieldsFrom?: "zdl" | "model", type?, input: [field], output: [field], sources: [place], zdl?: place }]
+ * views    [{ id, module?, service?, name, title, description?, kind?: "list" | "detail", fieldsFrom?: "zdl" | "model", type?, input: [field], output: [field], sources: [place], zdl?: place, diagram?: mermaid }]
+ * commands [{ id, module?, service?, aggregate?, name, title, description?, isInZdl, fieldsFrom?: "zdl" | "model", input: [field], actions: [id], sources: [place], zdl?: place, diagram?: mermaid }]
+ * events   [{ id, module?, name, title, description?, isInZdl, fieldsFrom?: "zdl" | "model", fields: [field],
+ *             reactions: [{ kind: "start" | "when" | "timer" | "listener", flow?, module?, service?, command?, place }], sources: [place], zdl?: place, diagram?: mermaid }]
+ * flows    [{ from: id, to: id, kind: "publishes" | "shows" | "updates" | "triggers" }]
  * edges    [{ from: id, to: id, kind: "action" | "success" | "failure" | "open" | "next", names: [string] }]
  * unused   [{ id, module, service, description?, operations: [{ name, title, description?, isQuery }], zdl?: place }]
  * findings [{ ruleId, severity: "error" | "warning" | "info", message, screen?: id, action?: id, unused?: id, file, line, column, endColumn, zdl?: place,
@@ -54,6 +58,7 @@ private fun json(graph: NavigationGraph): JsonObject = buildJsonObject {
     list("actions", graph.actions) {
         put("id", it.id)
         put("screen", it.screen)
+        put("command", it.command)
         put("module", it.module)
         put("service", it.service)
         put("aggregate", it.aggregate)
@@ -95,6 +100,49 @@ private fun json(graph: NavigationGraph): JsonObject = buildJsonObject {
         list("output", it.output) { field -> field(field) }
         list("sources", it.sources) { place -> place(place) }
         zdl(it.zdl)
+        put("diagram", it.diagram)
+    }
+    list("commands", graph.commands) {
+        put("id", it.id)
+        put("module", it.module)
+        put("service", it.service)
+        put("aggregate", it.aggregate)
+        put("name", it.name)
+        put("title", it.title)
+        put("description", it.description)
+        put("isInZdl", it.isInZdl)
+        put("fieldsFrom", it.fieldsFrom?.let(::name))
+        list("input", it.input) { field -> field(field) }
+        strings("actions", it.actions)
+        list("sources", it.sources) { place -> place(place) }
+        zdl(it.zdl)
+        put("diagram", it.diagram)
+    }
+    list("events", graph.events) {
+        put("id", it.id)
+        put("module", it.module)
+        put("name", it.name)
+        put("title", it.title)
+        put("description", it.description)
+        put("isInZdl", it.isInZdl)
+        put("fieldsFrom", it.fieldsFrom?.let(::name))
+        list("fields", it.fields) { field -> field(field) }
+        list("reactions", it.reactions) { reaction ->
+            put("kind", name(reaction.kind))
+            put("flow", reaction.flow)
+            put("module", reaction.module)
+            put("service", reaction.service)
+            put("command", reaction.command)
+            put("place", buildJsonObject { place(reaction.place) })
+        }
+        list("sources", it.sources) { place -> place(place) }
+        zdl(it.zdl)
+        put("diagram", it.diagram)
+    }
+    list("flows", graph.flows) {
+        put("from", it.from)
+        put("to", it.to)
+        put("kind", name(it.kind))
     }
     list("edges", graph.edges) {
         put("from", it.from)

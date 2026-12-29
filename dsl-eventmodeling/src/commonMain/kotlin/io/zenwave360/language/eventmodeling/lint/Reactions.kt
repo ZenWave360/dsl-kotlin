@@ -4,6 +4,8 @@ import io.zenwave360.language.zdl.ZdlListenedEvent
 import io.zenwave360.language.zfl.semantic.ZflCallStep
 import io.zenwave360.language.zfl.semantic.ZflCommand
 import io.zenwave360.language.zfl.semantic.ZflFlow
+import io.zenwave360.language.zfl.semantic.ZflPolicy
+import io.zenwave360.language.zfl.semantic.ZflStart
 import io.zenwave360.language.zfl.semantic.calls
 
 internal data class CommandRef(val module: Module, val service: String?, val name: String)
@@ -17,7 +19,7 @@ internal data class EventRef(val module: Module, val name: String)
  */
 internal class Reactions(private val modules: Modules, zfls: List<ZflFile>) {
 
-    private inner class Flow(val flow: ZflFlow, val systems: Map<String, Module>) {
+    private inner class Flow(val file: String, val flow: ZflFlow, val systems: Map<String, Module>) {
         private val commands = flow.commands.associateBy { it.name }
 
         /** What each command is in the ZDLs: several when the flow does not say its service and more than one has it. */
@@ -49,7 +51,7 @@ internal class Reactions(private val modules: Modules, zfls: List<ZflFile>) {
                 file.zdlsOf(system).firstNotNullOfOrNull { modules.at(it, file.path) } ?: modules.named(system)
                     ?: withoutZdl.getOrPut(Modules.normalized(system)) { Module(system, null) }
             }
-            model.flows.map { Flow(it, systems) }
+            model.flows.map { Flow(file.path, it, systems) }
         }
     }
 
@@ -140,6 +142,19 @@ internal class Reactions(private val modules: Modules, zfls: List<ZflFile>) {
             .flatMap { start -> flow.runOn(start.name) }
     }
 
+    /** A flow that has an event, in [file]. It [starts] with it, or it waits for it in the [policies]. */
+    class InFlow(val file: String, val flow: ZflFlow, val starts: List<ZflStart>, val policies: List<ZflPolicy>)
+
+    fun flowsWith(event: EventRef): List<InFlow> = flows.filter { it.knows(event) }.map { of ->
+        val starts = of.flow.starts.filter { it.name == event.name }
+        InFlow(of.file, of.flow, starts, if (starts.isEmpty()) of.flow.policies.filter { event.name in it.triggers } else emptyList())
+    }.filter { it.starts.isNotEmpty() || it.policies.isNotEmpty() }
+
+    /** The commands that surely listen to [event]: an api whose file the host does not have says nothing. */
+    fun listenersTo(event: EventRef): List<CommandRef> = listenersOf(event).filter { command ->
+        step(command).method?.listensTo.orEmpty().any { (name, api) -> name == event.name && (if (api == null) command.module else moduleOf(command.module, api)) === event.module }
+    }
+
     private fun runInFlowsOn(event: EventRef): List<CommandRef> = runInFlows.getOrPut(event) { flows.filter { it.knows(event) }.flatMap { it.runOn(event.name) } }
 
     private fun listenersOf(event: EventRef): List<CommandRef> = listeners.getOrPut(event) {
@@ -159,7 +174,7 @@ internal class Reactions(private val modules: Modules, zfls: List<ZflFile>) {
     }
 
     /** The module of the ZDL that [api] of [module] points to. */
-    private fun moduleOf(module: Module, api: String): Module? {
+    fun moduleOf(module: Module, api: String): Module? {
         val key = module to api
         if (key !in apis) apis[key] = module.zdl?.zdlUri(api)?.let { modules.at(it, module.file!!.path) }
         return apis[key]

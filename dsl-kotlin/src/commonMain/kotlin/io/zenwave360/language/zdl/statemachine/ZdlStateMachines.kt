@@ -1,5 +1,6 @@
 package io.zenwave360.language.zdl.statemachine
 
+import io.zenwave360.language.zdl.ZdlLookup
 import io.zenwave360.language.zdl.ZdlModel
 import kotlinx.serialization.Serializable
 
@@ -78,7 +79,7 @@ object ZdlStateMachines {
             val lifecycle = (entity["lifecycle"] ?: (entity["options"] as? Map<*, *>)?.get("lifecycle")) as? Map<*, *>
                 ?: return@mapNotNull null
             val field = lifecycle["field"] as? String ?: return@mapNotNull null
-            val enumName = ((entity["fields"] as? Map<*, *>)?.get(field) as? Map<*, *>)?.get("type") as? String ?: return@mapNotNull null
+            val enumName = ZdlLookup(model).fieldType(name, field) ?: return@mapNotNull null
             val states = ((enums[enumName] as? Map<*, *>)?.get("values") as? Map<*, *>)?.keys?.map { it.toString() } ?: return@mapNotNull null
             build(model, name, field, enumName, states, lifecycle["initial"] as? String)
         }

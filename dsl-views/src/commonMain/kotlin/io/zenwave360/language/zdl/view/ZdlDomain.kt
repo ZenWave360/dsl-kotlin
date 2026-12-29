@@ -88,6 +88,12 @@ data class ZdlRule(
     val javadoc: String? = null,
 )
 
+/** An annotation as written on a method. [value] is null for one without a value, such as `@post`; otherwise a text, a number, a list or a map. */
+data class ZdlAnnotation(val name: String, val value: Any?)
+
+/** `@calls(zdl: X, command: Service.command)` of a method. [zdl] is the client name, null for a command of the same ZDL. */
+data class ZdlCall(val zdl: String?, val service: String, val command: String)
+
 /**
  * A service method or an aggregate command.
  *
@@ -115,6 +121,10 @@ data class ZdlCommand(
     val rules: List<String> = emptyList(),
     /** The other types of the return, `Fail` and `Unknown` in `Order | Fail | Unknown`: how the command fails. */
     val errors: List<String> = emptyList(),
+    /** The commands of its `@calls(...)`, in the order in which they are written, which is the one of execution. */
+    val calls: List<ZdlCall> = emptyList(),
+    /** Every annotation, in the order in which they are written, the repeated ones too. */
+    val annotations: List<ZdlAnnotation> = emptyList(),
 ) {
     /** Every event name, in order of appearance, without repeats. */
     val eventNames: List<String>
@@ -179,6 +189,9 @@ internal class ZdlRelationship(
  * lifecycle, `@copy` field resolution and reachability from an aggregate root.
  */
 class ZdlDomain(private val model: ZdlModel) {
+
+    /** The last part of the `id` of `config`: `bookings` in `urn:gal.pistaaberta:bookings`. Null without one. */
+    val module: String? = model.sub("config").text("id")?.substringAfterLast(':')
 
     private val lookup = ZdlLookup(model)
     private val sections = ZdlTypeKind.entries.associateWith { kind -> model.sub(sectionOf(kind)) }
@@ -262,12 +275,12 @@ class ZdlDomain(private val model: ZdlModel) {
 
     // ---- fields ------------------------------------------------------------------------------
 
-    /** Fields of [type] with `@copy(X)` resolved, by the rule of [ZdlLookup.fieldsOf]. */
+    /** Fields of [type], with those of `@copy(X)`. */
     fun fieldsOf(type: String): List<ZdlField> = lookup.fieldsOf(type).map { field(it.name, it.definition.asMap()).copy(copied = it.isCopied) }
 
     /** Own fields only, ignoring `@copy`. */
     fun ownFieldsOf(type: String): List<ZdlField> =
-        declaration(type)?.sub("fields")?.map { (name, f) -> field(name, f.asMap()) }.orEmpty()
+        fieldsOf(type).filterNot { it.copied }
 
     /** Names given to `@copy` on [type], in order. */
     fun copiesOf(type: String): List<String> = names(declaration(type).asMap().sub("options")["copy"])
@@ -463,6 +476,19 @@ class ZdlDomain(private val model: ZdlModel) {
             events, query, parsed, m.text("javadoc"), adaptersOf(m, restBase),
             (m["rules"] as? List<*>).orEmpty().mapNotNull { it?.toString() },
             (m["errors"] as? List<*>).orEmpty().mapNotNull { it.asMap().text("name") },
+            (m["optionsList"] as? List<*>).orEmpty().mapNotNull { raw ->
+                val option = raw.asMap()
+                val args = option["value"].asMap()
+                val target = args.text("command")
+                if (option["name"] != "calls" || target == null || !target.contains('.')) null
+                else ZdlCall(args.text("zdl"), target.substringBeforeLast('.'), target.substringAfterLast('.'))
+            },
+            (m["optionsList"] as? List<*>).orEmpty().map { it.asMap() }.let { written ->
+                // The parser copies `@rules` into a `policy` that nobody wrote.
+                val copied = written.any { it["name"] == "rules" }
+                written.filter { it["name"] is String && !(copied && it["name"] == "policy") }
+                    .map { ZdlAnnotation(it["name"] as String, it["value"].takeIf { value -> value != true }) }
+            },
         )
     }
 

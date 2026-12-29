@@ -308,18 +308,12 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
                 if (name != type) result[TYPE + name] = text(domain.types[name]?.javadoc)
                 for (value in domain.enumValues(name)) result[prefix + value.name] = canonical(listOf(value.value, text(value.javadoc)))
                 for (field in domain.fieldsOf(name)) {
-                    val raw = rawField(context, name, field.name, mutableSetOf()).orEmpty()
+                    val raw = declaration(context, name)["fields"].asMap()[field.name].asMap()
                     val annotations = annotations(raw["optionsList"]).entries
                     result[prefix + field.name] = canonical(listOf(field.typeText, raw["initialValue"], raw["validations"], annotations, text(field.javadoc)))
                 }
             }
             return result
-        }
-
-        /** The declaration of a field, that `@copy` may take from another type. */
-        private fun rawField(context: Context, type: String, field: String, visited: MutableSet<String>): Map<String, Any?>? {
-            if (!visited.add(type)) return null
-            return declaration(context, type)["fields"].asMap()[field]?.asMap() ?: context.domain.copiesOf(type).asReversed().firstNotNullOfOrNull { rawField(context, it, field, visited) }
         }
 
         /** The relationships that [type], and the types inside it, show as a field, and the ones without fields that start there. */

@@ -19,12 +19,15 @@ On Maven Central only the `-jvm` artifacts are published. The Kotlin Multiplatfo
 
 - Outcomes: once a method has `@success` or `@failure`, each `from` and each `to` of its `@transition` needs one, not every pair. The state diagrams leave out the pairs that lead nowhere.
 - Public lookup of services, methods, inputs, events and listeners (`ZdlLookup`).
+- **Changed:** the diagram of a command or query has its input, the commands it calls in order, what it returns, its errors and its events, with their fields, enums and entities, and the annotations of the command.
+- One diagram per event (`ZdlEventToMermaidClassDiagramTransformer.transformEach`).
+- **Changed:** ZDL Docs is a page of folded blocks: aggregates, rules, events, services and the terms of the glossary. The commands, with a diagram each, are inside their service and the rules of an aggregate inside it; the *Commands*, *Inputs* and *Outputs* sections are gone, and the glossary keeps the fields of every input and output.
 
 ### Experimental: event models (`dsl-eventmodeling`)
 
 - Reads Mermaid `eventmodeling` diagrams, alone or in Markdown, and Emlang.
 - Checks them against the ZDLs and ZFLs: names, data, responses and redirects.
-- Navigation map of a folder of event models: screens, buttons and where each one leads, as JSON and as a Mermaid flowchart, also without ZDLs.
+- Navigation map of a folder of event models: screens, buttons and where each one leads, as JSON and as a Mermaid flowchart, also without ZDLs. It has what is behind the screens too: commands, read models and events, the arrows between them, their diagrams, and the flows and listeners of each event.
 - Conflicts between the destination in an event model and in a ZDL, with the edit that corrects the ZDL.
 
 ### Experimental: dossier (`dsl-docs`)
@@ -41,6 +44,7 @@ The experimental features may change or be removed in a later release.
 
 ## Fixes
 
+- The parser puts the fields of `@copy(Type)` in the `fields` of the type that has it, each with `copiedFrom`, the type that declares it. The linter, `@lifecycle`, the diagrams and the docs see them as written ones. Chains of copies do not depend on the order of the declarations.
 - A javadoc after a `//` line belongs to the next declaration.
 - The line of a flow, `start`, `when`, `do`, timer or `end` is that of its keyword, not of its doc comment.
 - One usage check of a flow that fails does not stop the others.

@@ -1,5 +1,6 @@
 package io.zenwave360.language.zdl
 
+import io.zenwave360.language.zdl.internal.ZdlCopies
 import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcomes
 import io.zenwave360.language.zdl.statemachine.ZdlStateMachines
 
@@ -66,29 +67,14 @@ class ZdlLookup(val model: ZdlModel) {
     internal fun type(name: String): Map<*, *>? =
         listOf(model.getEntities(), model.getInputs(), model.getOutputs(), model.getEvents()).firstNotNullOfOrNull { it[name] as? Map<*, *> }
 
-    /**
-     * The fields of [type], with those of `@copy(X)`: X's come first, and an own one with the same name takes the place of the copied
-     * one. Relationships are not copied. X may be any entity, input, output or event of the ZDL, with copies of its own; one that is
-     * not there, an enum or a cycle gives nothing.
-     */
-    fun fieldsOf(type: String): List<ZdlTypeField> = fieldsOf(type, emptySet()).values.toList()
-
-    private fun fieldsOf(type: String, copying: Set<String>): Map<String, ZdlTypeField> {
-        val definition = type(type) ?: return emptyMap()
-        val fields = linkedMapOf<String, ZdlTypeField>()
-        val copies = when (val copy = (definition["options"] as? Map<*, *>)?.get("copy")) {
-            null -> emptyList()
-            is List<*> -> copy.mapNotNull { it?.toString() }
-            else -> listOf(copy.toString())
-        }
-        copies.filterNot { it == type || it in copying }.forEach { source ->
-            fieldsOf(source, copying + type).forEach { (name, field) -> fields[name] = field.copy(isCopied = true) }
-        }
-        (definition["fields"] as? Map<*, *>).orEmpty().forEach { (name, field) ->
-            fields[name.toString()] = ZdlTypeField(name.toString(), field as? Map<*, *> ?: emptyMap<Any, Any>(), isCopied = false)
-        }
-        return fields
+    /** The fields of [type], with those of `@copy(X)`, that the parser puts there. */
+    fun fieldsOf(type: String): List<ZdlTypeField> = (type(type)?.get("fields") as? Map<*, *>).orEmpty().map { (name, field) ->
+        val definition = field as? Map<*, *> ?: emptyMap<Any, Any>()
+        ZdlTypeField(name.toString(), definition, copiedFrom = definition[ZdlCopies.COPIED_FROM] as? String)
     }
+
+    /** The type of [field] of [type], its own or copied. */
+    internal fun fieldType(type: String, field: String): String? = fieldsOf(type).firstOrNull { it.name == field }?.definition?.get("type") as? String
 
     /** The data that something of [type] has; none when it is null. */
     fun shownBy(type: String?): ZdlShownData {
@@ -114,8 +100,10 @@ class ZdlLookup(val model: ZdlModel) {
     }
 }
 
-/** A field of a type, its [definition] as the parser gives it. */
-data class ZdlTypeField(val name: String, val definition: Map<*, *>, val isCopied: Boolean)
+/** A field of a type, its [definition] as the parser gives it. [copiedFrom] is the type that declares it, when it is of a `@copy`. */
+data class ZdlTypeField(val name: String, val definition: Map<*, *>, val copiedFrom: String?) {
+    val isCopied: Boolean get() = copiedFrom != null
+}
 
 /** A field of an input, or the `id` that a method takes, whose [type] is null: the ZDL does not give it one. */
 data class ZdlInputField(val name: String, val type: String?, val isArray: Boolean, val required: Boolean) {

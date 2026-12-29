@@ -2,6 +2,7 @@ package io.zenwave360.language.zdl
 
 import io.zenwave360.language.antlr.ZdlLexer
 import io.zenwave360.language.zdl.internal.ConfigIdReader
+import io.zenwave360.language.zdl.internal.ZdlCopies
 import io.zenwave360.language.zdl.internal.ZdlListenerImpl
 import io.zenwave360.language.zdl.internal.ZdlModelPostProcessor
 import io.zenwave360.language.zdl.internal.ZdlModelValidator
@@ -118,6 +119,7 @@ class ZdlParser {
             listener.model.getProblems().add(parseResult.syntaxProblems.first().toMutableMap())
             listener.model.getProblems().addAll(listener.policyDeprecations)
             listener.model.getProblems().addAll(listener.unknownRuleWarnings())
+            ZdlCopies.resolve(listener.model)
             return listener.model
         }
 
