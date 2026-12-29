@@ -5,9 +5,9 @@
 - [APIs](#apis)
 - [Aggregates](#aggregates)
   - [Order](#order)
-- [Domain events](#domain-events)
 - [Services](#services)
   - [OrdersCheckoutService](#orderscheckoutservice)
+- [Domain events](#domain-events)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
@@ -83,108 +83,6 @@ stateDiagram-v2
 ```
 
 Field `status`, initial `CREATED`.
-
-</details>
-
-## Domain events
-
-The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
-
-<details id="ordercreated">
-<summary>OrderCreated</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class OrderCreated {
-        <<event>>
-        String orderId
-        Integer version
-    }
-    style OrderCreated fill:#ffe0bf,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="stockunavailable">
-<summary>StockUnavailable</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class StockUnavailable {
-        <<event>>
-        String productId
-        Integer requestedQuantity
-    }
-    style StockUnavailable fill:#ffe0bf,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="orderconfirmed">
-<summary>OrderConfirmed</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class OrderConfirmed {
-        <<event>>
-        String orderId
-        Integer version
-        Instant confirmedAt
-    }
-    style OrderConfirmed fill:#ffe0bf,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="ordercancelled">
-<summary>OrderCancelled</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class OrderCancelled {
-        <<event>>
-        String orderId
-        Integer version
-        Instant cancelledAt
-    }
-    style OrderCancelled fill:#ffe0bf,stroke:#333333,color:#111111
-```
 
 </details>
 
@@ -449,6 +347,108 @@ classDiagram
 ```
 
 </details>
+
+</details>
+
+## Domain events
+
+The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
+
+<details id="ordercreated">
+<summary>OrderCreated</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class OrderCreated {
+        <<event>>
+        String orderId
+        Integer version
+    }
+    style OrderCreated fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="stockunavailable">
+<summary>StockUnavailable</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class StockUnavailable {
+        <<event>>
+        String productId
+        Integer requestedQuantity
+    }
+    style StockUnavailable fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="orderconfirmed">
+<summary>OrderConfirmed</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class OrderConfirmed {
+        <<event>>
+        String orderId
+        Integer version
+        Instant confirmedAt
+    }
+    style OrderConfirmed fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="ordercancelled">
+<summary>OrderCancelled</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class OrderCancelled {
+        <<event>>
+        String orderId
+        Integer version
+        Instant cancelledAt
+    }
+    style OrderCancelled fill:#ffe0bf,stroke:#333333,color:#111111
+```
 
 </details>
 

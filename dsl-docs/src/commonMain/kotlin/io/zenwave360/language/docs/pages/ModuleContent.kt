@@ -25,7 +25,7 @@ import io.zenwave360.language.zdl.view.ZdlTypeKind
 
 /**
  * The sections of a module page that come from its ZDL: Architecture, Aggregates, Rules,
- * Domain events, Services with their commands and (last) Glossary. Inputs and outputs are in the diagrams of the commands and in the glossary. Each element is a folded block (spec:dsl-kotlin/zdl-diagrams#zd-r3). Shared by `modules/<slug>.md` and `domain.md`.
+ * Services with their commands, Domain events and (last) Glossary. Inputs and outputs are in the diagrams of the commands and in the glossary. Each element is a folded block (spec:dsl-kotlin/zdl-diagrams#zd-r3). Shared by `modules/<slug>.md` and `domain.md`.
  *
  * Intra-page links go through [Anchors], keyed `type:<Name>` for glossary terms and nested event
  * types and `event:<Name>` for the event headings of the glossary.
@@ -69,7 +69,7 @@ internal class ModuleContent(
     }
 
     /** The sections between the architecture and what the module consumes, in page order. */
-    fun elements(): String = aggregates() + rules() + domainEvents() + services()
+    fun elements(): String = aggregates() + rules() + services() + domainEvents()
 
     /** `## Aggregates`: a class diagram, the lifecycle and the rules of each one, and the entities and enums that nothing uses. */
     private fun aggregates(): String {

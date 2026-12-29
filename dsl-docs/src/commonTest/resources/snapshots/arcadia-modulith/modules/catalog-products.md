@@ -14,9 +14,9 @@ Back to the [architecture](../architecture.md).
 - [Architecture](#architecture)
 - [Aggregates](#aggregates)
   - [Product](#product)
-- [Domain events](#domain-events)
 - [Services](#services)
   - [ProductCatalogService](#productcatalogservice)
+- [Domain events](#domain-events)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
@@ -135,73 +135,6 @@ stateDiagram-v2
 ```
 
 Field `status`, initial `DRAFT`.
-
-</details>
-
-## Domain events
-
-The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
-
-<details id="productpublished">
-<summary>ProductPublished</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class ProductPublished {
-        <<event>>
-        String productId
-        String sku
-        String name
-        BigDecimal price
-        String currency
-        Integer editionSize
-        InventoryTrackingMode trackingMode
-        Instant launchAt
-        Instant publishedAt
-    }
-    class InventoryTrackingMode {
-        <<enumeration>>
-        QUANTITY
-        SERIALIZED
-    }
-    ProductPublished --> InventoryTrackingMode : trackingMode
-    style ProductPublished fill:#ffe0bf,stroke:#333333,color:#111111
-    style InventoryTrackingMode fill:#f2f2f2,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="productretired">
-<summary>ProductRetired</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class ProductRetired {
-        <<event>>
-        String productId
-        String sku
-        Instant retiredAt
-    }
-    style ProductRetired fill:#ffe0bf,stroke:#333333,color:#111111
-```
 
 </details>
 
@@ -544,6 +477,73 @@ classDiagram
 ```
 
 </details>
+
+</details>
+
+## Domain events
+
+The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
+
+<details id="productpublished">
+<summary>ProductPublished</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class ProductPublished {
+        <<event>>
+        String productId
+        String sku
+        String name
+        BigDecimal price
+        String currency
+        Integer editionSize
+        InventoryTrackingMode trackingMode
+        Instant launchAt
+        Instant publishedAt
+    }
+    class InventoryTrackingMode {
+        <<enumeration>>
+        QUANTITY
+        SERIALIZED
+    }
+    ProductPublished --> InventoryTrackingMode : trackingMode
+    style ProductPublished fill:#ffe0bf,stroke:#333333,color:#111111
+    style InventoryTrackingMode fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="productretired">
+<summary>ProductRetired</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class ProductRetired {
+        <<event>>
+        String productId
+        String sku
+        Instant retiredAt
+    }
+    style ProductRetired fill:#ffe0bf,stroke:#333333,color:#111111
+```
 
 </details>
 

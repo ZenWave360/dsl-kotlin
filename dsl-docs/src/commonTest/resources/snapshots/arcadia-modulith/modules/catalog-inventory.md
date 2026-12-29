@@ -15,10 +15,10 @@ Back to the [architecture](../architecture.md).
 - [Aggregates](#aggregates)
   - [StockReservation](#stockreservation)
   - [InventoryPosition](#inventoryposition)
-- [Domain events](#domain-events)
 - [Services](#services)
   - [InventoryService](#inventoryservice)
   - [InventoryBackofficeService](#inventorybackofficeservice)
+- [Domain events](#domain-events)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
@@ -198,156 +198,6 @@ classDiagram
         Integer soldQuantity
     }
     style InventoryPosition fill:#fbd3ee,stroke:#333333,color:#111111
-```
-
-</details>
-
-## Domain events
-
-The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
-
-<details id="stockreleased">
-<summary>StockReleased</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class StockReleased {
-        <<event>>
-        String orderId
-        StockReleaseReason reason
-        Instant releasedAt
-        StockReleasedItem[] items
-    }
-    class StockReleaseReason {
-        <<enumeration>>
-        PAYMENT_DECLINED
-        PAYMENT_RETRY_EXHAUSTED
-        PAYMENT_VOIDED
-        RESERVATION_EXPIRED
-    }
-    class StockReleasedItem {
-        <<embedded>>
-        String reservationId
-        String sku
-        Integer quantity
-    }
-    StockReleased --> StockReleaseReason : reason
-    StockReleased *-- "*" StockReleasedItem : items
-    style StockReleased fill:#ffe0bf,stroke:#333333,color:#111111
-    style StockReleaseReason fill:#f2f2f2,stroke:#333333,color:#111111
-    style StockReleasedItem fill:#ffffff,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="stockreservationconfirmed">
-<summary>StockReservationConfirmed</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class StockReservationConfirmed {
-        <<event>>
-        String orderId
-        Instant confirmedAt
-        StockReservationConfirmedItem[] items
-    }
-    class StockReservationConfirmedItem {
-        <<embedded>>
-        String reservationId
-        String sku
-        Integer quantity
-    }
-    StockReservationConfirmed *-- "*" StockReservationConfirmedItem : items
-    style StockReservationConfirmed fill:#ffe0bf,stroke:#333333,color:#111111
-    style StockReservationConfirmedItem fill:#ffffff,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="stockreceived">
-<summary>StockReceived</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class StockReceived {
-        <<event>>
-        String sku
-        Integer quantity
-        Integer availableQuantity
-        Integer reservedQuantity
-        Integer soldQuantity
-        String reason
-        String reference
-        Instant receivedAt
-    }
-    style StockReceived fill:#ffe0bf,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="stockadjusted">
-<summary>StockAdjusted</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class StockAdjusted {
-        <<event>>
-        String sku
-        Integer quantityDelta
-        Integer availableQuantity
-        Integer reservedQuantity
-        Integer soldQuantity
-        StockAdjustmentReason reason
-        String reference
-        Instant adjustedAt
-    }
-    class StockAdjustmentReason {
-        <<enumeration>>
-        DAMAGED
-        LOST
-        FOUND
-        MANUAL_CORRECTION
-        RETURNED
-    }
-    StockAdjusted --> StockAdjustmentReason : reason
-    style StockAdjusted fill:#ffe0bf,stroke:#333333,color:#111111
-    style StockAdjustmentReason fill:#f2f2f2,stroke:#333333,color:#111111
 ```
 
 </details>
@@ -900,6 +750,156 @@ classDiagram
 ```
 
 </details>
+
+</details>
+
+## Domain events
+
+The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
+
+<details id="stockreleased">
+<summary>StockReleased</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class StockReleased {
+        <<event>>
+        String orderId
+        StockReleaseReason reason
+        Instant releasedAt
+        StockReleasedItem[] items
+    }
+    class StockReleaseReason {
+        <<enumeration>>
+        PAYMENT_DECLINED
+        PAYMENT_RETRY_EXHAUSTED
+        PAYMENT_VOIDED
+        RESERVATION_EXPIRED
+    }
+    class StockReleasedItem {
+        <<embedded>>
+        String reservationId
+        String sku
+        Integer quantity
+    }
+    StockReleased --> StockReleaseReason : reason
+    StockReleased *-- "*" StockReleasedItem : items
+    style StockReleased fill:#ffe0bf,stroke:#333333,color:#111111
+    style StockReleaseReason fill:#f2f2f2,stroke:#333333,color:#111111
+    style StockReleasedItem fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="stockreservationconfirmed">
+<summary>StockReservationConfirmed</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class StockReservationConfirmed {
+        <<event>>
+        String orderId
+        Instant confirmedAt
+        StockReservationConfirmedItem[] items
+    }
+    class StockReservationConfirmedItem {
+        <<embedded>>
+        String reservationId
+        String sku
+        Integer quantity
+    }
+    StockReservationConfirmed *-- "*" StockReservationConfirmedItem : items
+    style StockReservationConfirmed fill:#ffe0bf,stroke:#333333,color:#111111
+    style StockReservationConfirmedItem fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="stockreceived">
+<summary>StockReceived</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class StockReceived {
+        <<event>>
+        String sku
+        Integer quantity
+        Integer availableQuantity
+        Integer reservedQuantity
+        Integer soldQuantity
+        String reason
+        String reference
+        Instant receivedAt
+    }
+    style StockReceived fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="stockadjusted">
+<summary>StockAdjusted</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class StockAdjusted {
+        <<event>>
+        String sku
+        Integer quantityDelta
+        Integer availableQuantity
+        Integer reservedQuantity
+        Integer soldQuantity
+        StockAdjustmentReason reason
+        String reference
+        Instant adjustedAt
+    }
+    class StockAdjustmentReason {
+        <<enumeration>>
+        DAMAGED
+        LOST
+        FOUND
+        MANUAL_CORRECTION
+        RETURNED
+    }
+    StockAdjusted --> StockAdjustmentReason : reason
+    style StockAdjusted fill:#ffe0bf,stroke:#333333,color:#111111
+    style StockAdjustmentReason fill:#f2f2f2,stroke:#333333,color:#111111
+```
 
 </details>
 

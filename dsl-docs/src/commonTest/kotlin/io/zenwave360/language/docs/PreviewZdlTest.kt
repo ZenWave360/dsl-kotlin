@@ -37,7 +37,7 @@ class PreviewZdlTest {
         val page = preview(ordersCheckout)
 
         assertTrue(page.startsWith("# Arcadia Editions - Orders Checkout\n"), page.take(80))
-        for (heading in listOf("## Contents", "## Aggregates", "## Domain events", "## Services", "## Glossary").also { headings ->
+        for (heading in listOf("## Contents", "## Aggregates", "## Services", "## Domain events", "## Glossary").also { headings ->
             assertEquals(headings, page.lines().filter { it in headings }, "the order of the sections")
         }) {
             assertTrue(page.contains("\n$heading\n"), heading)

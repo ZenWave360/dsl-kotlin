@@ -17,9 +17,9 @@ Back to the [architecture](../architecture.md).
 - [Architecture](#architecture)
 - [Aggregates](#aggregates)
   - [Fulfillment](#fulfillment)
-- [Domain events](#domain-events)
 - [Services](#services)
   - [FulfillmentShippingService](#fulfillmentshippingservice)
+- [Domain events](#domain-events)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
@@ -168,91 +168,6 @@ stateDiagram-v2
 ```
 
 Field `status`, initial `SCHEDULED`.
-
-</details>
-
-## Domain events
-
-The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
-
-<details id="fulfillmentscheduled">
-<summary>FulfillmentScheduled</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class FulfillmentScheduled {
-        <<event>>
-        String fulfillmentId
-        String orderId
-        String customerId
-        Instant scheduledAt
-    }
-    style FulfillmentScheduled fill:#ffe0bf,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="fulfillmentfailed">
-<summary>FulfillmentFailed</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class FulfillmentFailed {
-        <<event>>
-        String fulfillmentId
-        String orderId
-        String customerId
-        String reason
-        Instant failedAt
-    }
-    style FulfillmentFailed fill:#ffe0bf,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="fulfillmentreadytoship">
-<summary>FulfillmentReadyToShip</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class FulfillmentReadyToShip {
-        <<event>>
-        String fulfillmentId
-        String orderId
-        String customerId
-        String carrierCode
-        String trackingNumber
-        Instant readyAt
-    }
-    style FulfillmentReadyToShip fill:#ffe0bf,stroke:#333333,color:#111111
-```
 
 </details>
 
@@ -511,6 +426,91 @@ classDiagram
 ```
 
 </details>
+
+</details>
+
+## Domain events
+
+The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
+
+<details id="fulfillmentscheduled">
+<summary>FulfillmentScheduled</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class FulfillmentScheduled {
+        <<event>>
+        String fulfillmentId
+        String orderId
+        String customerId
+        Instant scheduledAt
+    }
+    style FulfillmentScheduled fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="fulfillmentfailed">
+<summary>FulfillmentFailed</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class FulfillmentFailed {
+        <<event>>
+        String fulfillmentId
+        String orderId
+        String customerId
+        String reason
+        Instant failedAt
+    }
+    style FulfillmentFailed fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="fulfillmentreadytoship">
+<summary>FulfillmentReadyToShip</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class FulfillmentReadyToShip {
+        <<event>>
+        String fulfillmentId
+        String orderId
+        String customerId
+        String carrierCode
+        String trackingNumber
+        Instant readyAt
+    }
+    style FulfillmentReadyToShip fill:#ffe0bf,stroke:#333333,color:#111111
+```
 
 </details>
 

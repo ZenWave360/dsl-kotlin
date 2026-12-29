@@ -21,9 +21,9 @@ Back to the [architecture](../architecture.md).
 - [Architecture](#architecture)
 - [Aggregates](#aggregates)
   - [Payment](#payment)
-- [Domain events](#domain-events)
 - [Services](#services)
   - [PaymentsProcessingService](#paymentsprocessingservice)
+- [Domain events](#domain-events)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
@@ -202,236 +202,6 @@ stateDiagram-v2
 ```
 
 Field `status`, initial `AUTHORIZATION_REQUESTED`.
-
-</details>
-
-## Domain events
-
-The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
-
-<details id="paymentauthorized">
-<summary>PaymentAuthorized</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class PaymentAuthorized {
-        <<event>>
-        String paymentId
-        String orderId
-        String customerId
-        BigDecimal amount
-        String currency
-        String providerReference
-        Instant authorizedAt
-    }
-    style PaymentAuthorized fill:#ffe0bf,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="paymentdeclined">
-<summary>PaymentDeclined</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class PaymentDeclined {
-        <<event>>
-        String paymentId
-        String orderId
-        String customerId
-        BigDecimal amount
-        String currency
-        String reason
-        Instant declinedAt
-    }
-    style PaymentDeclined fill:#ffe0bf,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="paymentfailed">
-<summary>PaymentFailed</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class PaymentFailed {
-        <<event>>
-        String paymentId
-        String orderId
-        String customerId
-        Integer attemptCount
-        String reason
-        Instant failedAt
-    }
-    style PaymentFailed fill:#ffe0bf,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="paymentretried">
-<summary>PaymentRetried</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class PaymentRetried {
-        <<event>>
-        String paymentId
-        String orderId
-        String customerId
-        Integer attemptCount
-        Instant retriedAt
-    }
-    style PaymentRetried fill:#ffe0bf,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="paymentretryexhausted">
-<summary>PaymentRetryExhausted</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class PaymentRetryExhausted {
-        <<event>>
-        String paymentId
-        String orderId
-        String customerId
-        Integer attemptCount
-        String reason
-        Instant exhaustedAt
-    }
-    style PaymentRetryExhausted fill:#ffe0bf,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="paymentcaptured">
-<summary>PaymentCaptured</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class PaymentCaptured {
-        <<event>>
-        String paymentId
-        String orderId
-        String customerId
-        String customerEmail
-        BigDecimal amount
-        String currency
-        String providerReference
-        Instant capturedAt
-    }
-    style PaymentCaptured fill:#ffe0bf,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="paymentcapturefailed">
-<summary>PaymentCaptureFailed</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class PaymentCaptureFailed {
-        <<event>>
-        String paymentId
-        String orderId
-        String customerId
-        String reason
-        Instant failedAt
-    }
-    style PaymentCaptureFailed fill:#ffe0bf,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="paymentvoided">
-<summary>PaymentVoided</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class PaymentVoided {
-        <<event>>
-        String paymentId
-        String orderId
-        String customerId
-        String providerReference
-        String reason
-        Instant voidedAt
-    }
-    style PaymentVoided fill:#ffe0bf,stroke:#333333,color:#111111
-```
 
 </details>
 
@@ -874,6 +644,236 @@ classDiagram
 ```
 
 </details>
+
+</details>
+
+## Domain events
+
+The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
+
+<details id="paymentauthorized">
+<summary>PaymentAuthorized</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class PaymentAuthorized {
+        <<event>>
+        String paymentId
+        String orderId
+        String customerId
+        BigDecimal amount
+        String currency
+        String providerReference
+        Instant authorizedAt
+    }
+    style PaymentAuthorized fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="paymentdeclined">
+<summary>PaymentDeclined</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class PaymentDeclined {
+        <<event>>
+        String paymentId
+        String orderId
+        String customerId
+        BigDecimal amount
+        String currency
+        String reason
+        Instant declinedAt
+    }
+    style PaymentDeclined fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="paymentfailed">
+<summary>PaymentFailed</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class PaymentFailed {
+        <<event>>
+        String paymentId
+        String orderId
+        String customerId
+        Integer attemptCount
+        String reason
+        Instant failedAt
+    }
+    style PaymentFailed fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="paymentretried">
+<summary>PaymentRetried</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class PaymentRetried {
+        <<event>>
+        String paymentId
+        String orderId
+        String customerId
+        Integer attemptCount
+        Instant retriedAt
+    }
+    style PaymentRetried fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="paymentretryexhausted">
+<summary>PaymentRetryExhausted</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class PaymentRetryExhausted {
+        <<event>>
+        String paymentId
+        String orderId
+        String customerId
+        Integer attemptCount
+        String reason
+        Instant exhaustedAt
+    }
+    style PaymentRetryExhausted fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="paymentcaptured">
+<summary>PaymentCaptured</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class PaymentCaptured {
+        <<event>>
+        String paymentId
+        String orderId
+        String customerId
+        String customerEmail
+        BigDecimal amount
+        String currency
+        String providerReference
+        Instant capturedAt
+    }
+    style PaymentCaptured fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="paymentcapturefailed">
+<summary>PaymentCaptureFailed</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class PaymentCaptureFailed {
+        <<event>>
+        String paymentId
+        String orderId
+        String customerId
+        String reason
+        Instant failedAt
+    }
+    style PaymentCaptureFailed fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="paymentvoided">
+<summary>PaymentVoided</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class PaymentVoided {
+        <<event>>
+        String paymentId
+        String orderId
+        String customerId
+        String providerReference
+        String reason
+        Instant voidedAt
+    }
+    style PaymentVoided fill:#ffe0bf,stroke:#333333,color:#111111
+```
 
 </details>
 

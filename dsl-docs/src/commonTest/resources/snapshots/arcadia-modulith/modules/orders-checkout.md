@@ -14,9 +14,9 @@ Back to the [architecture](../architecture.md).
 - [Architecture](#architecture)
 - [Aggregates](#aggregates)
   - [Order](#order)
-- [Domain events](#domain-events)
 - [Services](#services)
   - [OrdersCheckoutService](#orderscheckoutservice)
+- [Domain events](#domain-events)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
@@ -195,148 +195,6 @@ stateDiagram-v2
 ```
 
 Field `status`, initial `CREATED`.
-
-</details>
-
-## Domain events
-
-The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
-
-<details id="ordercreated">
-<summary>OrderCreated</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class OrderCreated {
-        <<event>>
-        String orderId
-        Integer version
-        String customerId
-        String customerEmail
-        String paymentMethodId
-        BigDecimal amount
-        String currency
-    }
-    style OrderCreated fill:#ffe0bf,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="stockunavailable">
-<summary>StockUnavailable</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class StockUnavailable {
-        <<event>>
-        String orderId
-        String customerId
-        String customerEmail
-        StockUnavailableItem[] unavailableItems
-    }
-    class StockUnavailableItem {
-        <<embedded>>
-        String sku
-        Integer requestedQuantity
-        Integer availableQuantity
-    }
-    StockUnavailable *-- "*" StockUnavailableItem : unavailableItems
-    style StockUnavailable fill:#ffe0bf,stroke:#333333,color:#111111
-    style StockUnavailableItem fill:#ffffff,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="orderconfirmed">
-<summary>OrderConfirmed</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class OrderConfirmed {
-        <<event>>
-        String orderId
-        Integer version
-        String customerId
-        Instant confirmedAt
-        OrderConfirmedItem[] items
-        OrderConfirmedShippingAddress shippingAddress
-    }
-    class OrderConfirmedItem {
-        <<embedded>>
-        String sku
-        Integer quantity
-    }
-    class OrderConfirmedShippingAddress {
-        <<embedded>>
-        String name
-        String line1
-        String line2
-        String city
-        String region
-        String postalCode
-        String country
-    }
-    OrderConfirmed *-- "*" OrderConfirmedItem : items
-    OrderConfirmed *-- OrderConfirmedShippingAddress : shippingAddress
-    style OrderConfirmed fill:#ffe0bf,stroke:#333333,color:#111111
-    style OrderConfirmedItem fill:#ffffff,stroke:#333333,color:#111111
-    style OrderConfirmedShippingAddress fill:#ffffff,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details id="ordercancelled">
-<summary>OrderCancelled</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class OrderCancelled {
-        <<event>>
-        String orderId
-        Integer version
-        String customerId
-        String customerEmail
-        String reason
-        Instant cancelledAt
-    }
-    style OrderCancelled fill:#ffe0bf,stroke:#333333,color:#111111
-```
 
 </details>
 
@@ -751,6 +609,148 @@ classDiagram
 ```
 
 </details>
+
+</details>
+
+## Domain events
+
+The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
+
+<details id="ordercreated">
+<summary>OrderCreated</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class OrderCreated {
+        <<event>>
+        String orderId
+        Integer version
+        String customerId
+        String customerEmail
+        String paymentMethodId
+        BigDecimal amount
+        String currency
+    }
+    style OrderCreated fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="stockunavailable">
+<summary>StockUnavailable</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class StockUnavailable {
+        <<event>>
+        String orderId
+        String customerId
+        String customerEmail
+        StockUnavailableItem[] unavailableItems
+    }
+    class StockUnavailableItem {
+        <<embedded>>
+        String sku
+        Integer requestedQuantity
+        Integer availableQuantity
+    }
+    StockUnavailable *-- "*" StockUnavailableItem : unavailableItems
+    style StockUnavailable fill:#ffe0bf,stroke:#333333,color:#111111
+    style StockUnavailableItem fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="orderconfirmed">
+<summary>OrderConfirmed</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class OrderConfirmed {
+        <<event>>
+        String orderId
+        Integer version
+        String customerId
+        Instant confirmedAt
+        OrderConfirmedItem[] items
+        OrderConfirmedShippingAddress shippingAddress
+    }
+    class OrderConfirmedItem {
+        <<embedded>>
+        String sku
+        Integer quantity
+    }
+    class OrderConfirmedShippingAddress {
+        <<embedded>>
+        String name
+        String line1
+        String line2
+        String city
+        String region
+        String postalCode
+        String country
+    }
+    OrderConfirmed *-- "*" OrderConfirmedItem : items
+    OrderConfirmed *-- OrderConfirmedShippingAddress : shippingAddress
+    style OrderConfirmed fill:#ffe0bf,stroke:#333333,color:#111111
+    style OrderConfirmedItem fill:#ffffff,stroke:#333333,color:#111111
+    style OrderConfirmedShippingAddress fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="ordercancelled">
+<summary>OrderCancelled</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class OrderCancelled {
+        <<event>>
+        String orderId
+        Integer version
+        String customerId
+        String customerEmail
+        String reason
+        Instant cancelledAt
+    }
+    style OrderCancelled fill:#ffe0bf,stroke:#333333,color:#111111
+```
 
 </details>
 
