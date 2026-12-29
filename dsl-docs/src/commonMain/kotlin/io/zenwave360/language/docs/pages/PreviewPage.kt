@@ -37,7 +37,7 @@ internal object PreviewPage {
         // Before the sections, so its heading is numbered in page order, as the client numbers it.
         val toc = anchors.toc()
         val content = ModuleContent(domain, anchors, page = PageText.PREVIEW)
-        val sections = apis(document, anchors) + content.services() + content.aggregates() + content.rules() + content.domainEvents() + content.commands() + content.glossary()
+        val sections = apis(document, anchors) + content.elements() + content.glossary()
         if (sections.isEmpty()) {
             append("This model has no services, entities or events to show yet.\n")
             return@buildString

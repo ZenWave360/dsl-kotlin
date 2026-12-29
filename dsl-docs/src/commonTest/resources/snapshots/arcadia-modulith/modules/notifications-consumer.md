@@ -16,13 +16,12 @@ Back to the [architecture](../architecture.md).
 ## Contents
 
 - [Architecture](#architecture)
-- [Services](#services)
-  - [NotificationsConsumerService](#notificationsconsumerservice)
 - [Aggregates](#aggregates)
   - [Notification](#notification)
-  - [Inputs](#inputs)
+- [Inputs](#inputs)
 - [Domain events](#domain-events)
-- [Commands](#commands)
+- [Services](#services)
+  - [NotificationsConsumerService](#notificationsconsumerservice)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
@@ -104,53 +103,12 @@ flowchart LR
 
 Box = module. Blue = command. Orange = event; a pipe outside the boxes is an external event (has a topic). Solid = emits. Dashed = consumed by. Thick = direct call.
 
-## Services
-
-Each service with its commands (blue), queries (pale yellow) and the events commands emit (orange), inside the aggregate it works on.
-
-### NotificationsConsumerService
-
-```mermaid
----
-config:
-  themeVariables:
-    titleColor: "#111111"
----
-flowchart LR
-  classDef command fill:#a7c7f2,stroke:#3b6fb6,color:#111
-  classDef query fill:#fefce8,stroke:#ca8a04,color:#111
-  classDef event fill:#ffb76b,stroke:#d9822b,color:#111
-  subgraph agg_NotificationsConsumerService["service NotificationsConsumerService for Notification"]
-    direction LR
-    cmd_sendOrderConfirmation["sendOrderConfirmation"]
-    cmd_sendStockUnavailableNotification["sendStockUnavailableNotification"]
-    cmd_sendOrderCancelledNotification["sendOrderCancelledNotification"]
-    evt_OrderConfirmationSent["OrderConfirmationSent"]
-    evt_NotificationDeliveryFailed["NotificationDeliveryFailed"]
-    evt_StockUnavailableNotificationSent["StockUnavailableNotificationSent"]
-    evt_OrderCancelledNotificationSent["OrderCancelledNotificationSent"]
-  end
-  style agg_NotificationsConsumerService fill:#fbd3ee,stroke:#c2569b,color:#111
-  class cmd_sendOrderConfirmation command
-  class cmd_sendStockUnavailableNotification command
-  class cmd_sendOrderCancelledNotification command
-  class evt_OrderConfirmationSent event
-  class evt_NotificationDeliveryFailed event
-  class evt_StockUnavailableNotificationSent event
-  class evt_OrderCancelledNotificationSent event
-  cmd_sendOrderConfirmation --> evt_OrderConfirmationSent
-  cmd_sendOrderConfirmation --> evt_NotificationDeliveryFailed
-  cmd_sendStockUnavailableNotification --> evt_StockUnavailableNotificationSent
-  cmd_sendStockUnavailableNotification --> evt_NotificationDeliveryFailed
-  cmd_sendOrderCancelledNotification --> evt_OrderCancelledNotificationSent
-  cmd_sendOrderCancelledNotification --> evt_NotificationDeliveryFailed
-```
-
 ## Aggregates
 
 Each aggregate root with the entities and enums it owns, and how they relate.
 
-### Notification
+<details id="notification">
+<summary>Notification</summary>
 
 ```mermaid
 ---
@@ -207,7 +165,7 @@ classDiagram
     style NotificationStatus fill:#f2f2f2,stroke:#333333,color:#111111
 ```
 
-#### Lifecycle
+**Lifecycle**
 
 ```mermaid
 ---
@@ -226,9 +184,14 @@ stateDiagram-v2
 
 Field `status`, initial `PENDING`.
 
-### Inputs
+</details>
 
-Inputs and the entities and enums they reach.
+## Inputs
+
+Each input with the entities and enums it reaches.
+
+<details id="sendorderconfirmationinput">
+<summary>SendOrderConfirmationInput</summary>
 
 ```mermaid
 ---
@@ -247,6 +210,25 @@ classDiagram
         String customerId
         String customerEmail
     }
+    style SendOrderConfirmationInput fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="sendstockunavailablenotificationinput">
+<summary>SendStockUnavailableNotificationInput</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class SendStockUnavailableNotificationInput {
         <<input>>
         String orderId
@@ -255,11 +237,32 @@ classDiagram
         StockUnavailableItemInput[] unavailableItems
     }
     class StockUnavailableItemInput {
-        <<input>>
+        <<embedded>>
         String sku
         Integer requestedQuantity
         Integer availableQuantity
     }
+    SendStockUnavailableNotificationInput *-- "*" StockUnavailableItemInput : unavailableItems
+    style SendStockUnavailableNotificationInput fill:#ffffff,stroke:#333333,color:#111111
+    style StockUnavailableItemInput fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="sendordercancellednotificationinput">
+<summary>SendOrderCancelledNotificationInput</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class SendOrderCancelledNotificationInput {
         <<input>>
         String orderId
@@ -267,17 +270,16 @@ classDiagram
         String reason
         String customerEmail
     }
-    style SendOrderConfirmationInput fill:#ffffff,stroke:#333333,color:#111111
-    style SendStockUnavailableNotificationInput fill:#ffffff,stroke:#333333,color:#111111
-    style StockUnavailableItemInput fill:#ffffff,stroke:#333333,color:#111111
     style SendOrderCancelledNotificationInput fill:#ffffff,stroke:#333333,color:#111111
 ```
+
+</details>
 
 ## Domain events
 
 The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
 
-<details>
+<details id="orderconfirmationsent">
 <summary>OrderConfirmationSent</summary>
 
 ```mermaid
@@ -313,7 +315,7 @@ classDiagram
 
 </details>
 
-<details>
+<details id="stockunavailablenotificationsent">
 <summary>StockUnavailableNotificationSent</summary>
 
 ```mermaid
@@ -350,7 +352,7 @@ classDiagram
 
 </details>
 
-<details>
+<details id="ordercancellednotificationsent">
 <summary>OrderCancelledNotificationSent</summary>
 
 ```mermaid
@@ -387,7 +389,7 @@ classDiagram
 
 </details>
 
-<details>
+<details id="notificationdeliveryfailed">
 <summary>NotificationDeliveryFailed</summary>
 
 ```mermaid
@@ -434,17 +436,58 @@ classDiagram
 
 </details>
 
-## Commands
+## Services
 
-The methods of the module's services, the events each one emits and what triggers it.
+Each service with its commands (blue), queries (pale yellow) and the events commands emit (orange), inside the aggregate it works on.
+
+<details id="notificationsconsumerservice">
+<summary>NotificationsConsumerService</summary>
+
+```mermaid
+---
+config:
+  themeVariables:
+    titleColor: "#111111"
+---
+flowchart LR
+  classDef command fill:#a7c7f2,stroke:#3b6fb6,color:#111
+  classDef query fill:#fefce8,stroke:#ca8a04,color:#111
+  classDef event fill:#ffb76b,stroke:#d9822b,color:#111
+  subgraph agg_NotificationsConsumerService["service NotificationsConsumerService for Notification"]
+    direction LR
+    cmd_sendOrderConfirmation["sendOrderConfirmation"]
+    cmd_sendStockUnavailableNotification["sendStockUnavailableNotification"]
+    cmd_sendOrderCancelledNotification["sendOrderCancelledNotification"]
+    evt_OrderConfirmationSent["OrderConfirmationSent"]
+    evt_NotificationDeliveryFailed["NotificationDeliveryFailed"]
+    evt_StockUnavailableNotificationSent["StockUnavailableNotificationSent"]
+    evt_OrderCancelledNotificationSent["OrderCancelledNotificationSent"]
+  end
+  style agg_NotificationsConsumerService fill:#fbd3ee,stroke:#c2569b,color:#111
+  class cmd_sendOrderConfirmation command
+  class cmd_sendStockUnavailableNotification command
+  class cmd_sendOrderCancelledNotification command
+  class evt_OrderConfirmationSent event
+  class evt_NotificationDeliveryFailed event
+  class evt_StockUnavailableNotificationSent event
+  class evt_OrderCancelledNotificationSent event
+  cmd_sendOrderConfirmation --> evt_OrderConfirmationSent
+  cmd_sendOrderConfirmation --> evt_NotificationDeliveryFailed
+  cmd_sendStockUnavailableNotification --> evt_StockUnavailableNotificationSent
+  cmd_sendStockUnavailableNotification --> evt_NotificationDeliveryFailed
+  cmd_sendOrderCancelledNotification --> evt_OrderCancelledNotificationSent
+  cmd_sendOrderCancelledNotification --> evt_NotificationDeliveryFailed
+```
+
+**Commands**
 
 | Command | Input | Returns | Events | Triggered by | Description |
 | --- | --- | --- | --- | --- | --- |
-| sendOrderConfirmation | [SendOrderConfirmationInput](#sendorderconfirmationinput) | [Notification](#notification-1) | [OrderConfirmationSent](#orderconfirmationsent) \| [NotificationDeliveryFailed](#notificationdeliveryfailed) | listener [PaymentCaptured](payments-processing.md) |  |
-| sendStockUnavailableNotification | [SendStockUnavailableNotificationInput](#sendstockunavailablenotificationinput) | [Notification](#notification-1) | [StockUnavailableNotificationSent](#stockunavailablenotificationsent) \| [NotificationDeliveryFailed](#notificationdeliveryfailed) | listener [StockUnavailable](orders-checkout.md) |  |
-| sendOrderCancelledNotification | [SendOrderCancelledNotificationInput](#sendordercancellednotificationinput) | [Notification](#notification-1) | [OrderCancelledNotificationSent](#ordercancellednotificationsent) \| [NotificationDeliveryFailed](#notificationdeliveryfailed) | listener [OrderCancelled](orders-checkout.md) |  |
+| sendOrderConfirmation | [SendOrderConfirmationInput](#sendorderconfirmationinput-1) | [Notification](#notification-1) | [OrderConfirmationSent](#orderconfirmationsent-1) \| [NotificationDeliveryFailed](#notificationdeliveryfailed-1) | listener [PaymentCaptured](payments-processing.md) |  |
+| sendStockUnavailableNotification | [SendStockUnavailableNotificationInput](#sendstockunavailablenotificationinput-1) | [Notification](#notification-1) | [StockUnavailableNotificationSent](#stockunavailablenotificationsent-1) \| [NotificationDeliveryFailed](#notificationdeliveryfailed-1) | listener [StockUnavailable](orders-checkout.md) |  |
+| sendOrderCancelledNotification | [SendOrderCancelledNotificationInput](#sendordercancellednotificationinput-1) | [Notification](#notification-1) | [OrderCancelledNotificationSent](#ordercancellednotificationsent-1) \| [NotificationDeliveryFailed](#notificationdeliveryfailed-1) | listener [OrderCancelled](orders-checkout.md) |  |
 
-<details>
+<details id="sendorderconfirmation">
 <summary>sendOrderConfirmation</summary>
 
 ```mermaid
@@ -469,8 +512,8 @@ classDiagram
     class service["NotificationsConsumerService"]
     class service {
         <<service>>
-        @listener#40;zdl#58; PaymentsProcessingZdl, event#58; PaymentCaptured#41;
-        @transition#40;to#58; PENDING#41;
+        @listener#40;zdl: PaymentsProcessingZdl, event: PaymentCaptured#41;
+        @transition#40;to: PENDING#41;
         sendOrderConfirmation(SendOrderConfirmationInput) Notification
     }
     class output["Notification"]
@@ -557,7 +600,7 @@ classDiagram
 
 </details>
 
-<details>
+<details id="sendstockunavailablenotification">
 <summary>sendStockUnavailableNotification</summary>
 
 ```mermaid
@@ -583,8 +626,8 @@ classDiagram
     class service["NotificationsConsumerService"]
     class service {
         <<service>>
-        @listener#40;zdl#58; OrdersCheckoutZdl, event#58; StockUnavailable#41;
-        @transition#40;to#58; PENDING#41;
+        @listener#40;zdl: OrdersCheckoutZdl, event: StockUnavailable#41;
+        @transition#40;to: PENDING#41;
         sendStockUnavailableNotification(SendStockUnavailableNotificationInput) Notification
     }
     class output["Notification"]
@@ -681,7 +724,7 @@ classDiagram
 
 </details>
 
-<details>
+<details id="sendordercancellednotification">
 <summary>sendOrderCancelledNotification</summary>
 
 ```mermaid
@@ -707,8 +750,8 @@ classDiagram
     class service["NotificationsConsumerService"]
     class service {
         <<service>>
-        @listener#40;zdl#58; OrdersCheckoutZdl, event#58; OrderCancelled#41;
-        @transition#40;to#58; PENDING#41;
+        @listener#40;zdl: OrdersCheckoutZdl, event: OrderCancelled#41;
+        @transition#40;to: PENDING#41;
         sendOrderCancelledNotification(SendOrderCancelledNotificationInput) Notification
     }
     class output["Notification"]
@@ -796,6 +839,8 @@ classDiagram
 
 </details>
 
+</details>
+
 ## Consumes
 
 Events from other modules or systems that this module reacts to, and the method that handles each one.
@@ -812,7 +857,8 @@ Every named type of this module, by kind.
 
 ### Aggregates
 
-#### Notification
+<details id="notification-1">
+<summary>Notification</summary>
 
 Aggregate root
 
@@ -833,9 +879,12 @@ Aggregate root
 | failedAt | Instant |  |
 | failureReason | String |  |
 
+</details>
+
 ### Enums
 
-#### NotificationType
+<details id="notificationtype">
+<summary>NotificationType</summary>
 
 | Value | Description |
 | --- | --- |
@@ -843,7 +892,10 @@ Aggregate root
 | STOCK_UNAVAILABLE |  |
 | ORDER_CANCELLED |  |
 
-#### NotificationChannel
+</details>
+
+<details id="notificationchannel">
+<summary>NotificationChannel</summary>
 
 | Value | Description |
 | --- | --- |
@@ -851,7 +903,10 @@ Aggregate root
 | SMS |  |
 | PUSH |  |
 
-#### NotificationStatus
+</details>
+
+<details id="notificationstatus">
+<summary>NotificationStatus</summary>
 
 | Value | Description |
 | --- | --- |
@@ -859,9 +914,12 @@ Aggregate root
 | SENT |  |
 | FAILED |  |
 
+</details>
+
 ### Inputs
 
-#### SendOrderConfirmationInput
+<details id="sendorderconfirmationinput-1">
+<summary>SendOrderConfirmationInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -869,7 +927,10 @@ Aggregate root
 | customerId | String |  |
 | customerEmail | String |  |
 
-#### SendStockUnavailableNotificationInput
+</details>
+
+<details id="sendstockunavailablenotificationinput-1">
+<summary>SendStockUnavailableNotificationInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -878,7 +939,10 @@ Aggregate root
 | customerEmail | String |  |
 | unavailableItems | [StockUnavailableItemInput](#stockunavailableiteminput)[] |  |
 
-#### StockUnavailableItemInput
+</details>
+
+<details id="stockunavailableiteminput">
+<summary>StockUnavailableItemInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -886,7 +950,10 @@ Aggregate root
 | requestedQuantity | Integer |  |
 | availableQuantity | Integer |  |
 
-#### SendOrderCancelledNotificationInput
+</details>
+
+<details id="sendordercancellednotificationinput-1">
+<summary>SendOrderCancelledNotificationInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -895,9 +962,12 @@ Aggregate root
 | reason | String |  |
 | customerEmail | String |  |
 
+</details>
+
 ### Domain events
 
-#### OrderConfirmationSent
+<details id="orderconfirmationsent-1">
+<summary>OrderConfirmationSent</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -908,7 +978,10 @@ Aggregate root
 | recipient | String |  |
 | sentAt | Instant |  |
 
-#### StockUnavailableNotificationSent
+</details>
+
+<details id="stockunavailablenotificationsent-1">
+<summary>StockUnavailableNotificationSent</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -920,7 +993,10 @@ Aggregate root
 | recipient | String |  |
 | sentAt | Instant |  |
 
-#### OrderCancelledNotificationSent
+</details>
+
+<details id="ordercancellednotificationsent-1">
+<summary>OrderCancelledNotificationSent</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -932,7 +1008,10 @@ Aggregate root
 | recipient | String |  |
 | sentAt | Instant |  |
 
-#### NotificationDeliveryFailed
+</details>
+
+<details id="notificationdeliveryfailed-1">
+<summary>NotificationDeliveryFailed</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -945,4 +1024,6 @@ Aggregate root
 | recipient | String |  |
 | reason | String |  |
 | failedAt | Instant |  |
+
+</details>
 

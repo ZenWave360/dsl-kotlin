@@ -12,18 +12,15 @@ Back to the [architecture](../architecture.md).
 ## Contents
 
 - [Architecture](#architecture)
-- [Services](#services)
-  - [InventoryService](#inventoryservice)
-  - [InventoryBackofficeService](#inventorybackofficeservice)
 - [Aggregates](#aggregates)
   - [StockReservation](#stockreservation)
   - [InventoryPosition](#inventoryposition)
-  - [Inputs](#inputs)
-  - [Outputs](#outputs)
+- [Inputs](#inputs)
+- [Outputs](#outputs)
 - [Domain events](#domain-events)
-- [Commands](#commands)
-  - [InventoryService](#inventoryservice-1)
-  - [InventoryBackofficeService](#inventorybackofficeservice-1)
+- [Services](#services)
+  - [InventoryService](#inventoryservice)
+  - [InventoryBackofficeService](#inventorybackofficeservice)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
@@ -106,77 +103,12 @@ flowchart LR
 
 Box = module. Blue = command. Orange = event; a pipe outside the boxes is an external event (has a topic). Solid = emits. Dashed = consumed by. Thick = direct call.
 
-## Services
-
-Each service with its commands (blue), queries (pale yellow) and the events commands emit (orange), inside the aggregate it works on.
-
-### InventoryService
-
-```mermaid
----
-config:
-  themeVariables:
-    titleColor: "#111111"
----
-flowchart LR
-  classDef command fill:#a7c7f2,stroke:#3b6fb6,color:#111
-  classDef query fill:#fefce8,stroke:#ca8a04,color:#111
-  classDef event fill:#ffb76b,stroke:#d9822b,color:#111
-  subgraph agg_InventoryService["service InventoryService for StockReservation"]
-    direction LR
-    cmd_reserveStock["reserveStock"]
-    cmd_releaseStock["releaseStock"]
-    cmd_confirmStockReservation["confirmStockReservation"]
-    evt_StockReleased["StockReleased"]
-    evt_StockReservationConfirmed["StockReservationConfirmed"]
-  end
-  style agg_InventoryService fill:#fbd3ee,stroke:#c2569b,color:#111
-  class cmd_reserveStock command
-  class cmd_releaseStock command
-  class cmd_confirmStockReservation command
-  class evt_StockReleased event
-  class evt_StockReservationConfirmed event
-  cmd_releaseStock --> evt_StockReleased
-  cmd_confirmStockReservation --> evt_StockReservationConfirmed
-```
-
-### InventoryBackofficeService
-
-```mermaid
----
-config:
-  themeVariables:
-    titleColor: "#111111"
----
-flowchart LR
-  classDef command fill:#a7c7f2,stroke:#3b6fb6,color:#111
-  classDef query fill:#fefce8,stroke:#ca8a04,color:#111
-  classDef event fill:#ffb76b,stroke:#d9822b,color:#111
-  subgraph agg_InventoryBackofficeService["service InventoryBackofficeService for InventoryPosition"]
-    direction LR
-    cmd_receiveStock["receiveStock"]
-    cmd_adjustStock["adjustStock"]
-    qry_createInventoryPosition["createInventoryPosition"]
-    evt_StockReceived["StockReceived"]
-    evt_StockAdjusted["StockAdjusted"]
-  end
-  style agg_InventoryBackofficeService fill:#fbd3ee,stroke:#c2569b,color:#111
-  class cmd_receiveStock command
-  class cmd_adjustStock command
-  class qry_createInventoryPosition query
-  class evt_StockReceived event
-  class evt_StockAdjusted event
-  cmd_receiveStock --> evt_StockReceived
-  cmd_adjustStock --> evt_StockAdjusted
-```
-
-Queries: `createInventoryPosition`.
-
 ## Aggregates
 
 Each aggregate root with the entities and enums it owns, and how they relate.
 
-### StockReservation
+<details id="stockreservation">
+<summary>StockReservation</summary>
 
 ```mermaid
 ---
@@ -222,7 +154,7 @@ classDiagram
     style StockReleaseReason fill:#f2f2f2,stroke:#333333,color:#111111
 ```
 
-#### Lifecycle
+**Lifecycle**
 
 ```mermaid
 ---
@@ -244,7 +176,10 @@ stateDiagram-v2
 
 Field `status`, initial `RESERVED`.
 
-### InventoryPosition
+</details>
+
+<details id="inventoryposition">
+<summary>InventoryPosition</summary>
 
 ```mermaid
 ---
@@ -267,9 +202,14 @@ classDiagram
     style InventoryPosition fill:#fbd3ee,stroke:#333333,color:#111111
 ```
 
-### Inputs
+</details>
 
-Inputs and the entities and enums they reach.
+## Inputs
+
+Each input with the entities and enums it reaches.
+
+<details id="reservestockinput">
+<summary>ReserveStockInput</summary>
 
 ```mermaid
 ---
@@ -288,33 +228,35 @@ classDiagram
         ReserveStockItemInput[] items
     }
     class ReserveStockItemInput {
-        <<input>>
+        <<embedded>>
         String sku
         Integer quantity
     }
+    ReserveStockInput *-- "*" ReserveStockItemInput : items
+    style ReserveStockInput fill:#ffffff,stroke:#333333,color:#111111
+    style ReserveStockItemInput fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="releasestockinput">
+<summary>ReleaseStockInput</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class ReleaseStockInput {
         <<input>>
         String orderId
         StockReleaseReason reason
-    }
-    class CreateInventoryPositionInput {
-        <<input>>
-        String sku
-        Integer initialQuantity
-    }
-    class ReceiveStockInput {
-        <<input>>
-        String sku
-        Integer quantity
-        String reason
-        String reference
-    }
-    class AdjustStockInput {
-        <<input>>
-        String sku
-        Integer quantityDelta
-        StockAdjustmentReason reason
-        String reference
     }
     class StockReleaseReason {
         <<enumeration>>
@@ -322,6 +264,84 @@ classDiagram
         PAYMENT_RETRY_EXHAUSTED
         PAYMENT_VOIDED
         RESERVATION_EXPIRED
+    }
+    ReleaseStockInput --> StockReleaseReason : reason
+    style ReleaseStockInput fill:#ffffff,stroke:#333333,color:#111111
+    style StockReleaseReason fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="createinventorypositioninput">
+<summary>CreateInventoryPositionInput</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class CreateInventoryPositionInput {
+        <<input>>
+        String sku
+        Integer initialQuantity
+    }
+    style CreateInventoryPositionInput fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="receivestockinput">
+<summary>ReceiveStockInput</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class ReceiveStockInput {
+        <<input>>
+        String sku
+        Integer quantity
+        String reason
+        String reference
+    }
+    style ReceiveStockInput fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="adjuststockinput">
+<summary>AdjustStockInput</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class AdjustStockInput {
+        <<input>>
+        String sku
+        Integer quantityDelta
+        StockAdjustmentReason reason
+        String reference
     }
     class StockAdjustmentReason {
         <<enumeration>>
@@ -331,21 +351,19 @@ classDiagram
         MANUAL_CORRECTION
         RETURNED
     }
-    ReleaseStockInput --> StockReleaseReason : reason
     AdjustStockInput --> StockAdjustmentReason : reason
-    style ReserveStockInput fill:#ffffff,stroke:#333333,color:#111111
-    style ReserveStockItemInput fill:#ffffff,stroke:#333333,color:#111111
-    style ReleaseStockInput fill:#ffffff,stroke:#333333,color:#111111
-    style CreateInventoryPositionInput fill:#ffffff,stroke:#333333,color:#111111
-    style ReceiveStockInput fill:#ffffff,stroke:#333333,color:#111111
     style AdjustStockInput fill:#ffffff,stroke:#333333,color:#111111
-    style StockReleaseReason fill:#f2f2f2,stroke:#333333,color:#111111
     style StockAdjustmentReason fill:#f2f2f2,stroke:#333333,color:#111111
 ```
 
-### Outputs
+</details>
 
-Outputs and the entities and enums they reach.
+## Outputs
+
+Each output with the entities and enums it reaches.
+
+<details id="reservestockresult">
+<summary>ReserveStockResult</summary>
 
 ```mermaid
 ---
@@ -370,20 +388,20 @@ classDiagram
         Instant expiresAt
         StockReservedLine[] reservations
     }
-    class StockReservedLine {
-        <<output>>
-        String reservationId
-        String sku
-        Integer quantity
-        Instant reservedAt
-    }
     class StockUnavailableResult {
         <<output>>
         String orderId
         StockUnavailableLine[] unavailableItems
     }
+    class StockReservedLine {
+        <<embedded>>
+        String reservationId
+        String sku
+        Integer quantity
+        Instant reservedAt
+    }
     class StockUnavailableLine {
-        <<output>>
+        <<embedded>>
         String sku
         Integer requestedQuantity
         Integer availableQuantity
@@ -394,19 +412,91 @@ classDiagram
         UNAVAILABLE
     }
     ReserveStockResult --> ReserveStockOutcome : outcome
+    ReserveStockResult --> StockReservedResult : reserved
+    ReserveStockResult --> StockUnavailableResult : unavailable
+    StockReservedResult *-- "*" StockReservedLine : reservations
+    StockUnavailableResult *-- "*" StockUnavailableLine : unavailableItems
     style ReserveStockResult fill:#ffffff,stroke:#333333,color:#111111
     style StockReservedResult fill:#ffffff,stroke:#333333,color:#111111
-    style StockReservedLine fill:#ffffff,stroke:#333333,color:#111111
     style StockUnavailableResult fill:#ffffff,stroke:#333333,color:#111111
+    style StockReservedLine fill:#ffffff,stroke:#333333,color:#111111
     style StockUnavailableLine fill:#ffffff,stroke:#333333,color:#111111
     style ReserveStockOutcome fill:#f2f2f2,stroke:#333333,color:#111111
 ```
+
+</details>
+
+<details id="stockreservedresult">
+<summary>StockReservedResult</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class StockReservedResult {
+        <<output>>
+        String orderId
+        Instant expiresAt
+        StockReservedLine[] reservations
+    }
+    class StockReservedLine {
+        <<embedded>>
+        String reservationId
+        String sku
+        Integer quantity
+        Instant reservedAt
+    }
+    StockReservedResult *-- "*" StockReservedLine : reservations
+    style StockReservedResult fill:#ffffff,stroke:#333333,color:#111111
+    style StockReservedLine fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="stockunavailableresult">
+<summary>StockUnavailableResult</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class StockUnavailableResult {
+        <<output>>
+        String orderId
+        StockUnavailableLine[] unavailableItems
+    }
+    class StockUnavailableLine {
+        <<embedded>>
+        String sku
+        Integer requestedQuantity
+        Integer availableQuantity
+    }
+    StockUnavailableResult *-- "*" StockUnavailableLine : unavailableItems
+    style StockUnavailableResult fill:#ffffff,stroke:#333333,color:#111111
+    style StockUnavailableLine fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
 
 ## Domain events
 
 The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
 
-<details>
+<details id="stockreleased">
 <summary>StockReleased</summary>
 
 ```mermaid
@@ -449,7 +539,7 @@ classDiagram
 
 </details>
 
-<details>
+<details id="stockreservationconfirmed">
 <summary>StockReservationConfirmed</summary>
 
 ```mermaid
@@ -482,7 +572,7 @@ classDiagram
 
 </details>
 
-<details>
+<details id="stockreceived">
 <summary>StockReceived</summary>
 
 ```mermaid
@@ -512,7 +602,7 @@ classDiagram
 
 </details>
 
-<details>
+<details id="stockadjusted">
 <summary>StockAdjusted</summary>
 
 ```mermaid
@@ -552,19 +642,50 @@ classDiagram
 
 </details>
 
-## Commands
+## Services
 
-The methods of the module's services, the events each one emits and what triggers it.
+Each service with its commands (blue), queries (pale yellow) and the events commands emit (orange), inside the aggregate it works on.
 
-### InventoryService
+<details id="inventoryservice">
+<summary>InventoryService</summary>
+
+```mermaid
+---
+config:
+  themeVariables:
+    titleColor: "#111111"
+---
+flowchart LR
+  classDef command fill:#a7c7f2,stroke:#3b6fb6,color:#111
+  classDef query fill:#fefce8,stroke:#ca8a04,color:#111
+  classDef event fill:#ffb76b,stroke:#d9822b,color:#111
+  subgraph agg_InventoryService["service InventoryService for StockReservation"]
+    direction LR
+    cmd_reserveStock["reserveStock"]
+    cmd_releaseStock["releaseStock"]
+    cmd_confirmStockReservation["confirmStockReservation"]
+    evt_StockReleased["StockReleased"]
+    evt_StockReservationConfirmed["StockReservationConfirmed"]
+  end
+  style agg_InventoryService fill:#fbd3ee,stroke:#c2569b,color:#111
+  class cmd_reserveStock command
+  class cmd_releaseStock command
+  class cmd_confirmStockReservation command
+  class evt_StockReleased event
+  class evt_StockReservationConfirmed event
+  cmd_releaseStock --> evt_StockReleased
+  cmd_confirmStockReservation --> evt_StockReservationConfirmed
+```
+
+**Commands**
 
 | Command | Input | Returns | Events | Triggered by | Description |
 | --- | --- | --- | --- | --- | --- |
-| reserveStock | [ReserveStockInput](#reservestockinput) | [ReserveStockResult](#reservestockresult) |  |  |  |
-| releaseStock | [ReleaseStockInput](#releasestockinput) | [StockReservation](#stockreservation-1)[] | [StockReleased](#stockreleased) | listener [PaymentDeclined](payments-processing.md)<br>listener [PaymentRetryExhausted](payments-processing.md)<br>listener [PaymentVoided](payments-processing.md) |  |
-| confirmStockReservation | id | [StockReservation](#stockreservation-1)[] | [StockReservationConfirmed](#stockreservationconfirmed) |  |  |
+| reserveStock | [ReserveStockInput](#reservestockinput-1) | [ReserveStockResult](#reservestockresult-1) |  |  |  |
+| releaseStock | [ReleaseStockInput](#releasestockinput-1) | [StockReservation](#stockreservation-1)[] | [StockReleased](#stockreleased-1) | listener [PaymentDeclined](payments-processing.md)<br>listener [PaymentRetryExhausted](payments-processing.md)<br>listener [PaymentVoided](payments-processing.md) |  |
+| confirmStockReservation | id | [StockReservation](#stockreservation-1)[] | [StockReservationConfirmed](#stockreservationconfirmed-1) |  |  |
 
-<details>
+<details id="reservestock">
 <summary>reserveStock</summary>
 
 ```mermaid
@@ -588,7 +709,7 @@ classDiagram
     class service["InventoryService"]
     class service {
         <<service>>
-        @transition#40;to#58; RESERVED#41;
+        @transition#40;to: RESERVED#41;
         reserveStock(ReserveStockInput) ReserveStockResult
     }
     class output["ReserveStockResult"]
@@ -659,7 +780,7 @@ classDiagram
 
 </details>
 
-<details>
+<details id="releasestock">
 <summary>releaseStock</summary>
 
 ```mermaid
@@ -683,11 +804,11 @@ classDiagram
     class service["InventoryService"]
     class service {
         <<service>>
-        @listener#40;zdl#58; PaymentsProcessingZdl, event#58; PaymentDeclined#41;
-        @listener#40;zdl#58; PaymentsProcessingZdl, event#58; PaymentRetryExhausted#41;
-        @listener#40;zdl#58; PaymentsProcessingZdl, event#58; PaymentVoided#41;
-        @timer#40;api#58; SchedulerApi, channel#58; #34;reservation-expired-event-v1#34;#41;
-        @transition#40;from#58; #91;RESERVED, CONFIRMED#93;, to#58; RELEASED#41;
+        @listener#40;zdl: PaymentsProcessingZdl, event: PaymentDeclined#41;
+        @listener#40;zdl: PaymentsProcessingZdl, event: PaymentRetryExhausted#41;
+        @listener#40;zdl: PaymentsProcessingZdl, event: PaymentVoided#41;
+        @timer#40;api: SchedulerApi, channel: "reservation-expired-event-v1"#41;
+        @transition#40;from: #91;RESERVED, CONFIRMED#93;, to: RELEASED#41;
         releaseStock(ReleaseStockInput) StockReservation#91;#93;
     }
     class output["StockReservation"]
@@ -762,7 +883,7 @@ classDiagram
 
 </details>
 
-<details>
+<details id="confirmstockreservation">
 <summary>confirmStockReservation</summary>
 
 ```mermaid
@@ -780,7 +901,7 @@ classDiagram
     class service["InventoryService"]
     class service {
         <<service>>
-        @transition#40;from#58; RESERVED, to#58; CONFIRMED#41;
+        @transition#40;from: RESERVED, to: CONFIRMED#41;
         confirmStockReservation(id) StockReservation#91;#93;
     }
     class output["StockReservation"]
@@ -841,15 +962,50 @@ classDiagram
 
 </details>
 
-### InventoryBackofficeService
+</details>
+
+<details id="inventorybackofficeservice">
+<summary>InventoryBackofficeService</summary>
+
+```mermaid
+---
+config:
+  themeVariables:
+    titleColor: "#111111"
+---
+flowchart LR
+  classDef command fill:#a7c7f2,stroke:#3b6fb6,color:#111
+  classDef query fill:#fefce8,stroke:#ca8a04,color:#111
+  classDef event fill:#ffb76b,stroke:#d9822b,color:#111
+  subgraph agg_InventoryBackofficeService["service InventoryBackofficeService for InventoryPosition"]
+    direction LR
+    cmd_receiveStock["receiveStock"]
+    cmd_adjustStock["adjustStock"]
+    qry_createInventoryPosition["createInventoryPosition"]
+    evt_StockReceived["StockReceived"]
+    evt_StockAdjusted["StockAdjusted"]
+  end
+  style agg_InventoryBackofficeService fill:#fbd3ee,stroke:#c2569b,color:#111
+  class cmd_receiveStock command
+  class cmd_adjustStock command
+  class qry_createInventoryPosition query
+  class evt_StockReceived event
+  class evt_StockAdjusted event
+  cmd_receiveStock --> evt_StockReceived
+  cmd_adjustStock --> evt_StockAdjusted
+```
+
+Queries: `createInventoryPosition`.
+
+**Commands**
 
 | Command | Input | Returns | Events | Triggered by | Description |
 | --- | --- | --- | --- | --- | --- |
-| createInventoryPosition | [CreateInventoryPositionInput](#createinventorypositioninput) | [InventoryPosition](#inventoryposition-1) |  | `POST /inventory/positions` |  |
-| receiveStock | [ReceiveStockInput](#receivestockinput) | [InventoryPosition](#inventoryposition-1) | [StockReceived](#stockreceived) | `POST /inventory/{sku}/stock-intakes` |  |
-| adjustStock | [AdjustStockInput](#adjuststockinput) | [InventoryPosition](#inventoryposition-1) | [StockAdjusted](#stockadjusted) | `POST /inventory/{sku}/adjustments` |  |
+| createInventoryPosition | [CreateInventoryPositionInput](#createinventorypositioninput-1) | [InventoryPosition](#inventoryposition-1) |  | `POST /inventory/positions` |  |
+| receiveStock | [ReceiveStockInput](#receivestockinput-1) | [InventoryPosition](#inventoryposition-1) | [StockReceived](#stockreceived-1) | `POST /inventory/{sku}/stock-intakes` |  |
+| adjustStock | [AdjustStockInput](#adjuststockinput-1) | [InventoryPosition](#inventoryposition-1) | [StockAdjusted](#stockadjusted-1) | `POST /inventory/{sku}/adjustments` |  |
 
-<details>
+<details id="createinventoryposition">
 <summary>createInventoryPosition</summary>
 
 ```mermaid
@@ -873,7 +1029,7 @@ classDiagram
     class service["InventoryBackofficeService"]
     class service {
         <<service>>
-        @post#40;#34;/positions#34;#41;
+        @post#40;"/positions"#41;
         createInventoryPosition(CreateInventoryPositionInput) InventoryPosition
     }
     class output["InventoryPosition"]
@@ -893,7 +1049,7 @@ classDiagram
 
 </details>
 
-<details>
+<details id="receivestock">
 <summary>receiveStock</summary>
 
 ```mermaid
@@ -919,7 +1075,7 @@ classDiagram
     class service["InventoryBackofficeService"]
     class service {
         <<service>>
-        @post#40;#34;/#123;sku#125;/stock-intakes#34;#41;
+        @post#40;"/#123;sku#125;/stock-intakes"#41;
         receiveStock(ReceiveStockInput) InventoryPosition
     }
     class output["InventoryPosition"]
@@ -953,7 +1109,7 @@ classDiagram
 
 </details>
 
-<details>
+<details id="adjuststock">
 <summary>adjustStock</summary>
 
 ```mermaid
@@ -979,7 +1135,7 @@ classDiagram
     class service["InventoryBackofficeService"]
     class service {
         <<service>>
-        @post#40;#34;/#123;sku#125;/adjustments#34;#41;
+        @post#40;"/#123;sku#125;/adjustments"#41;
         adjustStock(AdjustStockInput) InventoryPosition
     }
     class output["InventoryPosition"]
@@ -1035,6 +1191,8 @@ classDiagram
 
 </details>
 
+</details>
+
 ## Consumes
 
 Events from other modules or systems that this module reacts to, and the method that handles each one.
@@ -1068,7 +1226,8 @@ Every named type of this module, by kind.
 
 ### Aggregates
 
-#### StockReservation
+<details id="stockreservation-1">
+<summary>StockReservation</summary>
 
 Aggregate root
 
@@ -1085,7 +1244,10 @@ Aggregate root
 | releasedAt | Instant |  |
 | releaseReason | [StockReleaseReason](#stockreleasereason) |  |
 
-#### InventoryPosition
+</details>
+
+<details id="inventoryposition-1">
+<summary>InventoryPosition</summary>
 
 Aggregate root
 
@@ -1096,9 +1258,12 @@ Aggregate root
 | reservedQuantity | Integer |  |
 | soldQuantity | Integer |  |
 
+</details>
+
 ### Enums
 
-#### ReservationStatus
+<details id="reservationstatus">
+<summary>ReservationStatus</summary>
 
 | Value | Description |
 | --- | --- |
@@ -1106,7 +1271,10 @@ Aggregate root
 | RELEASED |  |
 | CONFIRMED |  |
 
-#### StockReleaseReason
+</details>
+
+<details id="stockreleasereason">
+<summary>StockReleaseReason</summary>
 
 | Value | Description |
 | --- | --- |
@@ -1115,14 +1283,20 @@ Aggregate root
 | PAYMENT_VOIDED |  |
 | RESERVATION_EXPIRED |  |
 
-#### ReserveStockOutcome
+</details>
+
+<details id="reservestockoutcome">
+<summary>ReserveStockOutcome</summary>
 
 | Value | Description |
 | --- | --- |
 | RESERVED |  |
 | UNAVAILABLE |  |
 
-#### StockAdjustmentReason
+</details>
+
+<details id="stockadjustmentreason">
+<summary>StockAdjustmentReason</summary>
 
 | Value | Description |
 | --- | --- |
@@ -1132,23 +1306,32 @@ Aggregate root
 | MANUAL_CORRECTION |  |
 | RETURNED |  |
 
+</details>
+
 ### Inputs
 
-#### ReserveStockInput
+<details id="reservestockinput-1">
+<summary>ReserveStockInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
 | orderId | String |  |
 | items | [ReserveStockItemInput](#reservestockiteminput)[] |  |
 
-#### ReserveStockItemInput
+</details>
+
+<details id="reservestockiteminput">
+<summary>ReserveStockItemInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
 | sku | String |  |
 | quantity | Integer |  |
 
-#### ReleaseStockInput
+</details>
+
+<details id="releasestockinput-1">
+<summary>ReleaseStockInput</summary>
 
 Releases every reservation of the order.
 
@@ -1157,14 +1340,20 @@ Releases every reservation of the order.
 | orderId | String |  |
 | reason | [StockReleaseReason](#stockreleasereason) |  |
 
-#### CreateInventoryPositionInput
+</details>
+
+<details id="createinventorypositioninput-1">
+<summary>CreateInventoryPositionInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
 | sku | String |  |
 | initialQuantity | Integer |  |
 
-#### ReceiveStockInput
+</details>
+
+<details id="receivestockinput-1">
+<summary>ReceiveStockInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -1173,7 +1362,10 @@ Releases every reservation of the order.
 | reason | String |  |
 | reference | String |  |
 
-#### AdjustStockInput
+</details>
+
+<details id="adjuststockinput-1">
+<summary>AdjustStockInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -1182,19 +1374,25 @@ Releases every reservation of the order.
 | reason | [StockAdjustmentReason](#stockadjustmentreason) |  |
 | reference | String |  |
 
+</details>
+
 ### Outputs
 
-#### ReserveStockResult
+<details id="reservestockresult-1">
+<summary>ReserveStockResult</summary>
 
 Wrapper for the two ZFL responses of reserveStock (ZDL has no union return type). Exactly one of `reserved` / `unavailable` is set, according to `outcome`.
 
 | Field | Type | Description |
 | --- | --- | --- |
 | outcome | [ReserveStockOutcome](#reservestockoutcome) |  |
-| reserved | [StockReservedResult](#stockreservedresult) |  |
-| unavailable | [StockUnavailableResult](#stockunavailableresult) |  |
+| reserved | [StockReservedResult](#stockreservedresult-1) |  |
+| unavailable | [StockUnavailableResult](#stockunavailableresult-1) |  |
 
-#### StockReservedResult
+</details>
+
+<details id="stockreservedresult-1">
+<summary>StockReservedResult</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -1202,7 +1400,10 @@ Wrapper for the two ZFL responses of reserveStock (ZDL has no union return type)
 | expiresAt | Instant |  |
 | reservations | [StockReservedLine](#stockreservedline)[] |  |
 
-#### StockReservedLine
+</details>
+
+<details id="stockreservedline">
+<summary>StockReservedLine</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -1211,14 +1412,20 @@ Wrapper for the two ZFL responses of reserveStock (ZDL has no union return type)
 | quantity | Integer |  |
 | reservedAt | Instant |  |
 
-#### StockUnavailableResult
+</details>
+
+<details id="stockunavailableresult-1">
+<summary>StockUnavailableResult</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
 | orderId | String |  |
 | unavailableItems | [StockUnavailableLine](#stockunavailableline)[] |  |
 
-#### StockUnavailableLine
+</details>
+
+<details id="stockunavailableline">
+<summary>StockUnavailableLine</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -1226,9 +1433,12 @@ Wrapper for the two ZFL responses of reserveStock (ZDL has no union return type)
 | requestedQuantity | Integer |  |
 | availableQuantity | Integer |  |
 
+</details>
+
 ### Domain events
 
-#### StockReleased
+<details id="stockreleased-1">
+<summary>StockReleased</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -1237,7 +1447,10 @@ Wrapper for the two ZFL responses of reserveStock (ZDL has no union return type)
 | releasedAt | Instant |  |
 | items | [StockReleasedItem](#stockreleaseditem)[] |  |
 
-#### StockReleasedItem
+</details>
+
+<details id="stockreleaseditem">
+<summary>StockReleasedItem</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -1245,7 +1458,10 @@ Wrapper for the two ZFL responses of reserveStock (ZDL has no union return type)
 | sku | String |  |
 | quantity | Integer |  |
 
-#### StockReservationConfirmed
+</details>
+
+<details id="stockreservationconfirmed-1">
+<summary>StockReservationConfirmed</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -1253,7 +1469,10 @@ Wrapper for the two ZFL responses of reserveStock (ZDL has no union return type)
 | confirmedAt | Instant |  |
 | items | [StockReservationConfirmedItem](#stockreservationconfirmeditem)[] |  |
 
-#### StockReservationConfirmedItem
+</details>
+
+<details id="stockreservationconfirmeditem">
+<summary>StockReservationConfirmedItem</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -1261,7 +1480,10 @@ Wrapper for the two ZFL responses of reserveStock (ZDL has no union return type)
 | sku | String |  |
 | quantity | Integer |  |
 
-#### StockReceived
+</details>
+
+<details id="stockreceived-1">
+<summary>StockReceived</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -1274,7 +1496,10 @@ Wrapper for the two ZFL responses of reserveStock (ZDL has no union return type)
 | reference | String |  |
 | receivedAt | Instant |  |
 
-#### StockAdjusted
+</details>
+
+<details id="stockadjusted-1">
+<summary>StockAdjusted</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -1286,4 +1511,6 @@ Wrapper for the two ZFL responses of reserveStock (ZDL has no union return type)
 | reason | [StockAdjustmentReason](#stockadjustmentreason) |  |
 | reference | String |  |
 | adjustedAt | Instant |  |
+
+</details>
 

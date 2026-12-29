@@ -12,13 +12,12 @@ Back to the [architecture](architecture.md).
 ## Contents
 
 - [Architecture](#architecture)
-- [Services](#services)
-  - [OrdersCheckoutService](#orderscheckoutservice)
 - [Aggregates](#aggregates)
   - [Order](#order)
-  - [Inputs](#inputs)
+- [Inputs](#inputs)
 - [Domain events](#domain-events)
-- [Commands](#commands)
+- [Services](#services)
+  - [OrdersCheckoutService](#orderscheckoutservice)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
@@ -76,11 +75,249 @@ flowchart LR
 
 Box = module. Blue = command. Orange = event; a pipe outside the boxes is an external event (has a topic). Solid = emits. Dashed = consumed by. Thick = direct call.
 
+## Aggregates
+
+Each aggregate root with the entities and enums it owns, and how they relate.
+
+<details id="order">
+<summary>Order</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class Order {
+        <<aggregate>>
+        String orderId
+        OrderStatus status
+        String[] items
+        Instant createdAt
+        Instant confirmedAt
+        Instant cancelledAt
+    }
+    class OrderStatus {
+        <<enumeration>>
+        CREATED
+        CONFIRMED
+        CANCELLED
+    }
+    Order --> OrderStatus : status
+    style Order fill:#fbd3ee,stroke:#333333,color:#111111
+    style OrderStatus fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+**Lifecycle**
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> CREATED : startOrderCheckout
+    CREATED --> CONFIRMED : confirmOrder
+    CREATED --> CANCELLED : cancelOrder
+    CONFIRMED --> CANCELLED : cancelOrder
+    CANCELLED --> [*]
+```
+
+Field `status`, initial `CREATED`.
+
+</details>
+
+## Inputs
+
+Each input with the entities and enums it reaches.
+
+<details id="startordercheckoutinput">
+<summary>StartOrderCheckoutInput</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class StartOrderCheckoutInput {
+        <<input>>
+        String[] items
+    }
+    style StartOrderCheckoutInput fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="confirmorderinput">
+<summary>ConfirmOrderInput</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class ConfirmOrderInput {
+        <<input>>
+        String orderId
+    }
+    style ConfirmOrderInput fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="cancelorderinput">
+<summary>CancelOrderInput</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class CancelOrderInput {
+        <<input>>
+        String orderId
+    }
+    style CancelOrderInput fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+## Domain events
+
+The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
+
+<details id="ordercreated">
+<summary>OrderCreated</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class OrderCreated {
+        <<event>>
+        String orderId
+        Integer version
+    }
+    style OrderCreated fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="stockunavailable">
+<summary>StockUnavailable</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class StockUnavailable {
+        <<event>>
+        String productId
+        Integer requestedQuantity
+    }
+    style StockUnavailable fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="orderconfirmed">
+<summary>OrderConfirmed</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class OrderConfirmed {
+        <<event>>
+        String orderId
+        Integer version
+        Instant confirmedAt
+    }
+    style OrderConfirmed fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="ordercancelled">
+<summary>OrderCancelled</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class OrderCancelled {
+        <<event>>
+        String orderId
+        Integer version
+        Instant cancelledAt
+    }
+    style OrderCancelled fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
 ## Services
 
 Each service with its commands (blue), queries (pale yellow) and the events commands emit (orange), inside the aggregate it works on.
 
-### OrdersCheckoutService
+<details id="orderscheckoutservice">
+<summary>OrdersCheckoutService</summary>
 
 ```mermaid
 ---
@@ -116,210 +353,15 @@ flowchart LR
   cmd_cancelOrder --> evt_OrderCancelled
 ```
 
-## Aggregates
-
-Each aggregate root with the entities and enums it owns, and how they relate.
-
-### Order
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class Order {
-        <<aggregate>>
-        String orderId
-        OrderStatus status
-        String[] items
-        Instant createdAt
-        Instant confirmedAt
-        Instant cancelledAt
-    }
-    class OrderStatus {
-        <<enumeration>>
-        CREATED
-        CONFIRMED
-        CANCELLED
-    }
-    Order --> OrderStatus : status
-    style Order fill:#fbd3ee,stroke:#333333,color:#111111
-    style OrderStatus fill:#f2f2f2,stroke:#333333,color:#111111
-```
-
-#### Lifecycle
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-stateDiagram-v2
-    [*] --> CREATED : startOrderCheckout
-    CREATED --> CONFIRMED : confirmOrder
-    CREATED --> CANCELLED : cancelOrder
-    CONFIRMED --> CANCELLED : cancelOrder
-    CANCELLED --> [*]
-```
-
-Field `status`, initial `CREATED`.
-
-### Inputs
-
-Inputs and the entities and enums they reach.
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class StartOrderCheckoutInput {
-        <<input>>
-        String[] items
-    }
-    class ConfirmOrderInput {
-        <<input>>
-        String orderId
-    }
-    class CancelOrderInput {
-        <<input>>
-        String orderId
-    }
-    style StartOrderCheckoutInput fill:#ffffff,stroke:#333333,color:#111111
-    style ConfirmOrderInput fill:#ffffff,stroke:#333333,color:#111111
-    style CancelOrderInput fill:#ffffff,stroke:#333333,color:#111111
-```
-
-## Domain events
-
-The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
-
-<details>
-<summary>OrderCreated</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class OrderCreated {
-        <<event>>
-        String orderId
-        Integer version
-    }
-    style OrderCreated fill:#ffe0bf,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details>
-<summary>StockUnavailable</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class StockUnavailable {
-        <<event>>
-        String productId
-        Integer requestedQuantity
-    }
-    style StockUnavailable fill:#ffe0bf,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details>
-<summary>OrderConfirmed</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class OrderConfirmed {
-        <<event>>
-        String orderId
-        Integer version
-        Instant confirmedAt
-    }
-    style OrderConfirmed fill:#ffe0bf,stroke:#333333,color:#111111
-```
-
-</details>
-
-<details>
-<summary>OrderCancelled</summary>
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
-classDiagram
-    class OrderCancelled {
-        <<event>>
-        String orderId
-        Integer version
-        Instant cancelledAt
-    }
-    style OrderCancelled fill:#ffe0bf,stroke:#333333,color:#111111
-```
-
-</details>
-
-## Commands
-
-The methods of the module's services, the events each one emits and what triggers it.
+**Commands**
 
 | Command | Input | Returns | Events | Triggered by | Description |
 | --- | --- | --- | --- | --- | --- |
-| startOrderCheckout | [StartOrderCheckoutInput](#startordercheckoutinput) | [Order](#order-1) | [OrderCreated](#ordercreated) \| [StockUnavailable](#stockunavailable) | `POST /orders` |  |
-| confirmOrder | [ConfirmOrderInput](#confirmorderinput) | [Order](#order-1) | [OrderConfirmed](#orderconfirmed) | asyncapi `payment-authorized-event-v1` (PaymentsProcessingApi) |  |
-| cancelOrder | [CancelOrderInput](#cancelorderinput) | [Order](#order-1) | [OrderCancelled](#ordercancelled) | asyncapi `stock-released-event-v1` (CatalogInventoryApi) |  |
+| startOrderCheckout | [StartOrderCheckoutInput](#startordercheckoutinput-1) | [Order](#order-1) | [OrderCreated](#ordercreated-1) \| [StockUnavailable](#stockunavailable-1) | `POST /orders` |  |
+| confirmOrder | [ConfirmOrderInput](#confirmorderinput-1) | [Order](#order-1) | [OrderConfirmed](#orderconfirmed-1) | asyncapi `payment-authorized-event-v1` (PaymentsProcessingApi) |  |
+| cancelOrder | [CancelOrderInput](#cancelorderinput-1) | [Order](#order-1) | [OrderCancelled](#ordercancelled-1) | asyncapi `stock-released-event-v1` (CatalogInventoryApi) |  |
 
-<details>
+<details id="startordercheckout">
 <summary>startOrderCheckout</summary>
 
 ```mermaid
@@ -343,7 +385,7 @@ classDiagram
     class service {
         <<service>>
         @post
-        @transition#40;to#58; CREATED#41;
+        @transition#40;to: CREATED#41;
         startOrderCheckout(StartOrderCheckoutInput) Order
     }
     class called_0["InventoryService"]
@@ -397,7 +439,7 @@ classDiagram
 
 </details>
 
-<details>
+<details id="confirmorder">
 <summary>confirmOrder</summary>
 
 ```mermaid
@@ -420,8 +462,8 @@ classDiagram
     class service["OrdersCheckoutService"]
     class service {
         <<service>>
-        @asyncapi#40;api#58; PaymentsProcessingApi, channel#58; #34;payment-authorized-event-v1#34;#41;
-        @transition#40;from#58; CREATED, to#58; CONFIRMED#41;
+        @asyncapi#40;api: PaymentsProcessingApi, channel: "payment-authorized-event-v1"#41;
+        @transition#40;from: CREATED, to: CONFIRMED#41;
         confirmOrder(ConfirmOrderInput) Order
     }
     class called_0["InventoryService"]
@@ -468,7 +510,7 @@ classDiagram
 
 </details>
 
-<details>
+<details id="cancelorder">
 <summary>cancelOrder</summary>
 
 ```mermaid
@@ -491,8 +533,8 @@ classDiagram
     class service["OrdersCheckoutService"]
     class service {
         <<service>>
-        @asyncapi#40;api#58; CatalogInventoryApi, channel#58; #34;stock-released-event-v1#34;#41;
-        @transition#40;from#58; #91;CREATED, CONFIRMED#93;, to#58; CANCELLED#41;
+        @asyncapi#40;api: CatalogInventoryApi, channel: "stock-released-event-v1"#41;
+        @transition#40;from: #91;CREATED, CONFIRMED#93;, to: CANCELLED#41;
         cancelOrder(CancelOrderInput) Order
     }
     class output["Order"]
@@ -532,6 +574,8 @@ classDiagram
 
 </details>
 
+</details>
+
 ## Consumes
 
 Events from other modules or systems that this module reacts to, and the method that handles each one.
@@ -556,7 +600,8 @@ Every named type of this module, by kind.
 
 ### Aggregates
 
-#### Order
+<details id="order-1">
+<summary>Order</summary>
 
 Aggregate root
 
@@ -569,9 +614,12 @@ Aggregate root
 | confirmedAt | Instant |  |
 | cancelledAt | Instant |  |
 
+</details>
+
 ### Enums
 
-#### OrderStatus
+<details id="orderstatus">
+<summary>OrderStatus</summary>
 
 | Value | Description |
 | --- | --- |
@@ -579,29 +627,41 @@ Aggregate root
 | CONFIRMED |  |
 | CANCELLED |  |
 
+</details>
+
 ### Inputs
 
-#### StartOrderCheckoutInput
+<details id="startordercheckoutinput-1">
+<summary>StartOrderCheckoutInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
 | items | String[] |  |
 
-#### ConfirmOrderInput
+</details>
+
+<details id="confirmorderinput-1">
+<summary>ConfirmOrderInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
 | orderId | String |  |
 
-#### CancelOrderInput
+</details>
+
+<details id="cancelorderinput-1">
+<summary>CancelOrderInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
 | orderId | String |  |
+
+</details>
 
 ### Domain events
 
-#### OrderCreated
+<details id="ordercreated-1">
+<summary>OrderCreated</summary>
 
 Channel: `order-created-event-v1`. Topic: `orders-checkout.order-created.event.avro.v1`.
 
@@ -610,7 +670,10 @@ Channel: `order-created-event-v1`. Topic: `orders-checkout.order-created.event.a
 | orderId | String |  |
 | version | Integer |  |
 
-#### StockUnavailable
+</details>
+
+<details id="stockunavailable-1">
+<summary>StockUnavailable</summary>
 
 Channel: `stock-unavailable-event-v1`. Topic: `orders-checkout.stock-unavailable.event.avro.v1`.
 
@@ -619,7 +682,10 @@ Channel: `stock-unavailable-event-v1`. Topic: `orders-checkout.stock-unavailable
 | productId | String |  |
 | requestedQuantity | Integer |  |
 
-#### OrderConfirmed
+</details>
+
+<details id="orderconfirmed-1">
+<summary>OrderConfirmed</summary>
 
 Channel: `order-confirmed-event-v1`. Topic: `orders-checkout.order-confirmed.event.avro.v1`.
 
@@ -629,7 +695,10 @@ Channel: `order-confirmed-event-v1`. Topic: `orders-checkout.order-confirmed.eve
 | version | Integer |  |
 | confirmedAt | Instant |  |
 
-#### OrderCancelled
+</details>
+
+<details id="ordercancelled-1">
+<summary>OrderCancelled</summary>
 
 Channel: `order-cancelled-event-v1`. Topic: `orders-checkout.order-cancelled.event.avro.v1`.
 
@@ -638,4 +707,6 @@ Channel: `order-cancelled-event-v1`. Topic: `orders-checkout.order-cancelled.eve
 | orderId | String |  |
 | version | Integer |  |
 | cancelledAt | Instant |  |
+
+</details>
 

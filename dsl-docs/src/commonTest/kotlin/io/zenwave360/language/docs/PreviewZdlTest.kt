@@ -37,9 +37,12 @@ class PreviewZdlTest {
         val page = preview(ordersCheckout)
 
         assertTrue(page.startsWith("# Arcadia Editions - Orders Checkout\n"), page.take(80))
-        for (heading in listOf("## Contents", "## Services", "## Aggregates", "## Domain events", "## Commands", "## Glossary")) {
+        for (heading in listOf("## Contents", "## Aggregates", "## Inputs", "## Domain events", "## Services", "## Glossary").also { headings ->
+            assertEquals(headings, page.lines().filter { it in headings }, "the order of the sections")
+        }) {
             assertTrue(page.contains("\n$heading\n"), heading)
         }
+        assertFalse(page.contains("## Commands"))
         assertTrue(page.contains("\nclassDiagram\n"))
         assertFalse(page.contains("## Architecture"))
         assertTrue(page.contains("```mermaid\n"))
@@ -83,8 +86,8 @@ class PreviewZdlTest {
         assertTrue(page.contains("[./orders.yml](./orders.yml)"), page)
         assertTrue(page.contains("[https\\://example.test/events.yml](https://example.test/events.yml)"), page)
         assertTrue(page.contains("## Rules"), page)
-        assertTrue(page.contains("### audit"), page)
-        assertTrue(page.contains("### orderNumberUnique"), page)
+        assertTrue(page.contains("<summary>audit</summary>"), page)
+        assertTrue(page.contains("<summary>orderNumberUnique</summary>"), page)
         assertTrue(page.contains("Aggregate: Order"), page)
         assertFalse(page.contains("Aggregate: Customer"), page)
 
@@ -109,8 +112,8 @@ class PreviewZdlTest {
             """.trimIndent(),
         )
 
-        assertTrue(page.indexOf("### alpha") < page.indexOf("### beta"), page)
-        assertTrue(page.indexOf("### first") < page.indexOf("### second"), page)
+        assertTrue(page.indexOf("<summary>alpha</summary>") < page.indexOf("<summary>beta</summary>"), page)
+        assertTrue(page.indexOf("<summary>first</summary>") < page.indexOf("<summary>second</summary>"), page)
     }
 
     @Test
@@ -130,9 +133,9 @@ class PreviewZdlTest {
             """.trimIndent(),
         )
 
-        assertTrue(page.contains("### Inputs\n\nInputs and the entities and enums they reach."), page)
-        assertTrue(page.contains("### Outputs\n\nOutputs and the entities and enums they reach."), page)
-        assertTrue(page.contains("### Unused entities and enums\n\nEntities and enums that no aggregate, input, output, event or service method reaches."), page)
+        assertTrue(page.contains("## Inputs\n\nEach input with the entities and enums it reaches.\n\n<details id=\"createorder\">\n<summary>CreateOrder</summary>\n\n```mermaid\n"), page)
+        assertTrue(page.contains("## Outputs\n\nEach output with the entities and enums it reaches.\n\n<details id=\"orderview\">\n<summary>OrderView</summary>\n\n```mermaid\n"), page)
+        assertTrue(page.contains("<summary>Unused entities and enums</summary>\n\nEntities and enums that no aggregate, input, output, event or service method reaches."), page)
         assertTrue(page.contains("class Unused"), page)
         assertFalse(page.contains("### Other entities"), page)
     }
@@ -158,11 +161,40 @@ class PreviewZdlTest {
     fun everySameFileLinkHasItsHeading() {
         val page = preview(ordersCheckout)
         val headings = Regex("^#{1,6} (.+)$", RegexOption.MULTILINE).findAll(page).map { it.groupValues[1] }.toList()
-        val anchors = io.zenwave360.language.docs.internal.Anchors.slugs(headings).toSet()
+        val blocks = Regex("^<details id=\"([^\"]+)\">$", RegexOption.MULTILINE).findAll(page).map { it.groupValues[1] }.toList()
+        val anchors = (io.zenwave360.language.docs.internal.Anchors.slugs(headings) + blocks).also { assertEquals(it.distinct(), it) }.toSet()
 
         for (anchor in Regex("\\]\\(#([^)]*)\\)").findAll(page).map { it.groupValues[1] }) {
             assertTrue(anchor in anchors, "no heading for #$anchor")
         }
+    }
+
+    /** spec:dsl-kotlin/zdl-diagrams#zd-r3 */
+    @Test
+    fun aServiceHasItsDescriptionItsDiagramAndItsCommandsInOneFoldedBlock() {
+        val page = preview(
+            """
+            @aggregate entity Order { id UUID }
+            /** Takes orders. */
+            service Orders for (Order) { place(id) Order }
+            service Returns for (Order) { open(id) Order }
+            """.trimIndent(),
+        )
+
+        val orders = page.substringAfter("<details id=\"orders\">\n<summary>Orders</summary>\n\nTakes orders.\n\n```mermaid\n").substringBefore("<summary>Returns</summary>")
+        assertTrue(orders.indexOf("**Commands**\n\n| Command |") in 0 until orders.indexOf("<details id=\"place\">\n<summary>place</summary>\n\n```mermaid\n"), page)
+        assertFalse(orders.contains("| open |"), page)
+        assertTrue(page.contains("- [Services](#services)\n  - [Orders](#orders)\n  - [Returns](#returns)\n"), page)
+        assertEquals(page.lines().count { it.startsWith("<details") }, page.lines().count { it == "</details>" })
+    }
+
+    @Test
+    fun aFoldedBlockDoesNotTakeTheAnchorOfAHeading() {
+        val page = preview("@aggregate entity Glossary { id UUID }")
+
+        assertTrue(page.contains("[Glossary](#glossary)\n"), page)
+        assertTrue(page.contains("  - [Glossary](#glossary-1)\n"), page)
+        assertTrue(page.contains("<details id=\"glossary-1\">\n<summary>Glossary</summary>"), page)
     }
 
     @Test
@@ -235,7 +267,7 @@ class PreviewZdlTest {
         }
         assertTrue(preview("").contains("no services, entities or events"))
         assertTrue(preview("config { title \"Only config\" }").startsWith("# Only config\n"))
-        assertTrue(preview("enum Kind { A, B }").contains("#### Kind"))
+        assertTrue(preview("enum Kind { A, B }").contains("<summary>Kind</summary>"))
     }
 
     @Test

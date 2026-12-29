@@ -52,6 +52,24 @@ class PreviewHardeningTest {
         return result
     }
 
+    /** A place a link can lead to: a heading, by the client's numbering, or a folded block (level 0) by its own id. In page order. */
+    private data class Target(val level: Int, val text: String, val anchor: String)
+
+    private fun targets(page: String): List<Target> {
+        val slugs = clientSlugs(headings(page).map { it.second }).iterator()
+        var fenced = false
+        val lines = page.lines()
+        val result = mutableListOf<Target>()
+        lines.forEachIndexed { index, line ->
+            if (line.startsWith("```")) fenced = !fenced
+            if (fenced) return@forEachIndexed
+            Regex("^(#{1,6}) (.+)$").find(line)?.let { result += Target(it.groupValues[1].length, it.groupValues[2], slugs.next()) }
+            Regex("^<details id=\"([^\"]*)\">$").find(line)?.let { result += Target(0, lines[index + 1].removeSurrounding("<summary>", "</summary>"), it.groupValues[1]) }
+        }
+        assertEquals(result.map { it.anchor }.distinct(), result.map { it.anchor }, "two places with one anchor")
+        return result
+    }
+
     private fun assertContentsLinksNumbered(page: String, section: String) {
         val all = headings(page)
         val slugs = clientSlugs(all.map { it.second })
@@ -61,7 +79,7 @@ class PreviewHardeningTest {
         assertEquals(slugs[index], link, "the contents link of $section")
         assertTrue(slugs[index].endsWith("-1"), "the title takes the plain slug: ${slugs[index]}")
         // Every link on the page lands on the heading it was written for.
-        for (anchor in Regex("\\]\\(#([^)]*)\\)").findAll(page).map { it.groupValues[1] }) assertTrue(anchor in slugs, "no heading for #$anchor")
+        for (anchor in Regex("\\]\\(#([^)]*)\\)").findAll(page).map { it.groupValues[1] }) assertTrue(targets(page).any { it.anchor == anchor }, "no heading for #$anchor")
     }
 
     @Test
@@ -229,7 +247,7 @@ class PreviewHardeningTest {
 
     @Test
     fun theZdlTitleEqualToASectionNameDoesNotTakeItsAnchor() {
-        for (name in listOf("Aggregates", "Commands")) {
+        for (name in listOf("Aggregates", "Services")) {
             val page = zdl(
                 """
                 config { title "$name" }
@@ -243,15 +261,14 @@ class PreviewHardeningTest {
         }
     }
 
-    /** Level and text of the heading a Commands row's input link lands on, and of the section it is under, by the client's numbering. */
+    /** Level and text of the place a command row's input link lands on, and of the section it is under, by the client's numbering. */
     private fun commandInputTarget(page: String): Triple<Int, String, String> {
-        val all = headings(page)
-        val slugs = clientSlugs(all.map { it.second })
+        val all = targets(page)
         val anchor = Regex("\\| run \\| \\[[^\\]]*\\]\\(#([^)]*)\\)").find(page)?.groupValues?.get(1)
-        val index = slugs.indexOf(anchor)
+        val index = all.indexOfFirst { it.anchor == anchor }
         assertTrue(index >= 0, "no heading for #$anchor in $page")
-        val section = all.take(index + 1).last { it.first == 2 }.second
-        return Triple(all[index].first, all[index].second, section)
+        val section = all.take(index + 1).last { it.level == 2 }.text
+        return Triple(all[index].level, all[index].text, section)
     }
 
     @Test
@@ -266,7 +283,7 @@ class PreviewHardeningTest {
             """.trimIndent(),
         )
 
-        assertEquals(Triple(4, "Contents", "Glossary"), commandInputTarget(page), page)
+        assertEquals(Triple(0, "Contents", "Glossary"), commandInputTarget(page), page)
     }
 
     @Test

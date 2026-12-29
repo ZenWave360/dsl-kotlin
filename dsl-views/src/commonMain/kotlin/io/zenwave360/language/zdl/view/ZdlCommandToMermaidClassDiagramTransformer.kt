@@ -173,7 +173,7 @@ class ZdlCommandToMermaidClassDiagramTransformer(private val clients: (String) -
 
         /** What Mermaid would interpret, as character codes: with a plain `(` the line would also be a method. Markup is left out. */
         private fun encoded(text: String): String = text.replace(Regex("[\\r\\n]+"), " ").filter { it !in "<>`" }
-            .replace(Regex("[^\\p{L}\\p{N}\\s_.,/@=…-]")) { "#${it.value[0].code};" }
+            .replace(Regex("[(){}\\[\\]#;%&~*$\\\\]")) { "#${it.value[0].code};" }
 
         /** `CatalogInventoryZdl` -> `catalog-inventory`. */
         fun moduleOf(client: String): String = client.removeSuffix("Zdl").replace(Regex("(?<=[a-z0-9])(?=[A-Z])"), "-").lowercase()

@@ -278,7 +278,7 @@ internal object ArchitecturePage {
 
 /**
  * `modules/<slug>.md`: one module (several ZDL files) or `domain.md` (one ZDL file). Sections in this
- * order: Contents, Architecture, Services, Aggregates, Domain events, Commands, Consumes, Consumed by, Calls, Called by, Glossary (which ends with the domain events).
+ * order: Contents, Architecture, Aggregates, Inputs, Outputs, Rules, Domain events, Services, Consumes, Consumed by, Calls, Called by, Glossary (which ends with the domain events).
  */
 internal object ModulePage {
 
@@ -316,11 +316,7 @@ internal object ModulePage {
         )
         append(anchors.toc())
         if (module != null) append(content.architecture(context.architecture, module.id))
-        append(content.services())
-        append(content.aggregates())
-        append(content.rules())
-        append(content.domainEvents())
-        append(content.commands())
+        append(content.elements())
         if (module != null) {
             append(consumes(context, module))
             append(consumedBy(context, module))

@@ -9,6 +9,9 @@ package io.zenwave360.language.docs.internal
  * and [link] returns only the label. [resolve] then gives the registry the second pass links with,
  * so a link can point to a heading that comes later on the page, and a name that appears as two
  * headings still gets the right anchor.
+ *
+ * A [folded] block is not a heading, so a viewer does not number it: it carries its anchor as its own id, one that no heading
+ * of the page has. In a [section] there are only headings.
  */
 internal class Anchors private constructor(
     private val resolved: Map<String, String>?,
@@ -19,9 +22,12 @@ internal class Anchors private constructor(
 
     constructor() : this(null)
 
-    private class TocEntry(val level: Int, val key: String?, val text: String, val anchor: String)
+    private class TocEntry(val level: Int, val key: String?, val text: String, val anchor: String, val folded: Boolean)
 
-    private class Registered(val level: Int, val key: String?, val text: String)
+    /** The anchors of the folded blocks, in page order. */
+    private val foldedAnchors: List<String> = entries.filter { it.folded }.map { it.anchor }
+
+    private class Registered(val level: Int, val key: String?, val text: String, val folded: Boolean = false)
 
     private val headings = mutableListOf<Registered>()
 
@@ -33,6 +39,17 @@ internal class Anchors private constructor(
         val shown = level + levels
         headings += Registered(shown, key?.let { scopes.first() + it }, text)
         return "#".repeat(shown) + " " + text + "\n\n"
+    }
+
+    /**
+     * A closed `<details>` with [name] as its summary, [title] (the name as Markdown) as its text in the contents, and [body] inside. It counts as a heading of [level]: [link] and [toc] lead to
+     * it. The summary is plain text on one line, and the lines are the only HTML the preview takes (MP-R21).
+     */
+    fun folded(level: Int, name: String, title: String, key: String? = null, body: () -> String): String {
+        val anchor = foldedAnchors.getOrNull(headings.count { it.folded })?.ifEmpty { null }
+        headings += Registered(level + levels, key?.let { scopes.first() + it }, title, folded = true)
+        val summary = Markdown.inline(name).replace(Regex("[<>&]"), "").ifBlank { "-" }
+        return "<details${anchor?.let { " id=\"$it\"" }.orEmpty()}>\n<summary>$summary</summary>\n\n${body().trimEnd()}\n\n</details>\n\n"
     }
 
     /** True when a heading was registered under [key] (only known in the second pass). */
@@ -60,10 +77,14 @@ internal class Anchors private constructor(
 
     /** The registry for the second pass. A key registered twice points to the first heading. */
     fun resolve(): Anchors {
-        val anchors = slugs(headings.map { it.text })
+        val numbered = slugs(headings.filter { !it.folded }.map { it.text })
+        val free = slugs(headings.filter { it.folded }.map { it.text }, numbered)
+        var heading = 0
+        var block = 0
+        val anchors = headings.map { if (it.folded) free[block++] else numbered[heading++] }
         val map = linkedMapOf<String, String>()
         headings.forEachIndexed { i, h -> if (h.key != null && h.key !in map) map[h.key] = anchors[i] }
-        val entries = headings.mapIndexed { i, h -> TocEntry(h.level, h.key, h.text, anchors[i]) }
+        val entries = headings.mapIndexed { i, h -> TocEntry(h.level, h.key, h.text, anchors[i], h.folded) }
         return Anchors(map, entries)
     }
 
@@ -83,9 +104,9 @@ internal class Anchors private constructor(
     companion object {
         private const val CONTENTS_KEY = "toc:contents"
 
-        /** The anchor of each heading, in order. */
-        fun slugs(headings: List<String>): List<String> {
-            val used = mutableSetOf<String>()
+        /** The anchor of each heading, in order, none of them in [taken]. */
+        fun slugs(headings: List<String>, taken: Collection<String> = emptyList()): List<String> {
+            val used = taken.toMutableSet()
             val counts = mutableMapOf<String, Int>()
             return headings.map { text ->
                 val base = Markdown.anchor(text)

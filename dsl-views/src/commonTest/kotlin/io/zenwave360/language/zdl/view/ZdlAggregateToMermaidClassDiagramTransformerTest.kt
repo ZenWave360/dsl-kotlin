@@ -237,4 +237,25 @@ class ZdlAggregateToMermaidClassDiagramTransformerTest {
         assertFalse(unused.contains("EventDetail"), unused)
         assertFalse(unused.contains("ServiceDetail"), unused)
     }
+
+    /** spec:dsl-kotlin/zdl-diagrams#zd-r3 */
+    @Test
+    fun oneInputHasItsNestedTypesAndWhatItReachesAndNothingOfTheOthers() {
+        val domain = ZdlDomain(
+            ZdlParser().parseModel(
+                """
+                input PlaceInput { channel Channel guest GuestInput { name String } lines LineInput[] }
+                input LineInput { size Size }
+                input Other { text String }
+                enum Channel { ONLINE }
+                enum Size { S }
+                """.trimIndent(),
+            ),
+        )
+        val diagram = ZdlAggregateToMermaidClassDiagramTransformer().transform(domain, "PlaceInput")!!
+
+        assertEquals(listOf("PlaceInput", "GuestInput", "LineInput", "Channel", "Size"), Regex("class (\\w+) \\{").findAll(diagram).map { it.groupValues[1] }.toList())
+        for (link in listOf("PlaceInput --> Channel : channel", "PlaceInput *-- GuestInput : guest", "PlaceInput --> \"*\" LineInput : lines", "LineInput --> Size : size")) assertTrue(link in diagram, diagram)
+        assertEquals(null, ZdlAggregateToMermaidClassDiagramTransformer().transform(domain, "Channel"))
+    }
 }

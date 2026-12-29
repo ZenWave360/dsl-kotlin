@@ -34,6 +34,16 @@ class ZdlAggregateToMermaidClassDiagramTransformer {
         return AggregateClassDiagrams(diagrams, inputs, outputs, unused)
     }
 
+    /** The diagram of one input or output, with the types nested in it and the entities and enums it reaches. Null when [type] is neither. */
+    fun transform(domain: ZdlDomain, type: String): String? {
+        val kinds = setOf(ZdlTypeKind.INPUT, ZdlTypeKind.OUTPUT)
+        if (domain.kindOf(type) !in kinds) return null
+        val roots = linkedSetOf(type)
+        val pending = ArrayDeque(roots)
+        while (pending.isNotEmpty()) domain.fieldsOf(pending.removeFirst()).forEach { if (domain.kindOf(it.type) in kinds && roots.add(it.type)) pending += it.type }
+        return render(domain, roots + domain.reachableEntityAndEnumsFrom(roots), emptySet(), null)
+    }
+
     /** A class diagram of the inputs, outputs, or unused entities and enums of [model], or null when empty. */
     fun unusedTypes(model: ZdlModel): String? = unusedTypes(ZdlDomain(model))
 
@@ -54,7 +64,7 @@ class ZdlAggregateToMermaidClassDiagramTransformer {
      * [full] are drawn with their members; [stubCandidates] (aggregate roots) are drawn empty when
      * an arrow reaches them. [root] gets the `<<aggregate>>` stereotype.
      */
-    private fun render(domain: ZdlDomain, full: List<String>, stubCandidates: Set<String>, root: String?): String {
+    private fun render(domain: ZdlDomain, full: Collection<String>, stubCandidates: Set<String>, root: String?): String {
         val fullSet = full.toSet()
         val links = LinkedHashSet<String>()
         val stubs = linkedSetOf<String>()
@@ -66,7 +76,7 @@ class ZdlAggregateToMermaidClassDiagramTransformer {
             for (field in domain.fieldsOf(name)) {
                 val target = field.type
                 val kind = domain.kindOf(target)
-                if (target == name || (kind != ZdlTypeKind.ENTITY && kind != ZdlTypeKind.ENUM) || !reaches(target)) continue
+                if (target == name || kind == null || kind == ZdlTypeKind.EVENT || !reaches(target)) continue
                 if (target !in fullSet) stubs += target
                 val arrow = if (domain.types.getValue(target).embedded) "*--" else "-->"
                 val cardinality = if (field.isArray) "\"*\" " else ""
@@ -101,10 +111,10 @@ class ZdlAggregateToMermaidClassDiagramTransformer {
                 val type = domain.types.getValue(name)
                 val stereotype = when {
                     type.kind == ZdlTypeKind.ENUM -> "enumeration"
+                    type.embedded -> "embedded"
                     type.kind == ZdlTypeKind.INPUT -> "input"
                     type.kind == ZdlTypeKind.OUTPUT -> "output"
                     name == root -> "aggregate"
-                    type.embedded -> "embedded"
                     else -> "entity"
                 }
                 append(classBlock(name, stereotype, members))

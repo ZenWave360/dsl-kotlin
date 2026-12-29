@@ -21,7 +21,7 @@ On Maven Central only the `-jvm` artifacts are published. The Kotlin Multiplatfo
 - Public lookup of services, methods, inputs, events and listeners (`ZdlLookup`).
 - **Changed:** the diagram of a command or query has its input, the commands it calls in order, what it returns, its errors and its events, with their fields, enums and entities, and the annotations of the command.
 - One diagram per event (`ZdlEventToMermaidClassDiagramTransformer.transformEach`).
-- ZDL Docs: a folded diagram for each command and each event.
+- **Changed:** ZDL Docs is a page of folded blocks: aggregates, inputs, outputs, rules, events, services and the terms of the glossary. The commands, with a diagram each, are inside their service; there is no *Commands* section any more.
 
 ### Experimental: event models (`dsl-eventmodeling`)
 
