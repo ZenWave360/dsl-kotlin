@@ -9,12 +9,15 @@ import io.zenwave360.language.zfl.semantic.Severity
  *
  * The ids: `Citizen.MyBookings` a screen, `Citizen.?Module.Service.query` one without name, `Citizen.#Module.Service.query` the detail
  * of a list; `<screen>/<Module.Service.command>` an action; `Module.Service.query` a view; `Module.Service` one of [unused]. Without its service, what is in no ZDL. An
- * event model that names no actor gives a screen without it, `MyBookings`.
+ * event model that names no actor gives a screen without it, `MyBookings`. `Module.Service.command` a command and `Module.Event` an event.
  */
 data class NavigationGraph(
     val screens: List<NavigationScreen>,
     val actions: List<NavigationAction>,
     val views: List<NavigationView>,
+    val commands: List<NavigationCommand>,
+    val events: List<NavigationEvent>,
+    val flows: List<NavigationFlow>,
     val edges: List<NavigationEdge>,
     val unused: List<NavigationUnused>,
     val findings: List<NavigationFinding>,
@@ -55,12 +58,13 @@ data class NavigationScreen(
 )
 
 /**
- * A command on a screen (spec:flows/navigation-map#nav-r3). [isInZdl] is false when it is in no ZDL, and then nobody knows its errors,
+ * A command on a screen (spec:flows/navigation-map#nav-r3), the one of [NavigationGraph.commands] with the id [command]. [isInZdl] is false when it is in no ZDL, and then nobody knows its errors,
  * and its input is what the event model writes, as [fieldsFrom] says: null when nothing does. [aggregate] is the one it changes, null when no ZDL says it. [states] are the ones where it can be used, none when it is in any. [zdl] is where the ZDL has it.
  */
 data class NavigationAction(
     val id: String,
     val screen: String,
+    val command: String,
     val module: String?,
     val service: String?,
     val aggregate: String?,
@@ -139,7 +143,7 @@ enum class NavigationViewKind { LIST, DETAIL }
 /**
  * A query, or the response of a command: the type [name] that it returns. It is a list when it returns an array, [type] is what it returns, [output] its fields and [input] what it asks for. In no ZDL
  * it has no [type] or [input], its [output] is what the event model writes, as [fieldsFrom] says, and it is a list by its name; without
- * any of those its [kind] is null (spec:flows/navigation-map#nav-r16).
+ * any of those its [kind] is null (spec:flows/navigation-map#nav-r16). [diagram] is that of the query, in Mermaid; a response has none.
  */
 data class NavigationView(
     val id: String,
@@ -155,7 +159,82 @@ data class NavigationView(
     val output: List<NavigationField>,
     val sources: List<NavigationPlace>,
     val zdl: NavigationPlace?,
+    val diagram: String?,
 )
+
+/**
+ * A command of the event models, whoever asks for it: a person, in the [actions] with those ids, or nobody, and then there are none
+ * (spec:flows/navigation-map#nav-r20). [input] are its fields, taken as [fieldsFrom] says. [diagram] is the one of spec:dsl-kotlin/zdl-diagrams#zd-r1 in Mermaid, null when it is in no ZDL.
+ */
+data class NavigationCommand(
+    val id: String,
+    val module: String?,
+    val service: String?,
+    val aggregate: String?,
+    val name: String,
+    val title: String,
+    val description: String?,
+    val isInZdl: Boolean,
+    val fieldsFrom: NavigationFieldsFrom?,
+    val input: List<NavigationField>,
+    val actions: List<String>,
+    val sources: List<NavigationPlace>,
+    val zdl: NavigationPlace?,
+    val diagram: String?,
+)
+
+/**
+ * An event of the event models (spec:flows/navigation-map#nav-r20). [fields] are taken as those of a view, and [reactions] are what the
+ * ZDLs and the ZFLs do with it. [diagram] is the one of spec:dsl-kotlin/zdl-diagrams#zd-r2 in Mermaid, null when it is in no ZDL.
+ */
+data class NavigationEvent(
+    val id: String,
+    val module: String?,
+    val name: String,
+    val title: String,
+    val description: String?,
+    val isInZdl: Boolean,
+    val fieldsFrom: NavigationFieldsFrom?,
+    val fields: List<NavigationField>,
+    val reactions: List<NavigationReaction>,
+    val sources: List<NavigationPlace>,
+    val zdl: NavigationPlace?,
+    val diagram: String?,
+)
+
+enum class NavigationReactionKind {
+    /** A flow that starts with the event. */
+    START,
+
+    /** A `when` of a flow, which has other ways to start. */
+    WHEN,
+
+    /** A `timer` of a flow that the event arms. */
+    TIMER,
+
+    /** A command with a `@listener` of the event. */
+    LISTENER,
+}
+
+/** What happens by an event, at [place]: [flow] is null for a listener, and [command], the one that runs, for a start. [module] is that of the listener. */
+data class NavigationReaction(val kind: NavigationReactionKind, val flow: String?, val module: String?, val service: String?, val command: String?, val place: NavigationPlace)
+
+enum class NavigationFlowKind {
+    /** From a command to an event. */
+    PUBLISHES,
+
+    /** From a command to a view: its response, or a query that loads what it changed. */
+    SHOWS,
+
+    /** From an event to a view. */
+    UPDATES,
+
+    /** From an event to a command that nobody asks for. */
+    TRIGGERS,
+}
+
+/** An arrow of the event models between commands, events and views, by their ids (spec:flows/navigation-map#nav-r20). The [kind] says what each one is. */
+data class NavigationFlow(val from: String, val to: String, val kind: NavigationFlowKind)
 
 enum class NavigationEdgeKind {
     /** From a screen to one of its actions. */

@@ -935,6 +935,7 @@ class ZdlListenerImpl : ZdlBaseListener() {
         )
         model.appendTo("events", name, currentStack.last())
         currentCollection = "events"
+        model.setLocation("events.$name.name", getLocations(ctx.event_name()))
     }
 
     override fun exitEvent(ctx: ZdlParser.EventContext) { currentStack.removeLast() }

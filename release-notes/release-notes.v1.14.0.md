@@ -27,7 +27,7 @@ On Maven Central only the `-jvm` artifacts are published. The Kotlin Multiplatfo
 
 - Reads Mermaid `eventmodeling` diagrams, alone or in Markdown, and Emlang.
 - Checks them against the ZDLs and ZFLs: names, data, responses and redirects.
-- Navigation map of a folder of event models: screens, buttons and where each one leads, as JSON and as a Mermaid flowchart, also without ZDLs.
+- Navigation map of a folder of event models: screens, buttons and where each one leads, as JSON and as a Mermaid flowchart, also without ZDLs. It has what is behind the screens too: commands, read models and events, the arrows between them, their diagrams, and the flows and listeners of each event.
 - Conflicts between the destination in an event model and in a ZDL, with the edit that corrects the ZDL.
 
 ### Experimental: dossier (`dsl-docs`)

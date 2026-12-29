@@ -71,10 +71,14 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         val used = views.keys + models.flatMap { model -> model.stretches.flatMap { stretch -> stretch.blocks.mapNotNull { operation(model, it) } } }
         val unused = zdls.unused(used)
         unused.forEach(::findUnused)
+        val behind = NavigationBehind(models, zdls)
         return NavigationGraph(
             screens = inOrder().map(::built),
             actions = built,
             views = views.map { (view, sources) -> built(view, sources) },
+            commands = behind.commands.map { (command, sources) -> command(command, sources) },
+            events = behind.events,
+            flows = behind.flows,
             edges = edges.map { (key, names) -> NavigationEdge(key.first, key.second, key.third, names.toList()) },
             unused = unused,
             findings = findings.sortedWith(compareBy({ Paths.key(it.place.file) }, { it.place.line }, { it.place.column }, { it.ruleId })),
@@ -249,11 +253,7 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         val screensFrom = mutableMapOf<String, LinkedHashMap<NavigationPlace, Screen>>()
         action.times.forEach { (stretch, command) ->
             val model = stretch.model
-            val siblings = model.flowsFrom(command).filter { (flow, event) ->
-                // the order may be read in another way, unless the ZDLs say that it is so
-                event is Event && (!flow.hasOtherReading || zdls.mayLeadTo(model.blocks.methods[command.id]?.ref, model.blocks.events[event.id]))
-            }.map { it.second as Event }
-            siblings.forEach { event ->
+            model.publishedBy(command, zdls).forEach { event ->
                 val id = zdls.event(model, event)
                 val after = after(stretch, event)
                 times.getOrPut(id) { mutableListOf() } += Triple(stretch, event, after)
@@ -350,7 +350,7 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
             find("nav.input-missing", Severity.WARNING, "'${command.name}' needs ${missing.joinToString(", ")}, which no screen shows before and nobody knows by heart.", missingAt(action, missing), action.screen, action)
         }
         return NavigationAction(
-            action.id, action.screen.id, command.module, command.service, command.aggregate, command.name, Names.title(command.name), command.description, command.method != null, fieldsFrom(command), command.states,
+            action.id, action.screen.id, command.id, command.module, command.service, command.aggregate, command.name, Names.title(command.name), command.description, command.method != null, fieldsFrom(command), command.states,
             input, results, action.journeys.names(), action.sources.toList(), zdls.placeOf(command),
         )
     }
@@ -476,11 +476,16 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         actions.values.filter { it.screen === screen }.map { it.id }, screen.journeys.names(), screen.sources.toList(),
     )
 
+    private fun command(command: Operation, sources: Set<NavigationPlace>) = NavigationCommand(
+        command.id, command.module, command.service, command.aggregate, command.name, Names.title(command.name), command.description, command.isInZdl, fieldsFrom(command), inputOf(command),
+        actions.values.filter { it.command == command }.map { it.id }, sources.toList(), zdls.placeOf(command), zdls.diagramOf(command),
+    )
+
     private fun built(view: Operation, sources: Set<NavigationPlace>): NavigationView {
         val output = if (view.isInZdl) zdls.outputOf(view) else inputOf(view)
         return NavigationView(
             view.id, view.module, view.service, view.name, Names.titleOfQuery(view.name), view.description, kindOf(view, output), fieldsFrom(view),
-            view.type, zdls.inputOf(view), output, sources.toList(), zdls.placeOf(view),
+            view.type, zdls.inputOf(view), output, sources.toList(), zdls.placeOf(view), zdls.diagramOf(view),
         )
     }
 
@@ -503,8 +508,6 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         if (name != null) names += name
     }
 
-    private fun place(place: EventModelPlace) = NavigationPlace(place.sourceRef.file, place.sourceRef.line, place.sourceRef.column, place.endColumn)
-
     private fun find(ruleId: String, severity: Severity, message: String, place: NavigationPlace, screen: Screen? = null, action: Action? = null, unused: String? = null) {
         findings += NavigationFinding(ruleId, severity, message, screen?.id, action?.id, unused, place)
     }
@@ -513,3 +516,5 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         const val DESTINATION_CONFLICT = "nav.destination-conflict"
     }
 }
+
+internal fun place(place: EventModelPlace) = NavigationPlace(place.sourceRef.file, place.sourceRef.line, place.sourceRef.column, place.endColumn)

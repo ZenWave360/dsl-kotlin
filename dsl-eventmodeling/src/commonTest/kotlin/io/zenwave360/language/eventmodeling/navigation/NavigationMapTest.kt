@@ -160,7 +160,7 @@ class NavigationMapTest {
     @Test
     fun nothingGivesAnEmptyMap() {
         val empty = NavigationMaps().read(emptyList(), listOf(shop)).graph
-        assertEquals("""{"screens":[],"actions":[],"views":[],"edges":[],"unused":[],"findings":[],"files":[]}""", empty.toJson())
+        assertEquals("""{"screens":[],"actions":[],"views":[],"commands":[],"events":[],"flows":[],"edges":[],"unused":[],"findings":[],"files":[]}""", empty.toJson())
         assertEquals("flowchart LR\n", empty.toMermaid())
     }
 
@@ -694,16 +694,23 @@ class NavigationMapTest {
     @Test
     fun theJson() {
         val zdl = ZdlFile("s.zdl", "config { id \"shop\" }\nentity Order { total Long }\nservice S for (Order) {\n  close(id) Order | Late withEvents Closed\n}\noutput Late { why String }\nevent Closed { x String }")
-        val json = NavigationMaps().read(listOf(EventModelFile("a.mmd", "eventmodeling\n\ntf 01 ui Client.Order\ntf 02 cmd Shop.close\ntf 03 evt Shop.Closed")), listOf(zdl)).graph.toJson()
+        val json = NavigationMaps().read(listOf(EventModelFile("a.mmd", "eventmodeling\n\ntf 01 ui Client.Order\ntf 02 cmd Shop.close\ntf 03 evt Shop.Closed")), listOf(zdl)).graph.withoutDiagrams().toJson()
         val expected = """
             {"screens":[{"id":"Client.Order","actor":"Client","actorTitle":"Client","title":"Order","origin":"model","isEntry":true,"views":[],"actions":["Client.Order/Shop.S.close"],"journeys":["a"],
             "sources":[{"file":"a.mmd","line":3,"column":10,"endColumn":22}]}],
-            "actions":[{"id":"Client.Order/Shop.S.close","screen":"Client.Order","module":"Shop","service":"S","aggregate":"Order","name":"close","title":"Close","description":null,"isInZdl":true,"fieldsFrom":"zdl","states":[],
+            "actions":[{"id":"Client.Order/Shop.S.close","screen":"Client.Order","command":"Shop.S.close","module":"Shop","service":"S","aggregate":"Order","name":"close","title":"Close","description":null,"isInZdl":true,"fieldsFrom":"zdl","states":[],
             "input":[{"name":"id","title":"Id","type":null,"isList":false,"required":true,"values":[],"description":null,"fields":[],"origin":"missing"}],
             "results":[{"kind":"event","name":"Closed","title":"Closed","description":null,"to":null,"staysOnForm":false,"page":null,"arrival":null},
             {"kind":"error","name":"Late","title":"Late","description":null,"to":null,"staysOnForm":true,"page":null,"arrival":null}],
             "journeys":["a"],"sources":[{"file":"a.mmd","line":4,"column":11,"endColumn":21}],"zdl":{"file":"s.zdl","line":4,"column":3,"endColumn":8}}],
             "views":[],
+            "commands":[{"id":"Shop.S.close","module":"Shop","service":"S","aggregate":"Order","name":"close","title":"Close","description":null,"isInZdl":true,"fieldsFrom":"zdl",
+            "input":[{"name":"id","title":"Id","type":null,"isList":false,"required":true,"values":[],"description":null,"fields":[]}],"actions":["Client.Order/Shop.S.close"],
+            "sources":[{"file":"a.mmd","line":4,"column":11,"endColumn":21}],"zdl":{"file":"s.zdl","line":4,"column":3,"endColumn":8},"diagram":null}],
+            "events":[{"id":"Shop.Closed","module":"Shop","name":"Closed","title":"Closed","description":null,"isInZdl":true,"fieldsFrom":"zdl",
+            "fields":[{"name":"x","title":"X","type":"String","isList":false,"required":false,"values":[],"description":null,"fields":[]}],
+            "reactions":[],"sources":[{"file":"a.mmd","line":5,"column":11,"endColumn":22}],"zdl":{"file":"s.zdl","line":7,"column":7,"endColumn":13},"diagram":null}],
+            "flows":[{"from":"Shop.S.close","to":"Shop.Closed","kind":"publishes"}],
             "edges":[{"from":"Client.Order","to":"Client.Order/Shop.S.close","kind":"action","names":[]}],
             "unused":[],
             "findings":[{"ruleId":"nav.input-missing","severity":"warning","message":"'close' needs id, which no screen shows before and nobody knows by heart.","screen":"Client.Order","action":"Client.Order/Shop.S.close","unused":null,"file":"a.mmd","line":4,"column":11,"endColumn":21,"zdl":null,"fix":null},
@@ -847,6 +854,13 @@ internal fun NavigationGraph.withoutPlaces(journeys: Boolean = true) = copy(
     screens = screens.map { it.copy(sources = emptyList(), journeys = if (journeys) it.journeys else emptyList()) },
     actions = actions.map { it.copy(sources = emptyList(), journeys = if (journeys) it.journeys else emptyList()) },
     views = views.map { it.copy(sources = emptyList()) },
+    commands = commands.map { it.copy(sources = emptyList()) },
+    events = events.map { it.copy(sources = emptyList()) },
     findings = findings.map { it.copy(place = NavigationPlace("", 0, 0, 0)) }.sortedBy { it.ruleId + it.message },
     files = emptyList(),
+)
+
+/** The diagrams have tests of their own, in dsl-views. */
+internal fun NavigationGraph.withoutDiagrams() = copy(
+    views = views.map { it.copy(diagram = null) }, commands = commands.map { it.copy(diagram = null) }, events = events.map { it.copy(diagram = null) },
 )
