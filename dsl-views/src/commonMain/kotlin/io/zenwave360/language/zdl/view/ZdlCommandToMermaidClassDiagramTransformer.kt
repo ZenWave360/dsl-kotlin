@@ -11,6 +11,8 @@ import io.zenwave360.language.zdl.view.ZdlToMermaidClassDiagramTransformer.Compa
  * The enums, entities and nested types used by the fields of the input are drawn on its side, and those of the output
  * and the events on the other, so a type used on both sides is drawn twice and no line crosses the service.
  *
+ * The annotations of the command are above its signature, except `@calls`, which is the arrows.
+ *
  * [clients] gives the ZDL behind a `zdl client X`, for the signatures and the module of the commands called there; without
  * it only their names are drawn.
  */
@@ -36,7 +38,7 @@ class ZdlCommandToMermaidClassDiagramTransformer(private val clients: (String) -
     private fun render(domain: ZdlDomain?, service: ZdlService, command: ZdlCommand): CommandClassDiagram {
         val diagram = Diagram(domain)
         command.parameter?.let { diagram.type("input", it, "input", INPUT, input = true) }
-        diagram.block("service", service.name, "service", listOf(signature(command)), SERVICE)
+        diagram.block("service", service.name, "service", annotations(command) + signature(command), SERVICE)
         if (command.parameter != null) diagram.link("input --> service")
 
         val calls = command.calls.withIndex().groupBy { it.value.zdl to it.value.service }.entries
@@ -101,6 +103,7 @@ class ZdlCommandToMermaidClassDiagramTransformer(private val clients: (String) -
         /** The enums, entities and nested types of the fields. An aggregate root that a field refers to is drawn, but its own fields are not followed. */
         fun usedTypes() {
             val domain = domain ?: return
+            val uses = LinkedHashSet<Pair<String, String>>()
             while (pending.isNotEmpty()) {
                 val owner = pending.removeFirst()
                 val id = drawn.getValue(owner)
@@ -120,9 +123,12 @@ class ZdlCommandToMermaidClassDiagramTransformer(private val clients: (String) -
                     val target = drawn.getValue(key)
                     val many = if (field.isArray) "\"*\" " else ""
                     // On the side of the input the arrow is written from the type, so that Mermaid puts the type at its left.
-                    link(if (owner.input) "$target $many<-- $id : ${safe(field.name)}" else "$id --> $many$target : ${safe(field.name)}")
+                    uses += target to (if (owner.input) "$target $many<-- $id : ${safe(field.name)}" else "$id --> $many$target : ${safe(field.name)}")
                 }
             }
+            // The arrows to a type with several owners go last: when they cross others, Mermaid moves the calls out of their order.
+            val owners = uses.groupingBy { it.first }.eachCount()
+            uses.sortedBy { owners.getValue(it.first) > 1 }.forEach { link(it.second) }
         }
 
         fun text(): String = buildString {
@@ -145,6 +151,29 @@ class ZdlCommandToMermaidClassDiagramTransformer(private val clients: (String) -
             return safe(command.name) + "(" + args.joinToString(", ") + ")" +
                 (command.returnType?.let { " " + marked(it, command.returnIsArray, command.returnIsOptional) } ?: "")
         }
+
+        const val MAX_ANNOTATION = 80
+
+        /** The annotations as written, one per line, cut when they are too long. */
+        fun annotations(command: ZdlCommand): List<String> = command.annotations.filter { it.name != "calls" }.map { annotation ->
+            val value = annotation.value
+            val inside = if (value is Map<*, *>) value.entries.joinToString(", ") { "${it.key}: ${written(it.value)}" } else value?.let(::written)
+            val text = "@" + annotation.name + (inside?.let { "($it)" } ?: "")
+            encoded(if (text.length > MAX_ANNOTATION) text.take(MAX_ANNOTATION - 1) + "…" else text)
+        }
+
+        private val PLAIN = Regex("[\\p{L}\\p{N}_.]+")
+
+        private fun written(value: Any?): String = when (value) {
+            is Map<*, *> -> value.entries.joinToString(", ", "{ ", " }") { "${it.key}: ${written(it.value)}" }
+            is List<*> -> value.joinToString(", ", "[", "]") { written(it) }
+            is String -> if (PLAIN.matches(value)) value else "\"$value\""
+            else -> value.toString()
+        }
+
+        /** What Mermaid would interpret, as character codes: with a plain `(` the line would also be a method. Markup is left out. */
+        private fun encoded(text: String): String = text.replace(Regex("[\\r\\n]+"), " ").filter { it !in "<>`" }
+            .replace(Regex("[^\\p{L}\\p{N}\\s_.,/@=…-]")) { "#${it.value[0].code};" }
 
         /** `CatalogInventoryZdl` -> `catalog-inventory`. */
         fun moduleOf(client: String): String = client.removeSuffix("Zdl").replace(Regex("(?<=[a-z0-9])(?=[A-Z])"), "-").lowercase()

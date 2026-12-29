@@ -467,6 +467,8 @@ classDiagram
     class service["OrdersCheckoutService"]
     class service {
         <<service>>
+        @post#40;#34;/start-checkout#34;#41;
+        @transition#40;to#58; CREATED#41;
         startOrderCheckout(StartOrderCheckoutInput) Order
     }
     class called_0["InventoryService"]
@@ -605,6 +607,8 @@ classDiagram
     class service["OrdersCheckoutService"]
     class service {
         <<service>>
+        @listener#40;zdl#58; PaymentsProcessingZdl, event#58; PaymentAuthorized#41;
+        @transition#40;from#58; CREATED, to#58; CONFIRMED#41;
         confirmOrder(id) Order
     }
     class called_0["InventoryService"]
@@ -725,6 +729,8 @@ classDiagram
     class service["OrdersCheckoutService"]
     class service {
         <<service>>
+        @listener#40;zdl#58; CatalogInventoryZdl, event#58; StockReleased#41;
+        @transition#40;from#58; #91;CREATED, CONFIRMED#93;, to#58; CANCELLED#41;
         cancelOrder(id, CancelOrderInput) Order
     }
     class output["Order"]

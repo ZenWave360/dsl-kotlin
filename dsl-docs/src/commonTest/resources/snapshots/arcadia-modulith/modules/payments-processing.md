@@ -569,6 +569,8 @@ classDiagram
     class service["PaymentsProcessingService"]
     class service {
         <<service>>
+        @listener#40;zdl#58; OrdersCheckoutZdl, event#58; OrderCreated#41;
+        @transition#40;to#58; AUTHORIZATION_REQUESTED#41;
         authorizePayment(AuthorizePaymentInput) Payment
     }
     class output["Payment"]
@@ -673,6 +675,8 @@ classDiagram
     class service["PaymentsProcessingService"]
     class service {
         <<service>>
+        @listener#40;event#58; PaymentFailed#41;
+        @transition#40;from#58; FAILED, to#58; AUTHORIZATION_REQUESTED#41;
         retryPayment(id, RetryPaymentInput) Payment
     }
     class output["Payment"]
@@ -762,6 +766,8 @@ classDiagram
     class service["PaymentsProcessingService"]
     class service {
         <<service>>
+        @listener#40;zdl#58; FulfillmentShippingZdl, event#58; FulfillmentScheduled#41;
+        @transition#40;from#58; AUTHORIZED, to#58; CAPTURED#41;
         capturePayment(id, CapturePaymentInput) Payment
     }
     class output["Payment"]
@@ -853,6 +859,9 @@ classDiagram
     class service["PaymentsProcessingService"]
     class service {
         <<service>>
+        @listener#40;zdl#58; FulfillmentShippingZdl, event#58; FulfillmentFailed#41;
+        @listener#40;event#58; PaymentCaptureFailed#41;
+        @transition#40;from#58; #91;AUTHORIZED, AUTHORIZATION_REQUESTED, FAILED#93;, to#58; VOIDED#41;
         voidPayment(id, VoidPaymentInput) Payment
     }
     class output["Payment"]

@@ -588,6 +588,7 @@ classDiagram
     class service["InventoryService"]
     class service {
         <<service>>
+        @transition#40;to#58; RESERVED#41;
         reserveStock(ReserveStockInput) ReserveStockResult
     }
     class output["ReserveStockResult"]
@@ -682,6 +683,11 @@ classDiagram
     class service["InventoryService"]
     class service {
         <<service>>
+        @listener#40;zdl#58; PaymentsProcessingZdl, event#58; PaymentDeclined#41;
+        @listener#40;zdl#58; PaymentsProcessingZdl, event#58; PaymentRetryExhausted#41;
+        @listener#40;zdl#58; PaymentsProcessingZdl, event#58; PaymentVoided#41;
+        @timer#40;api#58; SchedulerApi, channel#58; #34;reservation-expired-event-v1#34;#41;
+        @transition#40;from#58; #91;RESERVED, CONFIRMED#93;, to#58; RELEASED#41;
         releaseStock(ReleaseStockInput) StockReservation#91;#93;
     }
     class output["StockReservation"]
@@ -741,9 +747,9 @@ classDiagram
     service --> event_0 : publishes
     type_3 <-- input : reason
     output --> type_4 : status
+    event_0 --> "*" type_6 : items
     output --> type_5 : releaseReason
     event_0 --> type_5 : reason
-    event_0 --> "*" type_6 : items
     style input fill:#dcfce7,stroke:#15803d,color:#111111
     style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
     style output fill:#ffffff,stroke:#333333,color:#111111
@@ -774,6 +780,7 @@ classDiagram
     class service["InventoryService"]
     class service {
         <<service>>
+        @transition#40;from#58; RESERVED, to#58; CONFIRMED#41;
         confirmStockReservation(id) StockReservation#91;#93;
     }
     class output["StockReservation"]
@@ -866,6 +873,7 @@ classDiagram
     class service["InventoryBackofficeService"]
     class service {
         <<service>>
+        @post#40;#34;/positions#34;#41;
         createInventoryPosition(CreateInventoryPositionInput) InventoryPosition
     }
     class output["InventoryPosition"]
@@ -911,6 +919,7 @@ classDiagram
     class service["InventoryBackofficeService"]
     class service {
         <<service>>
+        @post#40;#34;/#123;sku#125;/stock-intakes#34;#41;
         receiveStock(ReceiveStockInput) InventoryPosition
     }
     class output["InventoryPosition"]
@@ -970,6 +979,7 @@ classDiagram
     class service["InventoryBackofficeService"]
     class service {
         <<service>>
+        @post#40;#34;/#123;sku#125;/adjustments#34;#41;
         adjustStock(AdjustStockInput) InventoryPosition
     }
     class output["InventoryPosition"]

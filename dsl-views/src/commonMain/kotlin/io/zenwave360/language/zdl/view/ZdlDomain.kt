@@ -88,6 +88,9 @@ data class ZdlRule(
     val javadoc: String? = null,
 )
 
+/** An annotation as written on a method. [value] is null for one without a value, such as `@post`; otherwise a text, a number, a list or a map. */
+data class ZdlAnnotation(val name: String, val value: Any?)
+
 /** `@calls(zdl: X, command: Service.command)` of a method. [zdl] is the client name, null for a command of the same ZDL. */
 data class ZdlCall(val zdl: String?, val service: String, val command: String)
 
@@ -120,6 +123,8 @@ data class ZdlCommand(
     val errors: List<String> = emptyList(),
     /** The commands of its `@calls(...)`, in the order in which they are written, which is the one of execution. */
     val calls: List<ZdlCall> = emptyList(),
+    /** Every annotation, in the order in which they are written, the repeated ones too. */
+    val annotations: List<ZdlAnnotation> = emptyList(),
 ) {
     /** Every event name, in order of appearance, without repeats. */
     val eventNames: List<String>
@@ -477,6 +482,12 @@ class ZdlDomain(private val model: ZdlModel) {
                 val target = args.text("command")
                 if (option["name"] != "calls" || target == null || !target.contains('.')) null
                 else ZdlCall(args.text("zdl"), target.substringBeforeLast('.'), target.substringAfterLast('.'))
+            },
+            (m["optionsList"] as? List<*>).orEmpty().map { it.asMap() }.let { written ->
+                // The parser copies `@rules` into a `policy` that nobody wrote.
+                val copied = written.any { it["name"] == "rules" }
+                written.filter { it["name"] is String && !(copied && it["name"] == "policy") }
+                    .map { ZdlAnnotation(it["name"] as String, it["value"].takeIf { value -> value != true }) }
             },
         )
     }

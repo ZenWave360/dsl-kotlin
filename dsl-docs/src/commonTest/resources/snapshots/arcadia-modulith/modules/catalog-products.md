@@ -351,6 +351,8 @@ classDiagram
     class service["ProductCatalogService"]
     class service {
         <<service>>
+        @post
+        @transition#40;to#58; DRAFT#41;
         createProduct(CreateProductInput) Product
     }
     class output["Product"]
@@ -427,6 +429,8 @@ classDiagram
     class service["ProductCatalogService"]
     class service {
         <<service>>
+        @put#40;#34;/#123;id#125;#34;#41;
+        @transition#40;from#58; #91;DRAFT, PUBLISHED#93;, to#58; DRAFT#41;
         updateProduct(id, UpdateProductInput) Product
     }
     class output["Product"]
@@ -486,6 +490,8 @@ classDiagram
     class service["ProductCatalogService"]
     class service {
         <<service>>
+        @post#40;#34;/#123;id#125;/publish#34;#41;
+        @transition#40;from#58; DRAFT, to#58; PUBLISHED#41;
         publishProduct(id) Product
     }
     class output["Product"]
@@ -529,8 +535,8 @@ classDiagram
     }
     service --> output : returns
     service --> event_0 : publishes
-    output --> type_2 : trackingMode
     output --> type_3 : status
+    output --> type_2 : trackingMode
     event_0 --> type_2 : trackingMode
     style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
     style output fill:#ffffff,stroke:#333333,color:#111111
@@ -559,6 +565,8 @@ classDiagram
     class service["ProductCatalogService"]
     class service {
         <<service>>
+        @post#40;#34;/#123;id#125;/retire#34;#41;
+        @transition#40;from#58; #91;DRAFT, PUBLISHED#93;, to#58; RETIRED#41;
         retireProduct(id) Product
     }
     class output["Product"]

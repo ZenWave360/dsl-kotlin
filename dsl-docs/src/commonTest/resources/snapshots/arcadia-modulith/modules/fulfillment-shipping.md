@@ -367,6 +367,8 @@ classDiagram
     class service["FulfillmentShippingService"]
     class service {
         <<service>>
+        @listener#40;zdl#58; OrdersCheckoutZdl, event#58; OrderConfirmed#41;
+        @transition#40;to#58; SCHEDULED#41;
         scheduleFulfillment(ScheduleFulfillmentInput) Fulfillment
     }
     class output["Fulfillment"]
@@ -484,6 +486,7 @@ classDiagram
     class service["FulfillmentShippingService"]
     class service {
         <<service>>
+        @transition#40;from#58; SCHEDULED, to#58; READY_TO_SHIP#41;
         markReadyToShip(id) Fulfillment
     }
     class output["Fulfillment"]

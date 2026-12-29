@@ -469,6 +469,8 @@ classDiagram
     class service["NotificationsConsumerService"]
     class service {
         <<service>>
+        @listener#40;zdl#58; PaymentsProcessingZdl, event#58; PaymentCaptured#41;
+        @transition#40;to#58; PENDING#41;
         sendOrderConfirmation(SendOrderConfirmationInput) Notification
     }
     class output["Notification"]
@@ -537,9 +539,9 @@ classDiagram
     service --> output : returns
     service --> event_0 : publishes
     service --> event_1 : publishes
+    output --> type_6 : status
     output --> type_4 : type
     output --> type_5 : channel
-    output --> type_6 : status
     event_0 --> type_5 : channel
     event_1 --> type_4 : type
     event_1 --> type_5 : channel
@@ -581,6 +583,8 @@ classDiagram
     class service["NotificationsConsumerService"]
     class service {
         <<service>>
+        @listener#40;zdl#58; OrdersCheckoutZdl, event#58; StockUnavailable#41;
+        @transition#40;to#58; PENDING#41;
         sendStockUnavailableNotification(SendStockUnavailableNotificationInput) Notification
     }
     class output["Notification"]
@@ -658,9 +662,9 @@ classDiagram
     service --> event_0 : publishes
     service --> event_1 : publishes
     type_4 "*" <-- input : unavailableItems
+    output --> type_7 : status
     output --> type_5 : type
     output --> type_6 : channel
-    output --> type_7 : status
     event_0 --> type_6 : channel
     event_1 --> type_5 : type
     event_1 --> type_6 : channel
@@ -703,6 +707,8 @@ classDiagram
     class service["NotificationsConsumerService"]
     class service {
         <<service>>
+        @listener#40;zdl#58; OrdersCheckoutZdl, event#58; OrderCancelled#41;
+        @transition#40;to#58; PENDING#41;
         sendOrderCancelledNotification(SendOrderCancelledNotificationInput) Notification
     }
     class output["Notification"]
@@ -772,9 +778,9 @@ classDiagram
     service --> output : returns
     service --> event_0 : publishes
     service --> event_1 : publishes
+    output --> type_6 : status
     output --> type_4 : type
     output --> type_5 : channel
-    output --> type_6 : status
     event_0 --> type_5 : channel
     event_1 --> type_4 : type
     event_1 --> type_5 : channel

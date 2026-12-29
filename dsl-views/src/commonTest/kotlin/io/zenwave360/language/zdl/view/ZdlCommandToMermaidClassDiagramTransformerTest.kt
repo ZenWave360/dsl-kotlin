@@ -116,6 +116,61 @@ class ZdlCommandToMermaidClassDiagramTransformerTest {
     }
 
     @Test
+    fun theArrowsToATypeWithSeveralOwnersGoLast() {
+        val diagram = transform(
+            """
+            entity Booking { channel Channel status Status }
+            enum Channel { ONLINE }
+            enum Status { CONFIRMED }
+            event Booked { channel Channel }
+            service Bookings for (Booking) { book() Booking withEvents Booked }
+            """,
+        ).single().mermaid
+
+        assertEquals(listOf("status", "channel", "channel"), links(diagram).drop(2).map { it.substringAfter(" : ") })
+    }
+
+    @Test
+    fun theAnnotationsOfTheCommandAreAboveItsSignature() {
+        val diagram = transform(
+            """
+            @aggregate @lifecycle(field: status, initial: CONFIRMED) entity Booking { status Status }
+            enum Status { CONFIRMED }
+            rules (Booking) { ownBookingsOnly "x" oneSlot "y" }
+            service Bookings for (Booking) {
+                @ui(onSuccess: "redirect:bookingsList")
+                @post("/{id}/modifications")
+                @transition(from: CONFIRMED, to: CONFIRMED)
+                @rules(oneSlot)
+                @rules(ownBookingsOnly)
+                @calls(command: Bookings.check)
+                @audited
+                modify(id) Booking
+                @ui(onFailure: { BookingRejected: "redirect:bookingsList", BookingSlotFull: "redirect:bookingsList", Other: "<b>x</b>" })
+                check()
+            }
+            """,
+        )
+        fun decoded(text: String) = Regex("#(\\d+);").replace(text) { it.groupValues[1].toInt().toChar().toString() }
+        val lines = block(diagrams(diagram, "modify"), "service")
+
+        assertEquals(
+            listOf(
+                "<<service>>", "@ui(onSuccess: \"redirect:bookingsList\")", "@post(\"/{id}/modifications\")", "@transition(from: CONFIRMED, to: CONFIRMED)",
+                "@rules(oneSlot)", "@rules(ownBookingsOnly)", "@audited", "modify(id) Booking",
+            ),
+            lines.map(::decoded),
+        )
+        // Only the signature has a plain parenthesis: with one, Mermaid puts a line among the methods.
+        assertEquals(1, lines.count { "(" in it })
+        val long = decoded(block(diagrams(diagram, "check"), "service")[1])
+        assertEquals(80, long.length)
+        assertTrue(long.startsWith("@ui(onFailure: { BookingRejected: \"redirect:bookingsList\"") && long.endsWith("…"), long)
+    }
+
+    private fun diagrams(all: List<CommandClassDiagram>, command: String) = all.single { it.command == command }.mermaid
+
+    @Test
     fun aTypeThatRefersToItselfIsDrawnOnce() {
         val diagram = transform("entity Node { name String next Node } service Nodes for (Node) { find(id) Node }").single().mermaid
 
