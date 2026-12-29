@@ -32,6 +32,9 @@ internal class Reactions(private val modules: Modules, zfls: List<ZflFile>) {
             (flow.policies.filter { it.actor == null && name in it.triggers }.map { it.command } + flow.timers.filter { it.after == name }.map { it.command })
                 .distinct().flatMap(::refsOf)
 
+        fun runs(command: CommandRef): Boolean = command.name in commands && command in
+            (flow.policies.filter { it.actor == null }.map { it.command } + flow.timers.map { it.command }).filter { it == command.name }.flatMap(::refsOf)
+
         fun knows(event: EventRef): Boolean {
             val emitter = flow.events.firstOrNull { it.name == event.name }?.system
             return if (emitter != null) systems[emitter] === event.module else event.module in systems.values
@@ -115,6 +118,10 @@ internal class Reactions(private val modules: Modules, zfls: List<ZflFile>) {
     fun runsInFlow(command: CommandRef, event: EventRef): Boolean = runInFlowsOn(event).any { it == command || command in step(it).called }
 
     fun listensTo(command: CommandRef, event: EventRef): Boolean = step(command).method?.let { listens(it.listensTo, command.module, event) } == true
+
+    /** Whether something other than a person runs [command]: a `@listener`, a `@timer` or a flow. */
+    fun runsByItself(command: CommandRef): Boolean =
+        step(command).method?.let { it.listensTo.isNotEmpty() || "timer" in (it.definition["options"] as? Map<*, *>).orEmpty() } == true || flows.any { it.runs(command) }
 
     /** A command as the ZDL has it, so that it is the same one with or without its service. Without it, all that have the name. */
     private fun refs(module: Module, service: String?, name: String): List<CommandRef> =

@@ -34,9 +34,12 @@ data class EventModelReading(val model: EventModel?, val references: Map<String,
 
 /**
  * What a command, an event or a view is in a ZDL, by a convention of the reader and apart from the model (spec:flows/event-modeling#em-r15).
- * [service] is null when the format has no services, and for an event.
+ * [module] is the name of the lane, which may be an aggregate (spec:flows/event-modeling#em-r20). [service] is null when the format has no services, and for an event.
  */
-data class ZdlReference(val module: String, val service: String?, val name: String)
+data class ZdlReference(val module: String, val service: String?, val name: String) {
+    /** Whether it is written as a type, and not as a method: what a command returns (spec:flows/event-modeling#em-r21). */
+    val isType: Boolean get() = name.firstOrNull()?.isUpperCase() == true
+}
 
 /** Something wrong in an event model, at its place in the original file (spec:flows/event-modeling#em-r3). See [EventModelPlace] for the columns. */
 data class EventModelFinding(

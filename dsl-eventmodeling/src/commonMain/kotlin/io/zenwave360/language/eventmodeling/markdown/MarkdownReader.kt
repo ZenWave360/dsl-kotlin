@@ -2,6 +2,7 @@ package io.zenwave360.language.eventmodeling.markdown
 
 import io.zenwave360.language.eventmodeling.model.EventModel
 import io.zenwave360.language.eventmodeling.model.EventModelBlock
+import io.zenwave360.language.eventmodeling.model.EventModelField
 import io.zenwave360.language.eventmodeling.model.EventModelFinding
 import io.zenwave360.language.eventmodeling.model.EventModelPlace
 import io.zenwave360.language.eventmodeling.model.EventModelReader
@@ -57,15 +58,18 @@ private class Part(private val prefix: String, private val fence: MarkdownFence)
         return EventModelPlace(at.copy(line = fence.firstLine + at.line - 1, column = at.column + margin), place.endColumn + margin)
     }
 
-    fun slice(slice: EventModelSlice): EventModelSlice = EventModelSlice(
+    fun slice(slice: EventModelSlice): EventModelSlice = slice.copy(
         name = listOfNotNull(fence.heading, slice.name).joinToString(": "),
         blocks = slice.blocks.map(::block),
         flows = slice.flows.map { it.copy(from = id(it.from), to = id(it.to), statedAt = it.statedAt?.let(::place)) },
         place = place(slice.place),
+        task = fence.heading,
     )
 
+    private fun field(field: EventModelField): EventModelField = field.copy(place = place(field.place), fields = field.fields?.map(::field))
+
     private fun block(block: EventModelBlock): EventModelBlock {
-        val fields = block.fields?.map { it.copy(place = place(it.place)) }
+        val fields = block.fields?.map(::field)
         return when (block) {
             is EventModelBlock.Trigger -> block.copy(id = id(block.id), fields = fields, place = place(block.place))
             is EventModelBlock.Command -> block.copy(id = id(block.id), fields = fields, place = place(block.place))

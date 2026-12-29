@@ -23,8 +23,15 @@ data class EventModel(val format: String, val file: String, val slices: List<Eve
 /** Where something is in the original text. Lines and columns are 1-based and count characters, not UTF-16 units; [endColumn] is the one after the last. */
 data class EventModelPlace(val sourceRef: SourceRef, val endColumn: Int)
 
-/** A group of blocks and their flows, as the author cut it. It may have any number of patterns. */
-data class EventModelSlice(val name: String, val blocks: List<EventModelBlock>, val flows: List<EventModelFlow>, val place: EventModelPlace)
+/**
+ * A group of blocks and their flows, as the author cut it. It may have any number of patterns. [task] is what the person is doing, in
+ * the formats that say it apart from the timelines. It [isSketch] when it has no module of anything yet (spec:flows/event-modeling#em-r17).
+ * It [startsAgain] when the author says that it does not go on from the slice before.
+ */
+data class EventModelSlice(
+    val name: String, val blocks: List<EventModelBlock>, val flows: List<EventModelFlow>, val place: EventModelPlace,
+    val task: String? = null, val isSketch: Boolean = false, val startsAgain: Boolean = false,
+)
 
 data class EventModelTimeline(val name: String?, val entries: List<EventModelTimelineEntry>, val place: EventModelPlace)
 
@@ -76,7 +83,10 @@ enum class EventModelTriggerKind {
     EXTERNAL,
 }
 
-data class EventModelField(val name: String, val type: String?, val isList: Boolean?, val isOptional: Boolean?, val place: EventModelPlace)
+/** Whether it is required is said in the ZDL. [fields] are those of the elements of a list, null when they are not written. They have none of their own (spec:flows/event-modeling#em-r19). */
+data class EventModelField(
+    val name: String, val type: String?, val isList: Boolean?, val place: EventModelPlace, val fields: List<EventModelField>? = null,
+)
 
 /**
  * From one block to another, by their ids. [statedAt] is where the text says it, null when the reader infers it. It

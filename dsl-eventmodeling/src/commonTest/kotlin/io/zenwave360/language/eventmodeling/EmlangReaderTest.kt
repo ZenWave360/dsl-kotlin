@@ -3,6 +3,7 @@ package io.zenwave360.language.eventmodeling
 import io.zenwave360.language.eventmodeling.model.EventModelBlock
 import io.zenwave360.language.eventmodeling.model.EventModelBlock.Command
 import io.zenwave360.language.eventmodeling.model.EventModelBlock.Trigger
+import io.zenwave360.language.eventmodeling.model.EventModelField
 import io.zenwave360.language.eventmodeling.model.EventModelTriggerKind
 import io.zenwave360.language.eventmodeling.model.ZdlReference
 import kotlin.test.Test
@@ -175,11 +176,64 @@ class EmlangReaderTest {
     }
 
     @Test
-    fun aNameWithoutItsModuleOrServiceIsAnError() {
+    fun aNameWithoutItsModuleIsAnError() {
         assertEquals(
-            (3..9).map { line -> "ERROR em.name emlang a.em.yaml:$line:${if (line == 9) "7-8" else "10-" + (10 + listOf(3, 3, 5, 1, 3, 2)[line - 3])}" },
-            findings("slices:\n  A:\n    - c: S.x\n    - c: M/x\n    - v: /S.xy\n    - e: X\n    - v: M/x\n    - e: M/\n    - c:\n"),
+            (3..9).map { line -> "ERROR em.name emlang a.em.yaml:$line:${if (line == 9) "7-8" else "10-" + (10 + listOf(3, 3, 5, 1, 4, 2)[line - 3])}" },
+            findings("slices:\n  A:\n    - c: S.x\n    - c: M/.\n    - v: /S.xy\n    - e: X\n    - v: M/S.\n    - e: M/\n    - c:\n"),
         )
+    }
+
+    /** spec:flows/event-modeling#em-r5, em-r17 */
+    @Test
+    fun aFileWithoutModulesIsASketchAndTheServiceMayBeLeftOut() {
+        val sketch = "slices:\n  A:\n    - t: Clerk/Orders\n    - c: place\n    - e: Placed\n    - v: list\n    - c:\ntimelines:\n  T: [A, B]\n"
+        val reading = EventModeling().check("a.em.yaml", sketch, Fixture.zdls)
+        assertEquals(listOf("ERROR em.slice-missing emlang a.em.yaml:9:10-11"), reading.findings.map { it.at })
+        assertTrue(reading.model!!.slices.single().isSketch && reading.model.timelines.single().entries.first().slice!!.isSketch)
+        val withOne = "$sketch---\nslices:\n  B:\n    - c: Shop/cancelOrder\n"
+        assertEquals(listOf(4, 5, 6, 7), findings(withOne).map { it.removePrefix("ERROR em.name emlang a.em.yaml:").substringBefore(':').toInt() })
+        assertTrue(read(withOne).model!!.slices.none { it.isSketch })
+
+        assertEquals(emptyList(), check("slices:\n  A:\n    - c: Shop/cancelOrder\n    - e: Shop/OrderCancelled\n", Fixture.zdls))
+        assertEquals(listOf("em.command-missing"), check("slices:\n  A:\n    - c: Shop/nothing\n", Fixture.zdls).map { it.ruleId })
+    }
+
+    /** spec:flows/event-modeling#em-r19 */
+    @Test
+    fun theFieldsOfAViewAndThoseOfAList() {
+        val text = """
+            slices:
+              A:
+                - v: M/list
+                  props:
+                    total: Integer
+                    bookings: [{ startsAt: LocalDateTime, players: 'Player[]', more: [{ a: B }] }]
+                    clubs:
+                      - name: String
+                    two: [{ a: B }, { c: D }]
+                    none: [{}]
+                - v: M/other
+        """.trimIndent()
+        val (view, other) = model(text).slices.single().blocks
+        fun shown(field: EventModelField): String = "${field.name} ${field.type} ${field.isList} ${field.place.sourceRef.line}:${field.place.sourceRef.column}-${field.place.endColumn}" + (field.fields?.map(::shown) ?: "")
+        assertEquals(
+            listOf(
+                "total Integer false 5:9-14", "bookings null true 6:9-17[startsAt LocalDateTime false 6:22-30, players Player true 6:47-54, more null true 6:68-72]",
+                "clubs null true 7:9-14[name String false 8:13-17]", "two null null 9:9-12", "none null true 10:9-13[]",
+            ),
+            view.fields!!.map(::shown),
+        )
+        assertEquals(emptyList(), view.fields!!.last().fields)
+        assertNull(other.fields)
+    }
+
+    @Test
+    fun aDatumWithAQuestionMarkIsReadAsAnyOther() {
+        listOf("c: M/ship", "v: M/get").forEach { element ->
+            val fields = model("slices:\n  A:\n    - $element\n      props:\n        note?: String\n        'to?': Date[]\n        id: String\n        l?: [{ a?: B, c: D }]\n").blocks.single().fields!!
+            assertEquals(listOf("note 9-13", "to 10-12", "id 9-11", "l 9-10"), fields.map { "${it.name} ${it.place.sourceRef.column}-${it.place.endColumn}" })
+            assertEquals(listOf("a", "c"), fields.last().fields!!.map { it.name })
+        }
     }
 
     @Test

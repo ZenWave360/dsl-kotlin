@@ -945,6 +945,7 @@ class ZdlListenerImpl : ZdlBaseListener() {
         currentStack.addLast(processEntity(name, jd, null).with("type", "inputs"))
         model.appendTo("inputs", name, currentStack.last())
         currentCollection = "inputs"
+        model.setLocation("inputs.$name.name", getLocations(ctx.input_name()))
     }
 
     override fun exitInput(ctx: ZdlParser.InputContext) { currentStack.removeLast() }
@@ -955,6 +956,7 @@ class ZdlListenerImpl : ZdlBaseListener() {
         currentStack.addLast(processEntity(name, jd, null).with("type", "outputs"))
         model.appendTo("outputs", name, currentStack.last())
         currentCollection = "outputs"
+        model.setLocation("outputs.$name.name", getLocations(ctx.output_name()))
     }
 
     override fun exitOutput(ctx: ZdlParser.OutputContext) { currentStack.removeLast() }

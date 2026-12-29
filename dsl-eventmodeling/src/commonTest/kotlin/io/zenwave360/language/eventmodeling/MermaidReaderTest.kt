@@ -3,6 +3,7 @@ package io.zenwave360.language.eventmodeling
 import io.zenwave360.language.eventmodeling.mermaid.MermaidDiagram
 import io.zenwave360.language.eventmodeling.mermaid.MermaidText
 import io.zenwave360.language.eventmodeling.model.EventModelBlock
+import io.zenwave360.language.eventmodeling.model.EventModelField
 import io.zenwave360.language.eventmodeling.model.EventModelReading
 import io.zenwave360.language.eventmodeling.model.EventModelTriggerKind
 import kotlin.test.Test
@@ -89,9 +90,9 @@ class MermaidReaderTest {
     @Test
     fun aNameHasItsModule() = assertEquals(
         listOf(
-            "ERROR em.name 2:11-16 A command is written Module.command or Module.Service.command, not 'place'.",
+            "ERROR em.name 2:11-16 A command is written Module.command, Aggregate.command or Module.Service.command, not 'place'.",
             "ERROR em.name 3:11-17 An event is written Module.Event, not 'Placed'.",
-            "ERROR em.name 4:11-18 A view is written Module.query or Module.Service.query, not 'A.B.C.D'.",
+            "ERROR em.name 4:11-18 A view is written Module.query, Aggregate.query or Module.Service.query, not 'A.B.C.D'.",
         ),
         findings("eventmodeling\ntf 01 cmd place\ntf 02 evt Placed\ntf 03 rmo A.B.C.D\n"),
     )
@@ -228,6 +229,45 @@ class MermaidReaderTest {
             ),
             fields,
         )
+    }
+
+    /** spec:flows/event-modeling#em-r19: Mermaid 13 draws them, in a line and in a block. */
+    @Test
+    fun theFieldsOfAListInside() {
+        fun shown(field: EventModelField): String = "${field.name} ${field.type} ${field.isList} ${field.place.sourceRef.line}:${field.place.sourceRef.column}" + (field.fields?.map(::shown) ?: "")
+        fun fields(text: String) = read(text).also { assertEquals(emptyList(), it.findings) }.model!!.blocks.last().fields!!.map(::shown)
+        assertEquals(
+            listOf("bookings null true 2:23[startsAt LocalDateTime false 2:36, note String false 2:61]", "total Integer false 2:78"),
+            fields("eventmodeling\ntf 02 rmo Shop.list { bookings: [{ startsAt: LocalDateTime, note: String }], total: Integer }"),
+        )
+        val block = "eventmodeling\ntf 02 rmo Shop.list [[L]]\ndata L {\n  bookings: [ // the \"next\" ones }]\n  {\n    startsAt: LocalDateTime // one }\n    more: [{ a: B }]\n  } ]\n  total: Integer\n}"
+        assertEquals(listOf("bookings null null 4:3", "total Integer false 9:3"), fields(block))
+        assertEquals(listOf("bookings null true 4:3[startsAt LocalDateTime false 6:5, more null true 7:5]", "total Integer false 9:3"), fields(block.replace("// the \"next\" ones }]", "")))
+        assertEquals(listOf("a null null 2:23", "b null null 2:48", "c null true 2:56[]"), fields("eventmodeling\ntf 02 rmo Shop.list { a: [{ b: C }, { d: E }], b: [C], c: [{}] }"))
+    }
+
+    @Test
+    fun aDatumWithAQuestionMarkIsReadAsAnyOther() {
+        listOf("cmd Shop.ship", "rmo Shop.getOrder").forEach { frame ->
+            val fields = read("eventmodeling\ntf 01 $frame [[D]]\ndata D {\n  note?: String\n  \"to?\": Date[]\n  by ?: X\n  id: String\n  l?: [{ a?: B, c: D }]\n  what? ever: E\n}").model!!.blocks.single().fields!!
+            assertEquals(listOf("note 3-7", "to 4-6", "by 3-5", "id 3-5", "l 3-4"), fields.map { "${it.name} ${it.place.sourceRef.column}-${it.place.endColumn}" })
+            assertEquals(listOf("a", "c"), fields.last().fields!!.map { it.name })
+            assertEquals(listOf("String", "Date", "X", "String", null), fields.map { it.type })
+        }
+    }
+
+    @Test
+    fun theDataOfAFrameInSeveralLinesAreOneErrorThatSaysWhatToDo() {
+        val rest = "\ntf 03 evt Shop.OrderPlaced ->> 02\ntf 04 rmo Shop.listOrders"
+        listOf("{\n  subject: String\n  data: String\n}", "{\n  subject: String\n  title: String\n  a: { b: C }\n  tf: D\n  }", "{ subject: String,\n    email: String }", "`json` {\n  a: B\n}", "{").forEach { data ->
+            listOf("cmd Shop.placeOrder" to "PlaceOrder", "rmo Shop.OrderService.seeOrder" to "SeeOrder").forEach { (frame, name) ->
+                val text = "eventmodeling\ntf 01 ui Clerk.Orders\ntf 02 $frame $data$rest"
+                val column = 8 + frame.length + data.indexOf('{')
+                val message = "The data of a frame go in one line, or in a block apart: [[$name]] here and data $name { … } below."
+                assertEquals(listOf("ERROR em.syntax 3:$column-${column + 1} $message"), findings(text).filter { "em.event-without" !in it }, text)
+                assertEquals(4, read(text).model!!.blocks.size)
+            }
+        }
     }
 
     @Test

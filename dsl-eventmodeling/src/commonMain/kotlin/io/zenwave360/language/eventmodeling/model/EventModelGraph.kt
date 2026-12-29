@@ -27,6 +27,10 @@ class EventModelGraph(model: EventModel) {
         flowsTo(command).flatMap { (flow, block) -> if (block is Trigger && block.kind == EventModelTriggerKind.AUTOMATION) flowsTo(block) else listOf(flow to block) }
             .mapNotNull { (flow, block) -> (block as? Event)?.let { flow to it } }
 
+    /** The commands that [view] comes back from, by themselves or through their events (spec:flows/event-modeling#em-r21). */
+    fun commandsBefore(view: View): List<Command> =
+        before(view).flatMap { if (it is Event) before(it) else listOf(it) }.filterIsInstance<Command>().distinctBy { it.id }
+
     /** The views of [slice] that lead to [block], one of its blocks, through any number of flows in the slice. */
     fun viewsLeadingTo(block: EventModelBlock, slice: EventModelSlice): List<View> {
         val own = slice.blocks.map { it.id }.toSet()

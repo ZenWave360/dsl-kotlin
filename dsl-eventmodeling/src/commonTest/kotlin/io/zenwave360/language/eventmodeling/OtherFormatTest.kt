@@ -50,7 +50,7 @@ private class ArrowsReader : EventModelReader {
             val name = words[2].substringAfter('.')
             val fields = words.drop(3).map { word ->
                 val type = word.substringAfter(':')
-                EventModelField(word.substringBefore(':'), type.removeSuffix("?").removeSuffix("[]"), "[]" in type, type.endsWith("?"), place(word))
+                EventModelField(word.substringBefore(':'), type.removeSuffix("?").removeSuffix("[]"), "[]" in type, place(word))
             }.ifEmpty { null }
             val block = when (words[1]) {
                 "person" -> EventModelBlock.Trigger(id, name, EventModelTriggerKind.PERSON, context, fields, place)

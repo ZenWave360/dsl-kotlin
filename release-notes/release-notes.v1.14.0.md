@@ -1,0 +1,47 @@
+## What's Changed
+
+Release **1.14.0** of `dsl-kotlin`, `dsl-views`, `dsl-docs` and the new `dsl-eventmodeling` (`io.zenwave360.dsl`), and of the `@zenwave360/dsl` npm package. There is no 1.13.
+
+On Maven Central only the `-jvm` artifacts are published. The Kotlin Multiplatform metadata and the `-js` artifacts are in `https://www.zenwave360.io/maven-releases/`.
+
+## What's New
+
+### ZFL
+
+- `noop`: a branch that ends without changing anything.
+- Conditions on the state of the aggregates, with `any` and `not any` for `[]` members.
+- `call … returns Type` and qualified calls to a command of another system, `call System.Service.command`.
+- Warnings when a flow names an answer that the ZDL method cannot give, or omits one that it can give.
+- Checks of the services, commands and events that a flow uses and its ZDL lacks.
+- A cycle of a flow is drawn once, as a loop.
+
+### ZDL
+
+- Outcomes: once a method has `@success` or `@failure`, each `from` and each `to` of its `@transition` needs one, not every pair. The state diagrams leave out the pairs that lead nowhere.
+- Public lookup of services, methods, inputs, events and listeners (`ZdlLookup`).
+
+### Experimental: event models (`dsl-eventmodeling`)
+
+- Reads Mermaid `eventmodeling` diagrams, alone or in Markdown, and Emlang.
+- Checks them against the ZDLs and ZFLs: names, data, responses and redirects.
+- Navigation map of a folder of event models: screens, buttons and where each one leads, as JSON and as a Mermaid flowchart, also without ZDLs.
+- Conflicts between the destination in an event model and in a ZDL, with the edit that corrects the ZDL.
+
+### Experimental: dossier (`dsl-docs`)
+
+- One Markdown document with the chosen elements of several ZDL and ZFL files, with presets, and what changed since another version.
+
+### Experimental: flow explorer
+
+- **Changed:** a call takes one transition; `rowChaining=alternatives` is now the default.
+- The walk and the explorer give the same result for calls, failures, `noop` and outcomes.
+- A complete state graph in JSON, and a story for each finding.
+
+The experimental features may change or be removed in a later release.
+
+## Fixes
+
+- A javadoc after a `//` line belongs to the next declaration.
+- The line of a flow, `start`, `when`, `do`, timer or `end` is that of its keyword, not of its doc comment.
+- One usage check of a flow that fails does not stop the others.
+- The jar built from a clean checkout has the Java parsers.

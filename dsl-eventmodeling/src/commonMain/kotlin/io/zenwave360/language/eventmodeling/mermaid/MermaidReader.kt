@@ -79,7 +79,8 @@ private class DiagramModel(private val format: String, private val file: String,
         val starts = frames.indices.filter { it == 0 || frames[it].isReset || frames[it].kind.band == 0 }
         val slices = starts.mapIndexed { index, start ->
             val own = start until (starts.getOrNull(index + 1) ?: frames.size)
-            EventModelSlice("${frames[start].number} ${frames[start].name.text}", blocks.slice(own), own.flatMap { flows[it].orEmpty() }, blocks[start].place)
+            EventModelSlice("${frames[start].number} ${frames[start].name.text}", blocks.slice(own), own.flatMap { flows[it].orEmpty() }, blocks[start].place,
+                isSketch = isSketch, startsAgain = start != 0 && frames[start].isReset)
         }
         return EventModelReading(EventModel(format, file, slices, emptyList()), references, findings)
     }
@@ -112,19 +113,45 @@ private class DiagramModel(private val format: String, private val file: String,
         val frames = diagram.frames
         // the screens that show each view: the ones it is drawn after, by itself or after another view of theirs
         val screens = mutableMapOf<Int, Set<Int>>()
-        return arrows.flatMap { arrow ->
+        val responses = responses(arrows)
+        // the screens that ask for each command, whose person sees what comes back
+        val asking = mutableMapOf<Int, Set<Int>>()
+        return (arrows.filter { it.to !in responses || it.stated != null } + responses.map { (view, command) -> Arrow(command, view, null) }).sortedBy { it.to }.flatMap { arrow ->
             val from = frames[arrow.from].kind
             val to = frames[arrow.to].kind
             val shownIn = if (from == FrameKind.UI) setOf(arrow.from) else screens[arrow.from].orEmpty()
             when {
+                to == FrameKind.VIEW && from == FrameKind.COMMAND -> {
+                    screens[arrow.to] = screens[arrow.to].orEmpty() + asking[arrow.from].orEmpty()
+                    listOf(arrow)
+                }
                 to == FrameKind.VIEW && from != FrameKind.EVENT -> {
                     screens[arrow.to] = screens[arrow.to].orEmpty() + shownIn
                     shownIn.map { Arrow(arrow.to, it, arrow.stated) }
                 }
-                to == FrameKind.COMMAND && from == FrameKind.VIEW -> shownIn.map { Arrow(it, arrow.to, arrow.stated) }
+                to == FrameKind.COMMAND && (from == FrameKind.VIEW || from == FrameKind.UI) -> {
+                    asking[arrow.to] = asking[arrow.to].orEmpty() + shownIn
+                    shownIn.map { Arrow(it, arrow.to, arrow.stated) }
+                }
                 else -> listOf(arrow).filter { to in FLOWS.getValue(from) }
             }
         }.distinctBy { it.from to it.to }
+    }
+
+    /**
+     * The command that each view without `->>` comes back from: the one right before it, or before the views in a row with it
+     * (spec:flows/event-modeling#em-r21). Mermaid draws its arrow from the screen when both are in one lane.
+     */
+    private fun responses(arrows: List<Arrow>): Map<Int, Int> {
+        val frames = diagram.frames
+        val stated = arrows.filter { it.stated != null && frames[it.from].kind == FrameKind.COMMAND }.associate { it.to to it.from }
+        val responses = mutableMapOf<Int, Int>()
+        frames.forEachIndexed { at, frame ->
+            if (at == 0 || frame.kind != FrameKind.VIEW || frame.isReset || frame.sources.isNotEmpty() || diagram.followsFailed(at)) return@forEachIndexed
+            val command = if (frames[at - 1].kind == FrameKind.COMMAND) at - 1 else (responses[at - 1] ?: stated[at - 1])?.takeIf { frames[at - 1].kind == FrameKind.VIEW }
+            if (command != null) responses[at] = command
+        }
+        return responses
     }
 
     private fun block(id: String, frame: Frame): EventModelBlock {
@@ -137,11 +164,11 @@ private class DiagramModel(private val format: String, private val file: String,
             FrameKind.UI -> EventModelBlock.Trigger(id, name, EventModelTriggerKind.PERSON, lane, fields, place)
             FrameKind.PROCESSOR -> EventModelBlock.Trigger(id, written, EventModelTriggerKind.AUTOMATION, null, fields, place)
             FrameKind.COMMAND -> {
-                refer(id, written, 2..3, "A command is written Module.command or Module.Service.command, not '$written'.", place)
+                refer(id, written, 2..3, "A command is written Module.command, Aggregate.command or Module.Service.command, not '$written'.", place)
                 EventModelBlock.Command(id, name, lane, fields, place)
             }
             FrameKind.VIEW -> {
-                refer(id, written, 2..3, "A view is written Module.query or Module.Service.query, not '$written'.", place)
+                refer(id, written, 2..3, "A view is written Module.query, Aggregate.query or Module.Service.query, not '$written'.", place)
                 EventModelBlock.View(id, name, lane, fields, place)
             }
             FrameKind.EVENT -> {
@@ -157,8 +184,10 @@ private class DiagramModel(private val format: String, private val file: String,
         else if (!isSketch) error("em.name", problem, place)
     }
 
-    private fun fieldsOf(data: Piece): List<EventModelField> = DataFields(data).read().map { (name, type) ->
-        EventModelField(name.text, type?.removeSuffix("[]"), type?.endsWith("[]"), null, place(name))
+    private fun fieldsOf(data: Piece, isInList: Boolean = false): List<EventModelField> = DataFields(data).read().map { datum ->
+        val isList = if (datum.element != null) true else datum.type?.endsWith("[]")
+        val fields = datum.element?.takeUnless { isInList }?.let { fieldsOf(it, isInList = true) }
+        EventModelField(datum.name.text, datum.type?.removeSuffix("[]"), isList, place(datum.name), fields)
     }
 
     private fun place(piece: Piece): EventModelPlace {
@@ -178,31 +207,36 @@ private class DiagramModel(private val format: String, private val file: String,
         val FLOWS = mapOf(
             FrameKind.UI to setOf(FrameKind.COMMAND),
             FrameKind.PROCESSOR to setOf(FrameKind.COMMAND),
-            FrameKind.COMMAND to setOf(FrameKind.EVENT),
+            FrameKind.COMMAND to setOf(FrameKind.EVENT, FrameKind.VIEW),
             FrameKind.EVENT to setOf(FrameKind.VIEW, FrameKind.COMMAND, FrameKind.UI, FrameKind.PROCESSOR),
             FrameKind.VIEW to setOf(FrameKind.UI, FrameKind.PROCESSOR),
         )
     }
 }
 
-/** The `name: Type` of the data of a frame, which are free text for Mermaid. What is not one is passed, and so is what is inside another. */
+/** [type] when the value is the name of one, and [element] when it is a list with the fields of its elements, `[{ … }]`. */
+private class Datum(val name: Piece, val type: String?, val element: Piece?)
+
+/** The `name: Type` of the data of a frame, which are free text for Mermaid. A `name?`, as in TypeScript, is the same: the ZDL says what is required. What is not one is passed, and so is what is inside another. */
 private class DataFields(data: Piece) {
     private val text = data.text
     private val offset = data.start
     private val end = text.length - 1
     private var at = 1
 
-    /** Each name, and its type when the value is the name of one. */
-    fun read(): List<Pair<Piece, String?>> {
-        val fields = mutableListOf<Pair<Piece, String?>>()
+    fun read(): List<Datum> {
+        val fields = mutableListOf<Datum>()
         while (at < end) {
             at = text.pass(at) { isSpace(it) || it == ',' }
             if (at >= end) break
             val name = name()
             at = text.pass(at, ::isBlank)
+            if (name != null && at < end && text[at] == '?') at = text.pass(at + 1, ::isBlank)
             if (name != null && at < end && text[at] == ':') {
                 at++
-                fields += name to value().trim().takeIf(TYPE::matches)
+                val element = element()
+                val value = value().trim()
+                fields += Datum(name, value.takeIf { element == null && TYPE.matches(it) }, element)
             } else value()
         }
         return fields
@@ -212,13 +246,35 @@ private class DataFields(data: Piece) {
         val quote = text[at].takeIf { it == '"' || it == '\'' }
         val start = if (quote == null) at else at + 1
         val close = text.pass(start, ::isWord)
-        if (close == start || text[start] in '0'..'9' || (quote != null && text[close] != quote)) return null
-        at = if (quote == null) close else close + 1
+        val after = if (text[close] == '?') close + 1 else close
+        if (close == start || text[start] in '0'..'9' || (quote != null && text[after] != quote)) return null
+        at = if (quote == null) after else after + 1
         return Piece(text.substring(start, close), offset + start, offset + close)
     }
 
-    /** Up to the comma or the end of the line that ends it, without its comments. */
-    private fun value(): String {
+    /** The `{ … }` of a list that has nothing else, or null and nothing is read. */
+    private fun element(): Piece? {
+        val start = at
+        at = text.pass(at, ::isBlank)
+        if (text[at] == '[') {
+            at = text.pass(at + 1, ::isSpace)
+            val open = at
+            if (at < end && text[at] == '{') {
+                value(isOneBracket = true)
+                val element = Piece(text.substring(open, at), offset + open, offset + at)
+                at = text.pass(at, ::isSpace)
+                if (at < end && text[at] == ']' && element.text.endsWith('}')) {
+                    at++
+                    return element
+                }
+            }
+        }
+        at = start
+        return null
+    }
+
+    /** Up to the comma or the end of the line that ends it, or only the bracket that starts here, without its comments. */
+    private fun value(isOneBracket: Boolean = false): String {
         val value = StringBuilder()
         var depth = 0
         var quote: Char? = null
@@ -238,6 +294,7 @@ private class DataFields(data: Piece) {
             }
             value.append(c)
             at++
+            if (isOneBracket && depth == 0) break
         }
         return value.toString()
     }
