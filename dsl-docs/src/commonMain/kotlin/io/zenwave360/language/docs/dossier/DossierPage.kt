@@ -481,13 +481,13 @@ internal class DossierPage(private val input: DossierInput, private val outlines
         return if (rows.isEmpty()) "" else anchors.heading(4, "APIs") + table(listOf("Operation", "Command"), rows)
     }
 
-    /** Its lifecycle in view and its fields folded (spec:flows/dossier#dos-r20). */
+    /** Its class diagram, its lifecycle and its fields folded (spec:flows/dossier#dos-r20). */
     private fun aggregate(context: Context, aggregate: ZdlAggregate, id: String, anchors: Anchors): String = buildString {
         append(anchors.heading(4, "Aggregate " + page.code(aggregate.name), id)).append(marked(id))
         aggregate.javadoc?.let { append(page.javadoc(it)).append("\n\n") }
         append("Source: ").append(source(context, id)).append(".\n\n")
-        if (id + Ids.STATES in chosen) append(diagram(id + Ids.STATES) { context.lifecycles[aggregate.name]?.mermaid })
         if (id + Ids.CLASSES in chosen) append(diagram(id + Ids.CLASSES) { context.classDiagrams[aggregate.name] })
+        if (id + Ids.STATES in chosen) append(diagram(id + Ids.STATES) { context.lifecycles[aggregate.name]?.mermaid })
         append(fields(context, "Fields of", aggregate.root, id, anchors))
     }
 

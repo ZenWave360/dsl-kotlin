@@ -228,8 +228,8 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
                 group("aggregates", "Aggregates", inStory(aggregates.keys).map { id ->
                     val name = aggregates.getValue(id).name
                     node(id, AGGREGATE, name, children = listOfNotNull(
-                        DossierNode(id + Ids.STATES, BLOCK, "Lifecycle diagram", true).takeIf { name in context.lifecycles },
                         DossierNode(id + Ids.CLASSES, BLOCK, "Class diagram", architects && context.isReadable(aggregates.getValue(id).root)).takeIf { name in context.classDiagrams },
+                        DossierNode(id + Ids.STATES, BLOCK, "Lifecycle diagram", true).takeIf { name in context.lifecycles },
                     ))
                 }),
                 if (entities.isEmpty()) null else group("entities", "Entities", inStory(entities.keys).map { node(it, ENTITY, entities.getValue(it).name) }),

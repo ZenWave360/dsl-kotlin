@@ -197,24 +197,6 @@ config:
     transitionColor: "#888888"
     transitionLabelColor: "#111111"
 ---
-stateDiagram-v2
-    [*] --> CREATED : startOrderCheckout
-    CREATED --> CONFIRMED : confirmOrder
-    CREATED --> CANCELLED : cancelOrder
-    CONFIRMED --> CANCELLED : cancelOrder
-    CANCELLED --> [*]
-```
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
 classDiagram
     class Order {
         <<aggregate>>
@@ -261,6 +243,24 @@ classDiagram
     style OrderItem fill:#ffffff,stroke:#333333,color:#111111
     style ShippingAddress fill:#ffffff,stroke:#333333,color:#111111
     style OrderStatus fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> CREATED : startOrderCheckout
+    CREATED --> CONFIRMED : confirmOrder
+    CREATED --> CANCELLED : cancelOrder
+    CONFIRMED --> CANCELLED : cancelOrder
+    CANCELLED --> [*]
 ```
 
 <details>
@@ -1077,24 +1077,6 @@ config:
     transitionColor: "#888888"
     transitionLabelColor: "#111111"
 ---
-stateDiagram-v2
-    [*] --> RESERVED : reserveStock
-    RESERVED --> RELEASED : releaseStock, expireReservation
-    CONFIRMED --> RELEASED : releaseStock
-    RESERVED --> CONFIRMED : confirmStockReservation
-    RELEASED --> [*]
-```
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
 classDiagram
     class StockReservation {
         <<aggregate>>
@@ -1128,6 +1110,24 @@ classDiagram
     style StockReservation fill:#fbd3ee,stroke:#333333,color:#111111
     style ReservationStatus fill:#f2f2f2,stroke:#333333,color:#111111
     style StockReleaseReason fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> RESERVED : reserveStock
+    RESERVED --> RELEASED : releaseStock, expireReservation
+    CONFIRMED --> RELEASED : releaseStock
+    RESERVED --> CONFIRMED : confirmStockReservation
+    RELEASED --> [*]
 ```
 
 <details>
@@ -1884,36 +1884,6 @@ config:
     transitionColor: "#888888"
     transitionLabelColor: "#111111"
 ---
-stateDiagram-v2
-    [*] --> AUTHORIZATION_REQUESTED
-    AUTHORIZATION_REQUESTED --> AUTHORIZED : authorizePayment, reauthorizePayment
-    AUTHORIZATION_REQUESTED --> DECLINED : authorizePayment, reauthorizePayment
-    AUTHORIZATION_REQUESTED --> FAILED : authorizePayment, reauthorizePayment
-    FAILED --> FAILED : retryPayment
-    FAILED --> RETRY_EXHAUSTED : retryPayment
-    AUTHORIZED --> CAPTURED : capturePayment
-    AUTHORIZED --> CAPTURE_FAILED : capturePayment
-    AUTHORIZED --> VOIDED : voidPayment
-    AUTHORIZED --> VOID_FAILED : voidPayment
-    CAPTURE_FAILED --> VOIDED : voidPayment
-    CAPTURE_FAILED --> VOID_FAILED : voidPayment
-    DECLINED --> [*]
-    RETRY_EXHAUSTED --> [*]
-    CAPTURED --> [*]
-    VOIDED --> [*]
-    VOID_FAILED --> [*]
-```
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
 classDiagram
     class Payment {
         <<aggregate>>
@@ -1949,6 +1919,36 @@ classDiagram
     Payment --> PaymentStatus : status
     style Payment fill:#fbd3ee,stroke:#333333,color:#111111
     style PaymentStatus fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> AUTHORIZATION_REQUESTED
+    AUTHORIZATION_REQUESTED --> AUTHORIZED : authorizePayment, reauthorizePayment
+    AUTHORIZATION_REQUESTED --> DECLINED : authorizePayment, reauthorizePayment
+    AUTHORIZATION_REQUESTED --> FAILED : authorizePayment, reauthorizePayment
+    FAILED --> FAILED : retryPayment
+    FAILED --> RETRY_EXHAUSTED : retryPayment
+    AUTHORIZED --> CAPTURED : capturePayment
+    AUTHORIZED --> CAPTURE_FAILED : capturePayment
+    AUTHORIZED --> VOIDED : voidPayment
+    AUTHORIZED --> VOID_FAILED : voidPayment
+    CAPTURE_FAILED --> VOIDED : voidPayment
+    CAPTURE_FAILED --> VOID_FAILED : voidPayment
+    DECLINED --> [*]
+    RETRY_EXHAUSTED --> [*]
+    CAPTURED --> [*]
+    VOIDED --> [*]
+    VOID_FAILED --> [*]
 ```
 
 <details>
@@ -3151,26 +3151,6 @@ config:
     transitionColor: "#888888"
     transitionLabelColor: "#111111"
 ---
-stateDiagram-v2
-    [*] --> SCHEDULED : scheduleFulfillment
-    [*] --> FAILED : scheduleFulfillment
-    SCHEDULED --> READY_TO_SHIP : markReadyToShip
-    SCHEDULED --> CANCELLED : cancelFulfillment
-    READY_TO_SHIP --> CANCELLED : cancelFulfillment
-    FAILED --> [*]
-    CANCELLED --> [*]
-```
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
 classDiagram
     class Fulfillment {
         <<aggregate>>
@@ -3219,6 +3199,26 @@ classDiagram
     style ShippingAddress fill:#ffffff,stroke:#333333,color:#111111
     style FulfillmentItem fill:#ffffff,stroke:#333333,color:#111111
     style FulfillmentStatus fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> SCHEDULED : scheduleFulfillment
+    [*] --> FAILED : scheduleFulfillment
+    SCHEDULED --> READY_TO_SHIP : markReadyToShip
+    SCHEDULED --> CANCELLED : cancelFulfillment
+    READY_TO_SHIP --> CANCELLED : cancelFulfillment
+    FAILED --> [*]
+    CANCELLED --> [*]
 ```
 
 <details>
@@ -3822,25 +3822,6 @@ config:
     transitionColor: "#888888"
     transitionLabelColor: "#111111"
 ---
-stateDiagram-v2
-    [*] --> PENDING
-    [*] --> SENT : sendOrderConfirmation, sendStockUnavailableNotification, sendOrderCancelledNotification
-    [*] --> FAILED : sendOrderConfirmation, sendStockUnavailableNotification, sendOrderCancelledNotification
-    SENT --> [*]
-    FAILED --> [*]
-    PENDING --> [*]
-```
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
 classDiagram
     class Notification {
         <<aggregate>>
@@ -3884,6 +3865,25 @@ classDiagram
     style NotificationType fill:#f2f2f2,stroke:#333333,color:#111111
     style NotificationChannel fill:#f2f2f2,stroke:#333333,color:#111111
     style NotificationStatus fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> PENDING
+    [*] --> SENT : sendOrderConfirmation, sendStockUnavailableNotification, sendOrderCancelledNotification
+    [*] --> FAILED : sendOrderConfirmation, sendStockUnavailableNotification, sendOrderCancelledNotification
+    SENT --> [*]
+    FAILED --> [*]
+    PENDING --> [*]
 ```
 
 <details>
@@ -4653,26 +4653,6 @@ config:
     transitionColor: "#888888"
     transitionLabelColor: "#111111"
 ---
-stateDiagram-v2
-    [*] --> DRAFT : createProduct
-    DRAFT --> DRAFT : updateProduct
-    PUBLISHED --> DRAFT : updateProduct
-    DRAFT --> PUBLISHED : publishProduct
-    DRAFT --> RETIRED : retireProduct
-    PUBLISHED --> RETIRED : retireProduct
-    RETIRED --> [*]
-```
-
-```mermaid
----
-config:
-  theme: default
-  themeVariables:
-    lineColor: "#888888"
-    edgeLabelBackground: "#ffffff"
-    transitionColor: "#888888"
-    transitionLabelColor: "#111111"
----
 classDiagram
     class Product {
         <<aggregate>>
@@ -4702,6 +4682,26 @@ classDiagram
     style Product fill:#fbd3ee,stroke:#333333,color:#111111
     style InventoryTrackingMode fill:#f2f2f2,stroke:#333333,color:#111111
     style ProductStatus fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> DRAFT : createProduct
+    DRAFT --> DRAFT : updateProduct
+    PUBLISHED --> DRAFT : updateProduct
+    DRAFT --> PUBLISHED : publishProduct
+    DRAFT --> RETIRED : retireProduct
+    PUBLISHED --> RETIRED : retireProduct
+    RETIRED --> [*]
 ```
 
 <details>
