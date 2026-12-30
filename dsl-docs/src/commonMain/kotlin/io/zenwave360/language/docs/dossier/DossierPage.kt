@@ -181,7 +181,7 @@ internal class DossierPage(private val input: DossierInput, private val outlines
     /** A link to a file of the sources, at a [line] or a [heading] of it (spec:flows/dossier#dos-r28). */
     private fun source(path: String, line: Int? = null, heading: String? = null, label: String? = null): String {
         val at = line?.let { "#L$it" } ?: heading?.ifEmpty { null }?.let { "#$it" }.orEmpty()
-        val name = page.code(model.fileName(path) + line?.let { ":$it" }.orEmpty())
+        val name = page.code(model.paths.shown(path) + line?.let { ":$it" }.orEmpty())
         return "[${label ?: name}](${if ("://" in path) path else Markdown.path(path)}$at)"
     }
 

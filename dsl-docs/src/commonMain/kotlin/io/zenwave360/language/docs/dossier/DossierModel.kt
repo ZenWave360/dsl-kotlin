@@ -288,8 +288,8 @@ internal class Flow(val document: FlowDocument, val id: String, contexts: List<C
 internal class Term(val id: String, val title: String, val elements: Set<String>, val written: GlossaryTerm?, /** Its id before the models had it. */ val word: String? = null)
 
 /** The sources of a dossier read once, with what each use case reaches. */
-internal class DossierModel(sources: List<DocsSource>, base: String? = null, since: DossierSince? = null, from: String? = null, added: List<String> = emptyList()) {
-    val paths = Paths(base)
+internal class DossierModel(sources: List<DocsSource>, base: String? = null, since: DossierSince? = null, from: String? = null, added: List<String> = emptyList(), root: String? = null) {
+    val paths = Paths(base, root)
     val problems = mutableListOf<DossierProblem>()
     private val unique = sources.map { it.copy(path = paths.of(it.path)) }.let { all ->
         all.groupBy { it.path }.filter { it.value.size > 1 }.keys.forEach { problem(DossierProblemKind.SOURCE, it, "the file is given more than once, only the first one is read") }

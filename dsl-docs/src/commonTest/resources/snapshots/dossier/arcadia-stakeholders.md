@@ -26,7 +26,7 @@ Stakeholders · 2026-12-24
   - the order is cancelled, because the payment, the shipping or the time to pay failed: nothing is charged
   - the order ends in one of these ways, but the message to the customer cannot be delivered
 - **Model:** [Place order flow](#place-order-flow)
-- **Source:** [`place-an-order.md`](arcadia-editions-architecture/use-cases/place-an-order.md)
+- **Source:** [`arcadia-editions-architecture/use-cases/place-an-order.md`](arcadia-editions-architecture/use-cases/place-an-order.md)
 
 ### Put a product on sale
 
@@ -36,7 +36,7 @@ Stakeholders · 2026-12-24
   - the product is published, and is on sale from its launch date
   - it is refused, because the product is already published or is retired
 - **Model:** [`publishProduct`](arcadia-editions-modulith-api/catalog-products-domain-model.zdl#L90), in Product Catalog
-- **Source:** [`put-a-product-on-sale.md`](arcadia-editions-architecture/use-cases/put-a-product-on-sale.md)
+- **Source:** [`arcadia-editions-architecture/use-cases/put-a-product-on-sale.md`](arcadia-editions-architecture/use-cases/put-a-product-on-sale.md)
 
 ## Glossary
 
@@ -76,7 +76,7 @@ payment has started, payment owns the end: at most 3 attempts of at most
 Redelivery: every policy is a no-op, with no event, when the aggregate is
 already in a target state of that command.
 
-Source: [`place-order-flow.zfl:70`](arcadia-editions-architecture/business-flows/place-order-flow.zfl#L70).
+Source: [`arcadia-editions-architecture/business-flows/place-order-flow.zfl:70`](arcadia-editions-architecture/business-flows/place-order-flow.zfl#L70).
 
 ### Happy path
 
@@ -131,7 +131,7 @@ Always true:
 
 ### `Order`
 
-In Orders Checkout. Source: [`orders-checkout-domain-model.zdl:27`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L27).
+In Orders Checkout. Source: [`arcadia-editions-modulith-api/orders-checkout-domain-model.zdl:27`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L27).
 
 ```mermaid
 ---
@@ -153,7 +153,7 @@ stateDiagram-v2
 
 ### `StockReservation`
 
-In Catalog Inventory. Source: [`catalog-inventory-domain-model.zdl:25`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L25).
+In Catalog Inventory. Source: [`arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl:25`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L25).
 
 ```mermaid
 ---
@@ -175,7 +175,7 @@ stateDiagram-v2
 
 ### `Payment`
 
-In Payments Processing. Source: [`payments-processing-domain-model.zdl:26`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L26).
+In Payments Processing. Source: [`arcadia-editions-modulith-api/payments-processing-domain-model.zdl:26`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L26).
 
 ```mermaid
 ---
@@ -209,7 +209,7 @@ stateDiagram-v2
 
 ### `Fulfillment`
 
-In Fulfillment Shipping. Source: [`fulfillment-shipping-domain-model.zdl:26`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L26).
+In Fulfillment Shipping. Source: [`arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl:26`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L26).
 
 ```mermaid
 ---
@@ -233,7 +233,7 @@ stateDiagram-v2
 
 ### `Notification`
 
-In Notifications Consumer. Source: [`notifications-consumer-domain-model.zdl:26`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L26).
+In Notifications Consumer. Source: [`arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl:26`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L26).
 
 ```mermaid
 ---
@@ -256,7 +256,7 @@ stateDiagram-v2
 
 ### `Product`
 
-In Product Catalog. Source: [`catalog-products-domain-model.zdl:21`](arcadia-editions-modulith-api/catalog-products-domain-model.zdl#L21).
+In Product Catalog. Source: [`arcadia-editions-modulith-api/catalog-products-domain-model.zdl:21`](arcadia-editions-modulith-api/catalog-products-domain-model.zdl#L21).
 
 ```mermaid
 ---

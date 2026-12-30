@@ -13,6 +13,7 @@ import io.zenwave360.language.zfl.semantic.Severity
  */
 data class NavigationGraph(
     val screens: List<NavigationScreen>,
+    val sequences: List<NavigationSequence>,
     val actions: List<NavigationAction>,
     val views: List<NavigationView>,
     val commands: List<NavigationCommand>,
@@ -58,8 +59,14 @@ data class NavigationScreen(
 )
 
 /**
+ * What one person does in a journey, step by step as the author wrote it (spec:flows/navigation-map#nav-r21). [steps] are the ids of its
+ * screens and actions, and the same one may be there again later. [name] is the heading of the journey, or the name of its [file].
+ */
+data class NavigationSequence(val name: String, val file: String, val actor: String?, val steps: List<String>)
+
+/**
  * A command on a screen (spec:flows/navigation-map#nav-r3), the one of [NavigationGraph.commands] with the id [command]. [isInZdl] is false when it is in no ZDL, and then nobody knows its errors,
- * and its input is what the event model writes, as [fieldsFrom] says: null when nothing does. [aggregate] is the one it changes, null when no ZDL says it. [states] are the ones where it can be used, none when it is in any. [zdl] is where the ZDL has it.
+ * and its input is what the event model writes, as [fieldsFrom] says: null when nothing does. [label] is the command as the event model writes it, `Booking.bookSlot`. [aggregate] is the one it changes, null when no ZDL says it. [states] are the ones where it can be used, none when it is in any. [zdl] is where the ZDL has it.
  */
 data class NavigationAction(
     val id: String,
@@ -69,6 +76,7 @@ data class NavigationAction(
     val service: String?,
     val aggregate: String?,
     val name: String,
+    val label: String,
     val title: String,
     val description: String?,
     val isInZdl: Boolean,
@@ -150,6 +158,8 @@ data class NavigationView(
     val module: String?,
     val service: String?,
     val name: String,
+    /** As the event model writes it, `Booking.listMyBookings`. */
+    val label: String,
     val title: String,
     val description: String?,
     val kind: NavigationViewKind?,

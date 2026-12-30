@@ -86,7 +86,7 @@ class DossierEventModelsTest {
     @Test
     fun aUseCaseShowsItsDiagramAndTheOthersLinkToIt() {
         val content = docs.dossier(club(book, useCase("Again", "[the booking](../em/citizen.md#book-a-slot)"))).content
-        assertContains(content, "- **Outcomes:**\n  - it is booked\n- **Model:** [citizen: Book a slot](#citizen-book-a-slot)\n- **Source:** [`Book.md`](use-cases/Book.md)\n\n#### citizen: Book a slot\n\nSource: [`citizen.md`](em/citizen.md#book-a-slot).\n\n```mermaid\neventmodeling\n")
+        assertContains(content, "- **Outcomes:**\n  - it is booked\n- **Model:** [citizen: Book a slot](#citizen-book-a-slot)\n- **Source:** [`use-cases/Book.md`](use-cases/Book.md)\n\n#### citizen: Book a slot\n\nSource: [`em/citizen.md`](em/citizen.md#book-a-slot).\n\n```mermaid\neventmodeling\n")
         assertContains(content, "- **Model:** [the booking](#citizen-book-a-slot)")
         assertEquals(1, Regex("```mermaid").findAll(content).count())
     }
@@ -105,7 +105,7 @@ class DossierEventModelsTest {
     fun aLinkWithoutAnAnchorHasEveryDiagram() {
         val content = docs.dossier(club(useCase("All", "[citizen](../em/citizen.md)"))).content
         assertContains(content, "- **Model:** [Book a slot](#book-a-slot), [Look](#look)")
-        assertContains(content, "#### Look\n\nSource: [`citizen.md`](em/citizen.md#look).\n\n```mermaid")
+        assertContains(content, "#### Look\n\nSource: [`em/citizen.md`](em/citizen.md#look).\n\n```mermaid")
     }
 
     @Test
@@ -161,13 +161,24 @@ class DossierEventModelsTest {
         val content = docs.dossier(club(book, preset = DossierPreset.ARCHITECTS)).content
         fun line(text: String) = bookings.lines().indexOfFirst { text in it } + 1
         for (text in listOf("@aggregate entity Booking", "bookSlot(BookSlot)", "listMyBookings()", "event BookingConfirmed")) {
-            assertContains(content, "[`bookings.zdl:${line(text)}`](models/bookings.zdl#L${line(text)})")
+            assertContains(content, "[`models/bookings.zdl:${line(text)}`](models/bookings.zdl#L${line(text)})")
         }
-        assertContains(content, "Source: [`bookings.zdl`](models/bookings.zdl).")
+        assertContains(content, "Source: [`models/bookings.zdl`](models/bookings.zdl).")
 
         // What is not in the document is linked where it is written.
         val stakeholders = docs.dossier(club(useCase("Change", "[modify](../models/bookings.zdl#BookingService.modifyBooking)"))).content
         assertContains(stakeholders, "- **Model:** [`modifyBooking`](models/bookings.zdl#L${line("modifyBooking(")}), in ")
+    }
+
+    /** spec:flows/dossier#dos-r32 */
+    @Test
+    fun aFileIsNamedByItsPathFromTheRootOfItsRepository() {
+        val input = club(book).copy(base = "C:/work/club/docs")
+        fun source(root: String?) = docs.dossier(input.copy(root = root)).content.lines().first { it.startsWith("- **Source:**") }
+        assertEquals("- **Source:** [`docs/use-cases/Book.md`](use-cases/Book.md)", source("C:/work/club"))
+        assertEquals("- **Source:** [`use-cases/Book.md`](use-cases/Book.md)", source("C:/work/club/docs/"))
+        // Without a root, or with one that does not hold the dossier.
+        for (root in listOf(null, "C:/work/other")) assertEquals("- **Source:** [`use-cases/Book.md`](use-cases/Book.md)", source(root))
     }
 
     @Test

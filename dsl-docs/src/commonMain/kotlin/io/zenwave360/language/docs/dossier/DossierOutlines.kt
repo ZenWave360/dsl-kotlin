@@ -392,7 +392,7 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
     companion object {
         fun of(input: DossierInput, model: DossierModel = modelOf(input)): DossierOutlines = DossierOutlines(input, model).withTheIteration().withTheProject()
 
-        private fun modelOf(input: DossierInput) = DossierModel(input.sources, input.base, input.since, input.selection.from, input.selection.files)
+        private fun modelOf(input: DossierInput) = DossierModel(input.sources, input.base, input.since, input.selection.from, input.selection.files, input.root)
 
         /** What is in the document also without the diagrams inside it. */
         private val WITH_DIAGRAMS = setOf(USE_CASE, AGGREGATE, COMMAND)

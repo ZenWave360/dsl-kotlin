@@ -4,8 +4,21 @@ package io.zenwave360.language.docs.dossier
  * The paths of a dossier, relative to its base folder and without `.` or inner `..`, or addresses such as `https://…`. With [base], the
  * place of that folder, a path that leaves it and comes back is the one inside it.
  */
-internal class Paths(base: String?) {
-    private val base: List<String> = base.orEmpty().replace('\\', '/').split('/').filter { it.isNotEmpty() && it != "." }
+internal class Paths(base: String?, root: String? = null) {
+    private val base: List<String> = place(base)
+
+    /** The folder of the repository, when it is above [base]. */
+    private val root: List<String>? = root?.let(::place)?.takeIf { this.base.take(it.size) == it }
+
+    private fun place(path: String?) = path.orEmpty().replace('\\', '/').split('/').filter { it.isNotEmpty() && it != "." }
+
+    /** How the document names a file: from the root of its repository, or else from the folder of the dossier. */
+    fun shown(path: String): String {
+        val root = root ?: return path
+        if (ADDRESS.containsMatchIn(path)) return path
+        val place = normal(base + path.segments())
+        return if (place.take(root.size) == root) place.drop(root.size).joinToString("/") else path
+    }
 
     /** A path as the caller gives it: nothing in it is encoded. */
     fun of(path: String): String = if (ADDRESS.containsMatchIn(path)) path else join(path.segments())

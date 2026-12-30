@@ -18,13 +18,14 @@ import kotlinx.serialization.json.put
  * ```
  * place    { file, line, column, endColumn }
  * field    { name, title, type?, isList, required, values: [string], description?, fields: [field] }
- * graph    { screens, actions, views, commands, events, flows, edges, unused, findings, files }
+ * graph    { screens, sequences, actions, views, commands, events, flows, edges, unused, findings, files }
  * screens  [{ id, actor?, actorTitle?, title, origin: "model" | "unnamed" | "zdl", isEntry, views: [id], actions: [id], journeys: [string], sources: [place] }]
- * actions  [{ id, screen: id, command: id, module?, service?, aggregate?, name, title, description?, isInZdl, fieldsFrom?: "zdl" | "model", states: [string],
+ * sequences [{ name, file, actor?, steps: [id] }]
+ * actions  [{ id, screen: id, command: id, module?, service?, aggregate?, name, label, title, description?, isInZdl, fieldsFrom?: "zdl" | "model", states: [string],
  *             input: [field & { origin?: "shown" | "typed" | "missing" }],
  *             results: [{ kind: "event" | "error" | "view", name, title, description?, to?: id, staysOnForm, page?, arrival?: "response" | "redirect" }],
  *             journeys: [string], sources: [place], zdl?: place }]
- * views    [{ id, module?, service?, name, title, description?, kind?: "list" | "detail", fieldsFrom?: "zdl" | "model", type?, input: [field], output: [field], sources: [place], zdl?: place, diagram?: mermaid }]
+ * views    [{ id, module?, service?, name, label, title, description?, kind?: "list" | "detail", fieldsFrom?: "zdl" | "model", type?, input: [field], output: [field], sources: [place], zdl?: place, diagram?: mermaid }]
  * commands [{ id, module?, service?, aggregate?, name, title, description?, isInZdl, fieldsFrom?: "zdl" | "model", input: [field], actions: [id], sources: [place], zdl?: place, diagram?: mermaid }]
  * events   [{ id, module?, name, title, description?, isInZdl, fieldsFrom?: "zdl" | "model", fields: [field],
  *             reactions: [{ kind: "start" | "when" | "timer" | "listener", flow?, module?, service?, command?, place }], sources: [place], zdl?: place, diagram?: mermaid }]
@@ -55,6 +56,12 @@ private fun json(graph: NavigationGraph): JsonObject = buildJsonObject {
         strings("journeys", it.journeys)
         list("sources", it.sources) { place -> place(place) }
     }
+    list("sequences", graph.sequences) {
+        put("name", it.name)
+        put("file", it.file)
+        put("actor", it.actor)
+        strings("steps", it.steps)
+    }
     list("actions", graph.actions) {
         put("id", it.id)
         put("screen", it.screen)
@@ -63,6 +70,7 @@ private fun json(graph: NavigationGraph): JsonObject = buildJsonObject {
         put("service", it.service)
         put("aggregate", it.aggregate)
         put("name", it.name)
+        put("label", it.label)
         put("title", it.title)
         put("description", it.description)
         put("isInZdl", it.isInZdl)
@@ -91,6 +99,7 @@ private fun json(graph: NavigationGraph): JsonObject = buildJsonObject {
         put("module", it.module)
         put("service", it.service)
         put("name", it.name)
+        put("label", it.label)
         put("title", it.title)
         put("description", it.description)
         put("kind", it.kind?.let(::name))

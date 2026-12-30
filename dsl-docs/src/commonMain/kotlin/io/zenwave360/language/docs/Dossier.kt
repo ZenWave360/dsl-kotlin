@@ -48,7 +48,8 @@ data class DossierSince(val label: String, val sources: List<DocsSource>, val mi
  * its own folder, whatever the workspace is. They are as on disk, not encoded, or the address of a file that is not there, such as
  * `https://…`. [base] is where that folder is, as a path from the root of the disk or of the workspace: with it a link that leaves the
  * folder and comes back, `../flows/buy.zfl` inside `flows`, finds `buy.zfl`. [title] defaults to what the titles of the models share. [date] is printed only when given, so the output never depends on the clock. With [since] the document says what changed.
- * It is not part of the selection, and has nothing to do with [base].
+ * It is not part of the selection, and has nothing to do with [base]. [root] is where the repository is, a path as [base]: with both, the
+ * document names each file by its path from there (spec:flows/dossier#dos-r32). Without them, by its path from the folder of the dossier.
  */
 @Serializable
 data class DossierInput(
@@ -59,6 +60,7 @@ data class DossierInput(
     val versions: List<DossierVersion> = emptyList(),
     val base: String? = null,
     val since: DossierSince? = null,
+    val root: String? = null,
 )
 
 /** One change of a selection, what [DslDocs.dossierCheck], [DslDocs.dossierFull] and [DslDocs.dossierPreset] do. */

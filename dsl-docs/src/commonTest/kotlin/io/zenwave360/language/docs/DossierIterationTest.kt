@@ -94,13 +94,13 @@ class DossierIterationTest {
     @Test
     fun stakeholdersReadWhatIsGuaranteedAndWhy() {
         val content = docs.dossier(input()).content
-        assertContains(content, "## Iteration 02-refund\n\n**Goal:** a customer gets the money back without calling us\n\n**Left out**\n\n- Partial refunds: scope, \"Not now\".\n\nSource: [`iteration.md`](iterations/02-refund/iteration.md).\n\n## Use cases\n")
+        assertContains(content, "## Iteration 02-refund\n\n**Goal:** a customer gets the money back without calling us\n\n**Left out**\n\n- Partial refunds: scope, \"Not now\".\n\nSource: [`iterations/02-refund/iteration.md`](iterations/02-refund/iteration.md).\n\n## Use cases\n")
         assertContains(content, "  1. one\n  2. two\n  3. three\n- **In this iteration:** outcomes 1, 3\n")
         assertContains(content, "  - one\n  - two\n  - three\n- **Model:** `cancelOrder`".substringBefore("`cancel"))
         assertContains(
             content,
-            "## Guarantees\n\nApproved: 2026-12-28. Source: [`verification-contract.md`](iterations/02-refund/verification-contract.md).\n\n### G6 Never more than paid\n\n" +
-                "The total refunded is never more than what was captured.\n\n- **Why it matters:** it is money.\n- **Source:** [`verification-contract.md`](iterations/02-refund/verification-contract.md#g6-never-more-than-paid)\n",
+            "## Guarantees\n\nApproved: 2026-12-28. Source: [`iterations/02-refund/verification-contract.md`](iterations/02-refund/verification-contract.md).\n\n### G6 Never more than paid\n\n" +
+                "The total refunded is never more than what was captured.\n\n- **Why it matters:** it is money.\n- **Source:** [`iterations/02-refund/verification-contract.md`](iterations/02-refund/verification-contract.md#g6-never-more-than-paid)\n",
         )
         assertFalse("Technique" in content || "Notes" in content)
     }

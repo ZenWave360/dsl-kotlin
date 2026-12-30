@@ -269,7 +269,7 @@ class DossierTest {
         assertEquals(listOf("Shop - Orders", "Shop - Billing"), checked(architects, DossierNodeKind.BLUEPRINT))
         // It hides nothing: the same elements in both.
         assertEquals(nodes(architects).map { it.id }.toSet(), nodes(stakeholders).map { it.id }.toSet())
-        assertContains(docs.dossier(architects).content, "## Architecture decisions\n\n- Use one database: [`1.md`](adr/1.md)")
+        assertContains(docs.dossier(architects).content, "## Architecture decisions\n\n- Use one database: [`adr/1.md`](adr/1.md)")
         assertFalse("Architecture decisions" in docs.dossier(stakeholders).content)
     }
 
@@ -405,7 +405,7 @@ class DossierTest {
         val input = shop().let { it.copy(selection = docs.dossierFull(it, ordersPath, true)) }
         val content = docs.dossier(input).content
         val created = section(content, "##### `OrderCreated`")
-        assertContains(created, "It was created.\n\n- Emitted by: [`createOrder`](#createorder)\n- Channel: `orders`\n- Topic: `shop.orders`\n- Key: `orderId`\n- Source: [`orders.zdl:34`](models/orders.zdl#L34)\n\n```mermaid\n")
+        assertContains(created, "It was created.\n\n- Emitted by: [`createOrder`](#createorder)\n- Channel: `orders`\n- Topic: `shop.orders`\n- Key: `orderId`\n- Source: [`models/orders.zdl:34`](models/orders.zdl#L34)\n\n```mermaid\n")
         assertContains(created, "<details>\n<summary>Fields of OrderCreated (1)</summary>\n\n")
         val paid = section(content, "##### `OrderPaid`")
         assertContains(paid, "- Topic: `shop.paid`\n- Source: ")
@@ -420,7 +420,7 @@ class DossierTest {
         val input = shop().let { it.copy(selection = docs.dossierFull(it, ordersPath, true)) }
         val content = docs.dossier(input).content
         val create = section(content, "##### `createOrder`")
-        assertContains(create, "Creates it.\n\n- Triggered by: `POST /orders`\n- Emits: [`OrderCreated`](#ordercreated)\n- Output: [`Order`](#aggregate-order)\n- Source: [`orders.zdl:20`](models/orders.zdl#L20)\n\n")
+        assertContains(create, "Creates it.\n\n- Triggered by: `POST /orders`\n- Emits: [`OrderCreated`](#ordercreated)\n- Output: [`Order`](#aggregate-order)\n- Source: [`models/orders.zdl:20`](models/orders.zdl#L20)\n\n")
         // A type that contains itself is opened once.
         assertContains(create, "<summary>Input OrderInput (2)</summary>")
         assertEquals(1, create.lines().count { it == "`Node`" })
@@ -433,7 +433,7 @@ class DossierTest {
     @Test
     fun anAggregateShowsItsLifecycleAndItsFoldedFields() {
         val order = section(docs.dossier(shop()).content, "#### Aggregate `Order`")
-        assertContains(order, "An order \\| with a pipe.\n\nSource: [`orders.zdl:6`](models/orders.zdl#L6).\n\n```mermaid\n")
+        assertContains(order, "An order \\| with a pipe.\n\nSource: [`models/orders.zdl:6`](models/orders.zdl#L6).\n\n```mermaid\n")
         assertContains(order, "stateDiagram-v2")
         assertContains(order, "<details>\n<summary>Fields of Order (3)</summary>\n\n| Field | Type | Required | Description |\n")
         assertTrue(order.indexOf("stateDiagram") < order.indexOf("<details>"))
@@ -466,7 +466,7 @@ class DossierTest {
         assertFalse("classDiagram" in stakeholders)
         val order = section(stakeholders, "### `Order`")
         assertContains(order, "An order \\| with a pipe.\n\n")
-        assertContains(order, "Source: [`orders.zdl:6`](models/orders.zdl#L6).\n\n```mermaid\n")
+        assertContains(order, "Source: [`models/orders.zdl:6`](models/orders.zdl#L6).\n\n```mermaid\n")
         assertEquals(1, lifecycles(stakeholders))
         assertTrue(stakeholders.indexOf("## Glossary") < stakeholders.indexOf("## Lifecycles"))
     }
