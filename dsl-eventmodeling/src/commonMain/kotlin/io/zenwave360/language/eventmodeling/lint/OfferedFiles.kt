@@ -13,8 +13,16 @@ import kotlin.jvm.JvmStatic
  * A ZDL that the host has. It is parsed at most once, and only if a check needs it, so a host with many files can offer all of
  * them; one that checks often keeps the same object while the text does not change.
  */
-class ZdlFile private constructor(val path: String, private val text: (() -> String)?, parsed: ZdlModel?) {
+class ZdlFile private constructor(
+    val path: String,
+    private val text: (() -> String)?,
+    parsed: ZdlModel?,
+    /** Whether the project names it in its `spec` block: it goes before the others with its `id` (spec:flows/project-spec#ps-r5). */
+    val isOfProject: Boolean = false,
+) {
     constructor(path: String, text: String) : this(path, { text }, null)
+
+    constructor(path: String, text: String, isOfProject: Boolean) : this(path, { text }, null, isOfProject)
 
     constructor(path: String, model: ZdlModel) : this(path, null, model)
 

@@ -62,6 +62,16 @@ class ModulesTest {
         assertEquals(listOf("em.module-ambiguous" to "'Shop' is acme:shop, which several files have: /work/one/shop.zdl, /work/two/shop.zdl."), found)
     }
 
+    /** spec:flows/project-spec#ps-r5 */
+    @Test
+    fun ofSeveralCopiesTheOneOfTheProjectWins() {
+        fun own(path: String, event: String = "Done") = ZdlFile(path, "config { id \"acme:shop\" }\nevent $event { a String }", isOfProject = true)
+        val copy = zdl("/work/app/docs/shop.zdl", "acme:shop", event = "Old")
+        assertFound("Shop", copy, own("/work/modulith/shop.zdl"))
+        assertFound("Shop", own("/work/modulith/shop.zdl"), copy)
+        assertEquals("em.module-ambiguous", find("Shop", copy, own("/work/one/shop.zdl"), own("/work/two/shop.zdl")).single().first)
+    }
+
     @Test
     fun theSameFileOfferedTwiceIsOne() = assertFound("Shop", zdl("/work/one/shop.zdl", "acme:shop"), zdl("/work/one/../one/shop.zdl", "acme:shop"))
 
