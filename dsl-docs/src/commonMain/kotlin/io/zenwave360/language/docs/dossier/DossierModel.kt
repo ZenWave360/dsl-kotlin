@@ -16,7 +16,10 @@ import io.zenwave360.language.docs.pages.ZdlDocument
 import io.zenwave360.language.eventmodeling.lint.ZdlFile
 import io.zenwave360.language.zdl.statemachine.ZdlStateMachines
 import io.zenwave360.language.zdl.view.CommandAdapter
+import io.zenwave360.language.zdl.view.AggregateLifecycle
 import io.zenwave360.language.zdl.view.ZdlAggregate
+import io.zenwave360.language.zdl.view.ZdlAggregateToMermaidClassDiagramTransformer
+import io.zenwave360.language.zdl.view.ZdlLifecycleToMermaidStateDiagramTransformer
 import io.zenwave360.language.zdl.view.ZdlCommand
 import io.zenwave360.language.zdl.view.ZdlDomain
 import io.zenwave360.language.zdl.view.ZdlRule
@@ -24,6 +27,9 @@ import io.zenwave360.language.zdl.view.ZdlType
 import io.zenwave360.language.zdl.view.ZdlTypeKind
 import io.zenwave360.language.zfl.semantic.ZflFlow
 import io.zenwave360.language.zfl.semantic.calls
+
+/** A class diagram with more than these is too small to read in a page. It can still be chosen. */
+private const val MAX_CLASSES = 40
 
 /** A bounded context: a ZDL with its elements by id. */
 internal class Context(val source: DocsSource) {
@@ -98,6 +104,16 @@ internal class Context(val source: DocsSource) {
     fun ruleId(r: ZdlRule) = "$id#rules.${ruleKey(r.aggregate, r.name)}"
 
     val allIds: List<String> by lazy { commands.map(::commandId) + aggregates.map(::aggregateId) + entities.map { entityId(it.name) } + events.map { eventId(it.name) } + rules.map(::ruleId) }
+
+    /** The lifecycle of each aggregate that has one with transitions, by its name. */
+    val lifecycles: Map<String, AggregateLifecycle> by lazy { ZdlLifecycleToMermaidStateDiagramTransformer().transform(domain).associateBy { it.aggregate } }
+
+    /** The class diagram of each aggregate whose root is an entity, by its name. */
+    val classDiagrams: Map<String, String> by lazy { ZdlAggregateToMermaidClassDiagramTransformer().transform(domain).aggregates.associate { it.aggregate to it.mermaid } }
+
+    /** Whether a class diagram with [types] and what their fields reach can be read. */
+    fun isReadable(vararg types: String?): Boolean = types.filterNotNull().flatMap { type -> inside.getOrPut(type) { typesInside(type) } }.toSet().size <= MAX_CLASSES
+    private val inside = mutableMapOf<String, List<String>>()
 
     /** The entities that have an entry of their own in the document. */
     val ownEntry: Set<String> by lazy { domain.aggregateRoots + entityNames }

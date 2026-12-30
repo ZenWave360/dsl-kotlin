@@ -135,7 +135,7 @@ class DossierTest {
         return docs.dossierOutline(input).parts.flatMap(::all)
     }
 
-    private fun checked(input: DossierInput, vararg kinds: DossierNodeKind) = nodes(input).filter { it.kind in kinds && it.checked }.map { it.title }
+    private fun checked(input: DossierInput, vararg kinds: DossierNodeKind) = nodes(input).filter { it.kind in kinds && it.checked && !it.id.startsWith("lifecycle:") }.map { it.title }
 
     private val elements = arrayOf(DossierNodeKind.COMMAND, DossierNodeKind.AGGREGATE, DossierNodeKind.EVENT, DossierNodeKind.RULE)
 
@@ -261,8 +261,8 @@ class DossierTest {
         val adr = DocsSource(SourceKind.ADR, "adr/1.md", "# Use one database\n")
         val stakeholders = shop("[f](../flows/buy.zfl)", preset = DossierPreset.STAKEHOLDERS, extra = listOf(adr))
         val architects = shop("[f](../flows/buy.zfl)", extra = listOf(adr))
-        assertEquals(listOf("useCases" to true, "glossary" to true, "flows" to true, "blueprints" to true, "adrs" to false), parts(stakeholders))
-        assertEquals(listOf("useCases" to true, "flows" to true, "blueprints" to true, "adrs" to true, "glossary" to true), parts(architects))
+        assertEquals(listOf("useCases" to true, "glossary" to true, "flows" to true, "lifecycles" to true, "blueprints" to true, "adrs" to false), parts(stakeholders))
+        assertEquals(listOf("useCases" to true, "flows" to true, "blueprints" to true, "adrs" to true, "glossary" to true, "lifecycles" to false), parts(architects))
         assertEquals(listOf("steps", "ends", "rules"), blocks(stakeholders))
         assertEquals(listOf("happyPath", "alternativePaths", "ends", "systems", "rules"), blocks(architects))
         assertEquals(emptyList(), checked(stakeholders, DossierNodeKind.BLUEPRINT))
@@ -448,6 +448,49 @@ class DossierTest {
         assertContains(section(content, "### Billing"), "- Emits: [`OrderPaid`](#orderpaid-1)")
         assertContains(section(content, "### Billing"), "- Output: [`Order`](#aggregate-order-1)")
         assertContains(section(content, "### Orders"), "- Emits: [`OrderPaid`](#orderpaid)")
+    }
+
+    // ---- the diagrams, dos-r29 -----------------------------------------------------------------
+
+    @Test
+    fun eachPresetHasItsDiagrams() {
+        fun lifecycles(content: String) = content.lines().count { it == "stateDiagram-v2" }
+        val architects = docs.dossier(shop()).content
+        assertFalse("## Lifecycles" in architects)
+        assertContains(section(architects, "#### Aggregate `Order`"), "classDiagram")
+        val create = section(architects, "##### `createOrder`")
+        assertContains(create, "\n\n<details>\n<summary>Diagram of createOrder</summary>\n\n```mermaid\n")
+        assertTrue(create.indexOf("Diagram of createOrder") < create.indexOf("Input OrderInput"))
+
+        val stakeholders = docs.dossier(shop(preset = DossierPreset.STAKEHOLDERS)).content
+        assertFalse("classDiagram" in stakeholders)
+        val order = section(stakeholders, "### `Order`")
+        assertContains(order, "An order \\| with a pipe.\n\n")
+        assertContains(order, "Source: [`orders.zdl:6`](models/orders.zdl#L6).\n\n```mermaid\n")
+        assertEquals(1, lifecycles(stakeholders))
+        assertTrue(stakeholders.indexOf("## Glossary") < stakeholders.indexOf("## Lifecycles"))
+    }
+
+    @Test
+    fun aDiagramIsChosenApartFromItsElement() {
+        val input = shop()
+        val order = "$ordersPath#aggregates.Order"
+        fun DossierSelection.check(id: String, value: Boolean) = docs.dossierCheck(input.copy(selection = this), id, value)
+        fun content(selection: DossierSelection) = section(docs.dossier(input.copy(selection = selection)).content, "#### Aggregate `Order`")
+        val none = input.selection.check("$order#states", false).check("$order#classes", false)
+        assertFalse("```mermaid" in content(none))
+        // The element comes back as it was, without its diagrams.
+        assertFalse("```mermaid" in content(none.check(order, false).check(order, true)))
+        assertContains(content(none.check("$order#states", true)), "stateDiagram-v2")
+    }
+
+    /** A dossier saved before there were diagrams to choose has the ones of its preset. */
+    @Test
+    fun aDossierWithoutDiagramsInItsFileHasTheOnesOfThePreset() {
+        val input = shop()
+        fun without(items: List<DossierItem>): List<DossierItem> = items.map { item -> item.copy(items = without(item.items.filter { !it.id.endsWith("#states") && !it.id.endsWith("#classes") })) }
+        val saved = docs.dossierCheck(input, "adrs", true).let { it.copy(items = without(it.items!!)) }
+        assertEquals(docs.dossier(input).content, docs.dossier(input.copy(selection = saved)).content)
     }
 
     // ---- glossary and versions, dos-r12, dos-r13 ---------------------------------------------

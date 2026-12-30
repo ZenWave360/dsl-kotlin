@@ -33,6 +33,16 @@ internal object Ids {
     const val BLUEPRINTS = "blueprints"
     const val ADRS = "adrs"
     const val GLOSSARY = "glossary"
+    const val LIFECYCLES = "lifecycles"
+
+    /** An aggregate in the section of lifecycles. The one of its blueprint has the id of the aggregate. */
+    fun lifecycle(aggregate: String): String = "$LIFECYCLE_OF$aggregate"
+    fun lifecycleAggregate(id: String): String = id.removePrefix(LIFECYCLE_OF)
+    private const val LIFECYCLE_OF = "lifecycle:"
+
+    /** The diagrams of an aggregate and the one of a command, after its id (spec:flows/dossier#dos-r29). */
+    const val STATES = "#states"
+    const val CLASSES = "#classes"
 
     /** A part of an event model inside a use case: the same one may be in several. */
     fun eventModel(useCase: String, part: String): String = "$useCase$EVENT_MODEL_OF$part"
@@ -201,9 +211,17 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
             val entities = context.entities.associateBy { context.entityId(it.name) }
             val children = listOfNotNull(
                 DossierNode("${context.id}#apis", BLOCK, "APIs", true),
-                group("aggregates", "Aggregates", inStory(aggregates.keys).map { node(it, AGGREGATE, aggregates.getValue(it).name) }),
+                group("aggregates", "Aggregates", inStory(aggregates.keys).map { id ->
+                    val name = aggregates.getValue(id).name
+                    node(id, AGGREGATE, name, children = listOfNotNull(
+                        DossierNode(id + Ids.STATES, BLOCK, "Lifecycle diagram", true).takeIf { name in context.lifecycles },
+                        DossierNode(id + Ids.CLASSES, BLOCK, "Class diagram", architects && context.isReadable(aggregates.getValue(id).root)).takeIf { name in context.classDiagrams },
+                    ))
+                }),
                 if (entities.isEmpty()) null else group("entities", "Entities", inStory(entities.keys).map { node(it, ENTITY, entities.getValue(it).name) }),
-                group("commands", "Commands", inStory(commands.keys).map { id -> commands.getValue(id).let { node(id, COMMAND, "${it.owner}.${it.name}") } }),
+                group("commands", "Commands", inStory(commands.keys).map { id -> commands.getValue(id).let { node(id, COMMAND, "${it.owner}.${it.name}", children = listOfNotNull(
+                    DossierNode(id + Ids.CLASSES, BLOCK, "Class diagram", architects && context.isReadable(it.parameter, it.returnType)).takeIf { _ -> context.domain.services.any { s -> s.name == it.owner } },
+                )) } }),
                 group("events", "Events", inStory(events.keys).map { node(it, EVENT, events.getValue(it).name) }),
                 // The order of the rules is the one their author gave.
                 group("rules", "Rules", rules.keys.map { id -> rules.getValue(id).let { node(id, RULE, ruleKey(it.aggregate, it.name)) } }),
@@ -213,10 +231,14 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
         }
         val contexts = story.mapNotNull { model.contextOf(it) }.distinct().let { it + (model.contexts - it.toSet()) }
         val blueprints = part(Ids.BLUEPRINTS, "Blueprints", true, contexts.map(::blueprint))
+        val lifecycles = part(Ids.LIFECYCLES, "Lifecycles", !architects, contexts.flatMap { context ->
+            val aggregates = context.aggregates.filter { it.name in context.lifecycles }.associateBy(context::aggregateId)
+            inStory(aggregates.keys).map { id -> DossierNode(Ids.lifecycle(id), AGGREGATE, aggregates.getValue(id).name, id in reached, usedBy = usedBy[id].orEmpty()) }
+        })
         val adrs = part(Ids.ADRS, "Architecture decisions", architects, model.adrs.map { DossierNode(it.path, DossierNodeKind.ADR, heading(it.content) ?: it.path, true) })
         val elements = listOf(blueprints).elements(preset)
         val glossary = part(Ids.GLOSSARY, "Glossary", true, terms.values.map { t -> DossierNode(t.id, TERM, t.title, t.isIn(elements), usedBy = t.elements.flatMap { usedBy[it].orEmpty() }.distinct()) })
-        return if (architects) listOf(useCases, flows, blueprints, adrs, glossary) else listOf(useCases, glossary, flows, blueprints, adrs)
+        return if (architects) listOf(useCases, flows, blueprints, adrs, glossary, lifecycles) else listOf(useCases, glossary, flows, lifecycles, blueprints, adrs)
     }
 
     // ---- the glossary ------------------------------------------------------------------------
@@ -273,7 +295,10 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
                 return@mapNotNull missing(item)
             }
             if (item.stale) back = true
-            node.copy(checked = item.checked || full && item.stale && !item.byHand, full = item.full && node.kind == BLUEPRINT, new = item.new, byHand = item.byHand, children = merge(node.children, item.items, full || item.full, shown && item.checked))
+            // Saved before its diagrams could be chosen: they are the ones of the preset.
+            val children = if (node.kind in WITH_DIAGRAMS && item.items.isEmpty()) node.children.map { if (full || item.full) it.copy(checked = true, byHand = true) else it }
+                else merge(node.children, item.items, full || item.full, shown && item.checked)
+            node.copy(checked = item.checked || full && item.stale && !item.byHand, full = item.full && node.kind == BLUEPRINT, new = item.new, byHand = item.byHand, children = children)
         }
         val ids = known.map { it.id }.toSet()
         // Inside a new flow or blueprint the checks of the preset stay: they wait for someone to check it.
@@ -296,7 +321,7 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
     /** Sets the node [id]; checking it also checks what is above it, and everything inside when nothing there is checked. */
     private fun DossierNode.check(id: String, value: Boolean): DossierNode {
         if (this.id == id) {
-            val fill = value && children.isNotEmpty() && children.none { it.anyLeafChecked() }
+            val fill = value && kind !in WITH_DIAGRAMS && children.isNotEmpty() && children.none { it.anyLeafChecked() }
             return (if (fill) updateFound { it.setByHand(true) } else this).update { it.copy(new = false) }.copy(checked = value, byHand = true, stale = stale || kind == MISSING)
         }
         val changed = children.map { it.check(id, value) }
@@ -308,7 +333,7 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
 
     private fun DossierNode.hasMissing(): Boolean = kind == MISSING || children.any { it.hasMissing() }
 
-    private fun DossierNode.anyLeafChecked(): Boolean = if (children.isEmpty() || kind == USE_CASE) checked && kind != MISSING && !id.endsWith("#apis") else children.any { it.anyLeafChecked() }
+    private fun DossierNode.anyLeafChecked(): Boolean = if (children.isEmpty() || kind in WITH_DIAGRAMS) checked && kind != MISSING && !id.endsWith("#apis") else children.any { it.anyLeafChecked() }
 
     private fun checks(nodes: List<DossierNode>): Map<String, Boolean> {
         val result = mutableMapOf<String, Boolean>()
@@ -318,6 +343,8 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
     }
 
     companion object {
+        /** What is in the document also without the diagrams inside it. */
+        private val WITH_DIAGRAMS = setOf(USE_CASE, AGGREGATE, COMMAND)
         private val STAKEHOLDER_BLOCKS = setOf("steps", "ends", "rules")
         private val ARCHITECT_BLOCKS = setOf("happyPath", "alternativePaths", "ends", "systems", "rules")
 

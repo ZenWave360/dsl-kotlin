@@ -205,6 +205,64 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class Order {
+        <<aggregate>>
+        String orderId
+        OrderStatus status
+        String customerId
+        String customerEmail
+        String paymentMethodId
+        @json OrderItem[] items
+        @json ShippingAddress shippingAddress
+        BigDecimal totalAmount
+        String currency
+        Instant createdAt
+        Instant confirmedAt
+        Instant cancelledAt
+        String cancellationReason
+    }
+    class OrderItem {
+        <<embedded>>
+        String sku
+        Integer quantity
+        BigDecimal unitPrice
+    }
+    class ShippingAddress {
+        <<embedded>>
+        String name
+        String line1
+        String line2
+        String city
+        String region
+        String postalCode
+        String country
+    }
+    class OrderStatus {
+        <<enumeration>>
+        CREATED = 1
+        CONFIRMED = 2
+        CANCELLED = 3
+    }
+    Order --> OrderStatus : status
+    Order *-- "*" OrderItem : items
+    Order *-- ShippingAddress : shippingAddress
+    style Order fill:#fbd3ee,stroke:#333333,color:#111111
+    style OrderItem fill:#ffffff,stroke:#333333,color:#111111
+    style ShippingAddress fill:#ffffff,stroke:#333333,color:#111111
+    style OrderStatus fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
 <details>
 <summary>Fields of Order (13)</summary>
 
@@ -267,6 +325,156 @@ Persists the Order only on OrderCreated; StockUnavailable answers 409 and persis
 - Source: [`orders-checkout-domain-model.zdl:111`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L111)
 
 <details>
+<summary>Diagram of startOrderCheckout</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["StartOrderCheckoutInput"]
+    class input {
+        <<input>>
+        customerId String
+        customerEmail String
+        paymentMethodId String
+        currency String
+        items OrderItemInput#91;#93;
+        shippingAddress ShippingAddressInput
+    }
+    class service["OrdersCheckoutService"]
+    class service {
+        <<service>>
+        @post#40;"/start-checkout"#41;
+        @transition#40;to: CREATED#41;
+        startOrderCheckout(StartOrderCheckoutInput) Order
+    }
+    class called_0["InventoryService"]
+    class called_0 {
+        <<inventory>>
+        reserveStock(ReserveStockInput) ReserveStockResult
+    }
+    class output["Order"]
+    class output {
+        <<output>>
+        orderId String
+        status OrderStatus
+        customerId String
+        customerEmail String
+        paymentMethodId String
+        items OrderItem#91;#93;
+        shippingAddress ShippingAddress
+        totalAmount BigDecimal
+        currency String
+        createdAt Instant
+        confirmedAt Instant
+        cancelledAt Instant
+        cancellationReason String
+    }
+    class event_0["OrderCreated"]
+    class event_0 {
+        <<event>>
+        orderId String
+        version Integer
+        customerId String
+        customerEmail String
+        paymentMethodId String
+        amount BigDecimal
+        currency String
+    }
+    class event_1["StockUnavailable"]
+    class event_1 {
+        <<event>>
+        orderId String
+        customerId String
+        customerEmail String
+        unavailableItems StockUnavailableItem#91;#93;
+    }
+    class type_4["OrderItemInput"]
+    class type_4 {
+        <<embedded>>
+        sku String
+        quantity Integer
+        unitPrice BigDecimal
+    }
+    class type_5["ShippingAddressInput"]
+    class type_5 {
+        <<embedded>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    class type_6["OrderStatus"]
+    class type_6 {
+        <<enumeration>>
+        CREATED
+        CONFIRMED
+        CANCELLED
+    }
+    class type_7["OrderItem"]
+    class type_7 {
+        <<embedded>>
+        sku String
+        quantity Integer
+        unitPrice BigDecimal
+    }
+    class type_8["ShippingAddress"]
+    class type_8 {
+        <<embedded>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    class type_9["StockUnavailableItem"]
+    class type_9 {
+        <<embedded>>
+        sku String
+        requestedQuantity Integer
+        availableQuantity Integer
+    }
+    input --> service
+    service ..> called_0 : 1. calls
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    type_4 "*" <-- input : items
+    type_5 <-- input : shippingAddress
+    output --> type_6 : status
+    output --> "*" type_7 : items
+    output --> type_8 : shippingAddress
+    event_1 --> "*" type_9 : unavailableItems
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style called_0 fill:#f3f4f6,stroke:#888888,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+    style type_5 fill:#ffffff,stroke:#333333,color:#111111
+    style type_6 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_7 fill:#ffffff,stroke:#333333,color:#111111
+    style type_8 fill:#ffffff,stroke:#333333,color:#111111
+    style type_9 fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
 <summary>Input StartOrderCheckoutInput (6)</summary>
 
 | Field | Type | Required | Description |
@@ -312,6 +520,140 @@ held (NOT_HELD), the Order is not confirmed and OrderConfirmationRejected asks p
 - Source: [`orders-checkout-domain-model.zdl:120`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L120)
 
 <details>
+<summary>Diagram of confirmOrder</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["ConfirmOrderInput"]
+    class input {
+        <<input>>
+        orderId String
+    }
+    class service["OrdersCheckoutService"]
+    class service {
+        <<service>>
+        @listener#40;zdl: PaymentsProcessingZdl, event: PaymentAuthorized#41;
+        @transition#40;from: CREATED, to: CONFIRMED#41;
+        confirmOrder(ConfirmOrderInput) Order
+    }
+    class called_0["InventoryService"]
+    class called_0 {
+        <<inventory>>
+        confirmStockReservation(ConfirmStockReservationInput) ConfirmStockReservationResult
+    }
+    class output["Order"]
+    class output {
+        <<output>>
+        orderId String
+        status OrderStatus
+        customerId String
+        customerEmail String
+        paymentMethodId String
+        items OrderItem#91;#93;
+        shippingAddress ShippingAddress
+        totalAmount BigDecimal
+        currency String
+        createdAt Instant
+        confirmedAt Instant
+        cancelledAt Instant
+        cancellationReason String
+    }
+    class event_0["OrderConfirmed"]
+    class event_0 {
+        <<event>>
+        orderId String
+        version Integer
+        customerId String
+        confirmedAt Instant
+        items OrderConfirmedItem#91;#93;
+        shippingAddress OrderConfirmedShippingAddress
+    }
+    class event_1["OrderConfirmationRejected"]
+    class event_1 {
+        <<event>>
+        orderId String
+        customerId String
+        reason String
+        rejectedAt Instant
+    }
+    class type_4["OrderStatus"]
+    class type_4 {
+        <<enumeration>>
+        CREATED
+        CONFIRMED
+        CANCELLED
+    }
+    class type_5["OrderItem"]
+    class type_5 {
+        <<embedded>>
+        sku String
+        quantity Integer
+        unitPrice BigDecimal
+    }
+    class type_6["ShippingAddress"]
+    class type_6 {
+        <<embedded>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    class type_7["OrderConfirmedItem"]
+    class type_7 {
+        <<embedded>>
+        sku String
+        quantity Integer
+    }
+    class type_8["OrderConfirmedShippingAddress"]
+    class type_8 {
+        <<embedded>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    input --> service
+    service ..> called_0 : 1. calls
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    output --> type_4 : status
+    output --> "*" type_5 : items
+    output --> type_6 : shippingAddress
+    event_0 --> "*" type_7 : items
+    event_0 --> type_8 : shippingAddress
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style called_0 fill:#f3f4f6,stroke:#888888,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_5 fill:#ffffff,stroke:#333333,color:#111111
+    style type_6 fill:#ffffff,stroke:#333333,color:#111111
+    style type_7 fill:#ffffff,stroke:#333333,color:#111111
+    style type_8 fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
 <summary>Input ConfirmOrderInput (1)</summary>
 
 | Field | Type | Required | Description |
@@ -328,6 +670,103 @@ No-op, no event, on CANCELLED (redelivered StockReleased).
 - Emits: [`OrderCancelled`](#ordercancelled)
 - Output: [`Order`](#aggregate-order)
 - Source: [`orders-checkout-domain-model.zdl:125`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L125)
+
+<details>
+<summary>Diagram of cancelOrder</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["CancelOrderInput"]
+    class input {
+        <<input>>
+        orderId String
+        reason String
+    }
+    class service["OrdersCheckoutService"]
+    class service {
+        <<service>>
+        @listener#40;zdl: CatalogInventoryZdl, event: StockReleased#41;
+        @transition#40;from: #91;CREATED, CONFIRMED#93;, to: CANCELLED#41;
+        cancelOrder(CancelOrderInput) Order
+    }
+    class output["Order"]
+    class output {
+        <<output>>
+        orderId String
+        status OrderStatus
+        customerId String
+        customerEmail String
+        paymentMethodId String
+        items OrderItem#91;#93;
+        shippingAddress ShippingAddress
+        totalAmount BigDecimal
+        currency String
+        createdAt Instant
+        confirmedAt Instant
+        cancelledAt Instant
+        cancellationReason String
+    }
+    class event_0["OrderCancelled"]
+    class event_0 {
+        <<event>>
+        orderId String
+        version Integer
+        customerId String
+        customerEmail String
+        reason String
+        cancelledAt Instant
+    }
+    class type_3["OrderStatus"]
+    class type_3 {
+        <<enumeration>>
+        CREATED
+        CONFIRMED
+        CANCELLED
+    }
+    class type_4["OrderItem"]
+    class type_4 {
+        <<embedded>>
+        sku String
+        quantity Integer
+        unitPrice BigDecimal
+    }
+    class type_5["ShippingAddress"]
+    class type_5 {
+        <<embedded>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    output --> type_3 : status
+    output --> "*" type_4 : items
+    output --> type_5 : shippingAddress
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+    style type_5 fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
 
 <details>
 <summary>Input CancelOrderInput (2)</summary>
@@ -646,6 +1085,51 @@ stateDiagram-v2
     RELEASED --> [*]
 ```
 
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class StockReservation {
+        <<aggregate>>
+        String reservationId
+        String orderId
+        String sku
+        Integer quantity
+        ReservationStatus status
+        Instant reservedAt
+        Instant expiresAt
+        Instant confirmedAt
+        Instant releasedAt
+        StockReleaseReason releaseReason
+    }
+    class ReservationStatus {
+        <<enumeration>>
+        RESERVED = 1
+        RELEASED = 2
+        CONFIRMED = 3
+    }
+    class StockReleaseReason {
+        <<enumeration>>
+        PAYMENT_DECLINED = 1
+        PAYMENT_RETRY_EXHAUSTED = 2
+        PAYMENT_VOIDED = 3
+        PAYMENT_VOID_FAILED = 4
+        RESERVATION_EXPIRED = 5
+    }
+    StockReservation --> ReservationStatus : status
+    StockReservation --> StockReleaseReason : releaseReason
+    style StockReservation fill:#fbd3ee,stroke:#333333,color:#111111
+    style ReservationStatus fill:#f2f2f2,stroke:#333333,color:#111111
+    style StockReleaseReason fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
 <details>
 <summary>Fields of StockReservation (10)</summary>
 
@@ -687,6 +1171,101 @@ stateDiagram-v2
 ##### `reserveStock`
 
 - Source: [`catalog-inventory-domain-model.zdl:152`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L152)
+
+<details>
+<summary>Diagram of reserveStock</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["ReserveStockInput"]
+    class input {
+        <<input>>
+        orderId String
+        items ReserveStockItemInput#91;#93;
+    }
+    class service["InventoryService"]
+    class service {
+        <<service>>
+        @transition#40;to: RESERVED#41;
+        reserveStock(ReserveStockInput) ReserveStockResult
+    }
+    class output["ReserveStockResult"]
+    class output {
+        <<output>>
+        outcome ReserveStockOutcome
+        reserved StockReservedResult
+        unavailable StockUnavailableResult
+    }
+    class type_2["ReserveStockItemInput"]
+    class type_2 {
+        <<embedded>>
+        sku String
+        quantity Integer
+    }
+    class type_3["ReserveStockOutcome"]
+    class type_3 {
+        <<enumeration>>
+        RESERVED
+        UNAVAILABLE
+    }
+    class type_4["StockReservedResult"]
+    class type_4 {
+        <<output>>
+        orderId String
+        expiresAt Instant
+        reservations StockReservedLine#91;#93;
+    }
+    class type_5["StockUnavailableResult"]
+    class type_5 {
+        <<output>>
+        orderId String
+        unavailableItems StockUnavailableLine#91;#93;
+    }
+    class type_6["StockReservedLine"]
+    class type_6 {
+        <<embedded>>
+        reservationId String
+        sku String
+        quantity Integer
+        reservedAt Instant
+    }
+    class type_7["StockUnavailableLine"]
+    class type_7 {
+        <<embedded>>
+        sku String
+        requestedQuantity Integer
+        availableQuantity Integer
+    }
+    input --> service
+    service --> output : returns
+    type_2 "*" <-- input : items
+    output --> type_3 : outcome
+    output --> type_4 : reserved
+    output --> type_5 : unavailable
+    type_4 --> "*" type_6 : reservations
+    type_5 --> "*" type_7 : unavailableItems
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style type_2 fill:#ffffff,stroke:#333333,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+    style type_5 fill:#ffffff,stroke:#333333,color:#111111
+    style type_6 fill:#ffffff,stroke:#333333,color:#111111
+    style type_7 fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
 
 <details>
 <summary>Input ReserveStockInput (2)</summary>
@@ -763,6 +1342,89 @@ Returns CONFIRMED with no change when every line is already CONFIRMED (redeliver
 - Source: [`catalog-inventory-domain-model.zdl:175`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L175)
 
 <details>
+<summary>Diagram of confirmStockReservation</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["ConfirmStockReservationInput"]
+    class input {
+        <<input>>
+        orderId String
+    }
+    class service["InventoryService"]
+    class service {
+        <<service>>
+        @transition#40;from: RESERVED, to: CONFIRMED#41;
+        confirmStockReservation(ConfirmStockReservationInput) ConfirmStockReservationResult
+    }
+    class output["ConfirmStockReservationResult"]
+    class output {
+        <<output>>
+        outcome ConfirmStockReservationOutcome
+        confirmed StockReservationConfirmedResult
+        notHeld StockReservationNotHeldResult
+    }
+    class event_0["StockReservationConfirmed"]
+    class event_0 {
+        <<event>>
+        orderId String
+        confirmedAt Instant
+        items StockReservationConfirmedItem#91;#93;
+    }
+    class type_3["ConfirmStockReservationOutcome"]
+    class type_3 {
+        <<enumeration>>
+        CONFIRMED
+        NOT_HELD
+    }
+    class type_4["StockReservationConfirmedResult"]
+    class type_4 {
+        <<output>>
+        orderId String
+        confirmedAt Instant
+    }
+    class type_5["StockReservationNotHeldResult"]
+    class type_5 {
+        <<output>>
+        orderId String
+    }
+    class type_6["StockReservationConfirmedItem"]
+    class type_6 {
+        <<embedded>>
+        reservationId String
+        sku String
+        quantity Integer
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    output --> type_3 : outcome
+    output --> type_4 : confirmed
+    output --> type_5 : notHeld
+    event_0 --> "*" type_6 : items
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+    style type_5 fill:#ffffff,stroke:#333333,color:#111111
+    style type_6 fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
 <summary>Input ConfirmStockReservationInput (1)</summary>
 
 | Field | Type | Required | Description |
@@ -812,6 +1474,111 @@ The type of the triggering event sets the reason. No-op, no event, when already 
 - Source: [`catalog-inventory-domain-model.zdl:160`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L160)
 
 <details>
+<summary>Diagram of releaseStock</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["ReleaseStockInput"]
+    class input {
+        <<input>>
+        orderId String
+        reason StockReleaseReason
+    }
+    class service["InventoryService"]
+    class service {
+        <<service>>
+        @listener#40;zdl: PaymentsProcessingZdl, event: PaymentDeclined#41;
+        @listener#40;zdl: PaymentsProcessingZdl, event: PaymentRetryExhausted#41;
+        @listener#40;zdl: PaymentsProcessingZdl, event: PaymentVoided#41;
+        @listener#40;zdl: PaymentsProcessingZdl, event: PaymentVoidFailed#41;
+        @transition#40;from: #91;RESERVED, CONFIRMED#93;, to: RELEASED#41;
+        releaseStock(ReleaseStockInput) StockReservation#91;#93;
+    }
+    class output["StockReservation"]
+    class output {
+        <<output>>
+        reservationId String
+        orderId String
+        sku String
+        quantity Integer
+        status ReservationStatus
+        reservedAt Instant
+        expiresAt Instant
+        confirmedAt Instant
+        releasedAt Instant
+        releaseReason StockReleaseReason
+    }
+    class event_0["StockReleased"]
+    class event_0 {
+        <<event>>
+        orderId String
+        reason StockReleaseReason
+        releasedAt Instant
+        items StockReleasedItem#91;#93;
+    }
+    class type_3["StockReleaseReason"]
+    class type_3 {
+        <<enumeration>>
+        PAYMENT_DECLINED
+        PAYMENT_RETRY_EXHAUSTED
+        PAYMENT_VOIDED
+        PAYMENT_VOID_FAILED
+        RESERVATION_EXPIRED
+    }
+    class type_4["ReservationStatus"]
+    class type_4 {
+        <<enumeration>>
+        RESERVED
+        RELEASED
+        CONFIRMED
+    }
+    class type_5["StockReleaseReason"]
+    class type_5 {
+        <<enumeration>>
+        PAYMENT_DECLINED
+        PAYMENT_RETRY_EXHAUSTED
+        PAYMENT_VOIDED
+        PAYMENT_VOID_FAILED
+        RESERVATION_EXPIRED
+    }
+    class type_6["StockReleasedItem"]
+    class type_6 {
+        <<embedded>>
+        reservationId String
+        sku String
+        quantity Integer
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    type_3 <-- input : reason
+    output --> type_4 : status
+    event_0 --> "*" type_6 : items
+    output --> type_5 : releaseReason
+    event_0 --> type_5 : reason
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_5 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_6 fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
 <summary>Input ReleaseStockInput (2)</summary>
 
 | Field | Type | Required | Description |
@@ -842,6 +1609,103 @@ on STARTED, payment owns the end and nothing happens.
 - Emits: [`StockReleased`](#stockreleased)
 - Output: [`StockReservation`](#aggregate-stockreservation) (list)
 - Source: [`catalog-inventory-domain-model.zdl:170`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L170)
+
+<details>
+<summary>Diagram of expireReservation</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["ExpireReservationInput"]
+    class input {
+        <<input>>
+        orderId String
+    }
+    class service["InventoryService"]
+    class service {
+        <<service>>
+        @timer#40;api: SchedulerApi, channel: "reservation-expired-event-v1"#41;
+        @transition#40;from: RESERVED, to: RELEASED#41;
+        expireReservation(ExpireReservationInput) StockReservation#91;#93;
+    }
+    class called_0["PaymentsProcessingService"]
+    class called_0 {
+        <<processing>>
+        getPaymentStatus(GetPaymentStatusInput) GetPaymentStatusResult
+    }
+    class output["StockReservation"]
+    class output {
+        <<output>>
+        reservationId String
+        orderId String
+        sku String
+        quantity Integer
+        status ReservationStatus
+        reservedAt Instant
+        expiresAt Instant
+        confirmedAt Instant
+        releasedAt Instant
+        releaseReason StockReleaseReason
+    }
+    class event_0["StockReleased"]
+    class event_0 {
+        <<event>>
+        orderId String
+        reason StockReleaseReason
+        releasedAt Instant
+        items StockReleasedItem#91;#93;
+    }
+    class type_3["ReservationStatus"]
+    class type_3 {
+        <<enumeration>>
+        RESERVED
+        RELEASED
+        CONFIRMED
+    }
+    class type_4["StockReleaseReason"]
+    class type_4 {
+        <<enumeration>>
+        PAYMENT_DECLINED
+        PAYMENT_RETRY_EXHAUSTED
+        PAYMENT_VOIDED
+        PAYMENT_VOID_FAILED
+        RESERVATION_EXPIRED
+    }
+    class type_5["StockReleasedItem"]
+    class type_5 {
+        <<embedded>>
+        reservationId String
+        sku String
+        quantity Integer
+    }
+    input --> service
+    service ..> called_0 : 1. calls
+    service --> output : returns
+    service --> event_0 : publishes
+    output --> type_3 : status
+    event_0 --> "*" type_5 : items
+    output --> type_4 : releaseReason
+    event_0 --> type_4 : reason
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style called_0 fill:#f3f4f6,stroke:#888888,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_5 fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
 
 <details>
 <summary>Input ExpireReservationInput (1)</summary>
@@ -1040,6 +1904,53 @@ stateDiagram-v2
     VOID_FAILED --> [*]
 ```
 
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class Payment {
+        <<aggregate>>
+        String orderId
+        String customerId
+        String paymentMethodId
+        String customerEmail
+        BigDecimal amount
+        String currency
+        PaymentStatus status
+        String providerReference
+        Integer attemptCount
+        Instant authorizedAt
+        Instant declinedAt
+        Instant failedAt
+        Instant capturedAt
+        Instant voidedAt
+        Instant voidFailedAt
+        String failureReason
+    }
+    class PaymentStatus {
+        <<enumeration>>
+        AUTHORIZATION_REQUESTED = 1
+        AUTHORIZED = 2
+        DECLINED = 3
+        FAILED = 4
+        RETRY_EXHAUSTED = 5
+        CAPTURED = 6
+        CAPTURE_FAILED = 7
+        VOIDED = 8
+        VOID_FAILED = 9
+    }
+    Payment --> PaymentStatus : status
+    style Payment fill:#fbd3ee,stroke:#333333,color:#111111
+    style PaymentStatus fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
 <details>
 <summary>Fields of Payment (16)</summary>
 
@@ -1093,6 +2004,118 @@ The processor call times out after 30 seconds and becomes PaymentFailed.
 - Source: [`payments-processing-domain-model.zdl:144`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L144)
 
 <details>
+<summary>Diagram of authorizePayment</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["AuthorizePaymentInput"]
+    class input {
+        <<input>>
+        orderId String
+        customerId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        paymentMethodId String
+    }
+    class service["PaymentsProcessingService"]
+    class service {
+        <<service>>
+        @listener#40;zdl: OrdersCheckoutZdl, event: OrderCreated#41;
+        @transition#40;to: AUTHORIZATION_REQUESTED#41;
+        @transition#40;from: AUTHORIZATION_REQUESTED, to: #91;AUTHORIZED, DECLINED, FAILED#93;#41;
+        authorizePayment(AuthorizePaymentInput) Payment
+    }
+    class output["Payment"]
+    class output {
+        <<output>>
+        orderId String
+        customerId String
+        paymentMethodId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        status PaymentStatus
+        providerReference String
+        attemptCount Integer
+        authorizedAt Instant
+        declinedAt Instant
+        failedAt Instant
+        capturedAt Instant
+        voidedAt Instant
+        voidFailedAt Instant
+        failureReason String
+    }
+    class event_0["PaymentAuthorized"]
+    class event_0 {
+        <<event>>
+        orderId String
+        customerId String
+        amount BigDecimal
+        currency String
+        providerReference String
+        authorizedAt Instant
+    }
+    class event_1["PaymentDeclined"]
+    class event_1 {
+        <<event>>
+        orderId String
+        customerId String
+        amount BigDecimal
+        currency String
+        reason String
+        declinedAt Instant
+    }
+    class event_2["PaymentFailed"]
+    class event_2 {
+        <<event>>
+        orderId String
+        customerId String
+        attemptCount Integer
+        reason String
+        failedAt Instant
+    }
+    class type_5["PaymentStatus"]
+    class type_5 {
+        <<enumeration>>
+        AUTHORIZATION_REQUESTED
+        AUTHORIZED
+        DECLINED
+        FAILED
+        RETRY_EXHAUSTED
+        CAPTURED
+        CAPTURE_FAILED
+        VOIDED
+        VOID_FAILED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    service --> event_2 : publishes
+    output --> type_5 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_2 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_5 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
 <summary>Input AuthorizePaymentInput (6)</summary>
 
 | Field | Type | Required | Description |
@@ -1116,6 +2139,100 @@ No-op, no event, when CAPTURED, CAPTURE_FAILED or VOIDED (redelivery).
 - Source: [`payments-processing-domain-model.zdl:169`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L169)
 
 <details>
+<summary>Diagram of capturePayment</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["CapturePaymentInput"]
+    class input {
+        <<input>>
+        orderId String
+    }
+    class service["PaymentsProcessingService"]
+    class service {
+        <<service>>
+        @listener#40;zdl: FulfillmentShippingZdl, event: FulfillmentScheduled#41;
+        @transition#40;from: AUTHORIZED, to: #91;CAPTURED, CAPTURE_FAILED#93;#41;
+        capturePayment(CapturePaymentInput) Payment
+    }
+    class output["Payment"]
+    class output {
+        <<output>>
+        orderId String
+        customerId String
+        paymentMethodId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        status PaymentStatus
+        providerReference String
+        attemptCount Integer
+        authorizedAt Instant
+        declinedAt Instant
+        failedAt Instant
+        capturedAt Instant
+        voidedAt Instant
+        voidFailedAt Instant
+        failureReason String
+    }
+    class event_0["PaymentCaptured"]
+    class event_0 {
+        <<event>>
+        orderId String
+        customerId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        providerReference String
+        capturedAt Instant
+    }
+    class event_1["PaymentCaptureFailed"]
+    class event_1 {
+        <<event>>
+        orderId String
+        customerId String
+        reason String
+        failedAt Instant
+    }
+    class type_4["PaymentStatus"]
+    class type_4 {
+        <<enumeration>>
+        AUTHORIZATION_REQUESTED
+        AUTHORIZED
+        DECLINED
+        FAILED
+        RETRY_EXHAUSTED
+        CAPTURED
+        CAPTURE_FAILED
+        VOIDED
+        VOID_FAILED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    output --> type_4 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
 <summary>Input CapturePaymentInput (1)</summary>
 
 | Field | Type | Required | Description |
@@ -1135,6 +2252,99 @@ before attempt 2, 15 seconds before attempt 3. RETRY_EXHAUSTED at the limit.
 - Emits: [`PaymentRetried`](#paymentretried) or [`PaymentRetryExhausted`](#paymentretryexhausted)
 - Output: [`Payment`](#aggregate-payment) (optional)
 - Source: [`payments-processing-domain-model.zdl:164`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L164)
+
+<details>
+<summary>Diagram of retryPayment</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["RetryPaymentInput"]
+    class input {
+        <<input>>
+        orderId String
+        attemptCount Integer
+    }
+    class service["PaymentsProcessingService"]
+    class service {
+        <<service>>
+        @listener#40;event: PaymentFailed#41;
+        @transition#40;from: FAILED, to: #91;FAILED, RETRY_EXHAUSTED#93;#41;
+        retryPayment(RetryPaymentInput) Payment?
+    }
+    class output["Payment"]
+    class output {
+        <<output>>
+        orderId String
+        customerId String
+        paymentMethodId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        status PaymentStatus
+        providerReference String
+        attemptCount Integer
+        authorizedAt Instant
+        declinedAt Instant
+        failedAt Instant
+        capturedAt Instant
+        voidedAt Instant
+        voidFailedAt Instant
+        failureReason String
+    }
+    class event_0["PaymentRetried"]
+    class event_0 {
+        <<event>>
+        orderId String
+        customerId String
+        attemptCount Integer
+        retriedAt Instant
+    }
+    class event_1["PaymentRetryExhausted"]
+    class event_1 {
+        <<event>>
+        orderId String
+        customerId String
+        attemptCount Integer
+        reason String
+        exhaustedAt Instant
+    }
+    class type_4["PaymentStatus"]
+    class type_4 {
+        <<enumeration>>
+        AUTHORIZATION_REQUESTED
+        AUTHORIZED
+        DECLINED
+        FAILED
+        RETRY_EXHAUSTED
+        CAPTURED
+        CAPTURE_FAILED
+        VOIDED
+        VOID_FAILED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    output --> type_4 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
 
 <details>
 <summary>Input RetryPaymentInput (2)</summary>
@@ -1158,6 +2368,114 @@ The processor call times out after 30 seconds and becomes PaymentFailed.
 - Source: [`payments-processing-domain-model.zdl:154`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L154)
 
 <details>
+<summary>Diagram of reauthorizePayment</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["ReauthorizePaymentInput"]
+    class input {
+        <<input>>
+        orderId String
+        attemptCount Integer
+    }
+    class service["PaymentsProcessingService"]
+    class service {
+        <<service>>
+        @listener#40;event: PaymentRetried#41;
+        @transition#40;from: FAILED, to: AUTHORIZATION_REQUESTED#41;
+        @transition#40;from: AUTHORIZATION_REQUESTED, to: #91;AUTHORIZED, DECLINED, FAILED#93;#41;
+        reauthorizePayment(ReauthorizePaymentInput) Payment?
+    }
+    class output["Payment"]
+    class output {
+        <<output>>
+        orderId String
+        customerId String
+        paymentMethodId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        status PaymentStatus
+        providerReference String
+        attemptCount Integer
+        authorizedAt Instant
+        declinedAt Instant
+        failedAt Instant
+        capturedAt Instant
+        voidedAt Instant
+        voidFailedAt Instant
+        failureReason String
+    }
+    class event_0["PaymentAuthorized"]
+    class event_0 {
+        <<event>>
+        orderId String
+        customerId String
+        amount BigDecimal
+        currency String
+        providerReference String
+        authorizedAt Instant
+    }
+    class event_1["PaymentDeclined"]
+    class event_1 {
+        <<event>>
+        orderId String
+        customerId String
+        amount BigDecimal
+        currency String
+        reason String
+        declinedAt Instant
+    }
+    class event_2["PaymentFailed"]
+    class event_2 {
+        <<event>>
+        orderId String
+        customerId String
+        attemptCount Integer
+        reason String
+        failedAt Instant
+    }
+    class type_5["PaymentStatus"]
+    class type_5 {
+        <<enumeration>>
+        AUTHORIZATION_REQUESTED
+        AUTHORIZED
+        DECLINED
+        FAILED
+        RETRY_EXHAUSTED
+        CAPTURED
+        CAPTURE_FAILED
+        VOIDED
+        VOID_FAILED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    service --> event_2 : publishes
+    output --> type_5 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_2 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_5 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
 <summary>Input ReauthorizePaymentInput (2)</summary>
 
 | Field | Type | Required | Description |
@@ -1179,6 +2497,102 @@ No-op, no event, when there is no Payment or it is not AUTHORIZED or CAPTURE_FAI
 - Source: [`payments-processing-domain-model.zdl:180`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L180)
 
 <details>
+<summary>Diagram of voidPayment</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["VoidPaymentInput"]
+    class input {
+        <<input>>
+        orderId String
+        reason String
+    }
+    class service["PaymentsProcessingService"]
+    class service {
+        <<service>>
+        @listener#40;zdl: OrdersCheckoutZdl, event: OrderConfirmationRejected#41;
+        @listener#40;zdl: FulfillmentShippingZdl, event: FulfillmentFailed#41;
+        @listener#40;event: PaymentCaptureFailed#41;
+        @transition#40;from: #91;AUTHORIZED, CAPTURE_FAILED#93;, to: #91;VOIDED, VOID_FAILED#93;#41;
+        voidPayment(VoidPaymentInput) Payment?
+    }
+    class output["Payment"]
+    class output {
+        <<output>>
+        orderId String
+        customerId String
+        paymentMethodId String
+        customerEmail String
+        amount BigDecimal
+        currency String
+        status PaymentStatus
+        providerReference String
+        attemptCount Integer
+        authorizedAt Instant
+        declinedAt Instant
+        failedAt Instant
+        capturedAt Instant
+        voidedAt Instant
+        voidFailedAt Instant
+        failureReason String
+    }
+    class event_0["PaymentVoided"]
+    class event_0 {
+        <<event>>
+        orderId String
+        customerId String
+        providerReference String
+        reason String
+        voidedAt Instant
+    }
+    class event_1["PaymentVoidFailed"]
+    class event_1 {
+        <<event>>
+        orderId String
+        customerId String
+        providerReference String
+        reason String
+        failedAt Instant
+    }
+    class type_4["PaymentStatus"]
+    class type_4 {
+        <<enumeration>>
+        AUTHORIZATION_REQUESTED
+        AUTHORIZED
+        DECLINED
+        FAILED
+        RETRY_EXHAUSTED
+        CAPTURED
+        CAPTURE_FAILED
+        VOIDED
+        VOID_FAILED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    output --> type_4 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
 <summary>Input VoidPaymentInput (2)</summary>
 
 | Field | Type | Required | Description |
@@ -1193,6 +2607,85 @@ No-op, no event, when there is no Payment or it is not AUTHORIZED or CAPTURE_FAI
 Read only, for the reservation timer. STARTED for any existing Payment.
 
 - Source: [`payments-processing-domain-model.zdl:183`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L183)
+
+<details>
+<summary>Diagram of getPaymentStatus</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["GetPaymentStatusInput"]
+    class input {
+        <<input>>
+        orderId String
+    }
+    class service["PaymentsProcessingService"]
+    class service {
+        <<service>>
+        getPaymentStatus(GetPaymentStatusInput) GetPaymentStatusResult
+    }
+    class output["GetPaymentStatusResult"]
+    class output {
+        <<output>>
+        outcome GetPaymentStatusOutcome
+        noPayment NoPaymentResult
+        started PaymentStartedResult
+    }
+    class type_2["GetPaymentStatusOutcome"]
+    class type_2 {
+        <<enumeration>>
+        NO_PAYMENT
+        STARTED
+    }
+    class type_3["NoPaymentResult"]
+    class type_3 {
+        <<output>>
+        orderId String
+    }
+    class type_4["PaymentStartedResult"]
+    class type_4 {
+        <<output>>
+        orderId String
+        status PaymentStatus
+    }
+    class type_5["PaymentStatus"]
+    class type_5 {
+        <<enumeration>>
+        AUTHORIZATION_REQUESTED
+        AUTHORIZED
+        DECLINED
+        FAILED
+        RETRY_EXHAUSTED
+        CAPTURED
+        CAPTURE_FAILED
+        VOIDED
+        VOID_FAILED
+    }
+    input --> service
+    service --> output : returns
+    output --> type_2 : outcome
+    output --> type_3 : noPayment
+    output --> type_4 : started
+    type_4 --> type_5 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style type_2 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_3 fill:#ffffff,stroke:#333333,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+    style type_5 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
 
 <details>
 <summary>Input GetPaymentStatusInput (1)</summary>
@@ -1668,6 +3161,66 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class Fulfillment {
+        <<aggregate>>
+        String fulfillmentId
+        String orderId
+        String customerId
+        FulfillmentStatus status
+        @json ShippingAddress shippingAddress
+        @json FulfillmentItem[] items
+        String carrierCode
+        String trackingNumber
+        Instant scheduledAt
+        Instant readyAt
+        Instant failedAt
+        String failureReason
+        Instant paymentCapturedAt
+        Instant cancelledAt
+        String cancellationReason
+    }
+    class ShippingAddress {
+        <<embedded>>
+        String name
+        String line1
+        String line2
+        String city
+        String region
+        String postalCode
+        String country
+    }
+    class FulfillmentItem {
+        <<embedded>>
+        String sku
+        Integer quantity
+    }
+    class FulfillmentStatus {
+        <<enumeration>>
+        SCHEDULED = 1
+        READY_TO_SHIP = 2
+        FAILED = 3
+        CANCELLED = 4
+    }
+    Fulfillment --> FulfillmentStatus : status
+    Fulfillment *-- ShippingAddress : shippingAddress
+    Fulfillment *-- "*" FulfillmentItem : items
+    style Fulfillment fill:#fbd3ee,stroke:#333333,color:#111111
+    style ShippingAddress fill:#ffffff,stroke:#333333,color:#111111
+    style FulfillmentItem fill:#ffffff,stroke:#333333,color:#111111
+    style FulfillmentStatus fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
 <details>
 <summary>Fields of Fulfillment (15)</summary>
 
@@ -1731,6 +3284,137 @@ No-op, no event, when a Fulfillment exists for orderId (redelivery).
 - Source: [`fulfillment-shipping-domain-model.zdl:114`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L114)
 
 <details>
+<summary>Diagram of scheduleFulfillment</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["ScheduleFulfillmentInput"]
+    class input {
+        <<input>>
+        orderId String
+        customerId String
+        shippingAddress ShippingAddressInput
+        items FulfillmentItemInput#91;#93;
+    }
+    class service["FulfillmentShippingService"]
+    class service {
+        <<service>>
+        @listener#40;zdl: OrdersCheckoutZdl, event: OrderConfirmed#41;
+        @transition#40;to: #91;SCHEDULED, FAILED#93;#41;
+        scheduleFulfillment(ScheduleFulfillmentInput) Fulfillment
+    }
+    class output["Fulfillment"]
+    class output {
+        <<output>>
+        fulfillmentId String
+        orderId String
+        customerId String
+        status FulfillmentStatus
+        shippingAddress ShippingAddress
+        items FulfillmentItem#91;#93;
+        carrierCode String
+        trackingNumber String
+        scheduledAt Instant
+        readyAt Instant
+        failedAt Instant
+        failureReason String
+        paymentCapturedAt Instant
+        cancelledAt Instant
+        cancellationReason String
+    }
+    class event_0["FulfillmentScheduled"]
+    class event_0 {
+        <<event>>
+        fulfillmentId String
+        orderId String
+        customerId String
+        scheduledAt Instant
+    }
+    class event_1["FulfillmentFailed"]
+    class event_1 {
+        <<event>>
+        fulfillmentId String
+        orderId String
+        customerId String
+        reason String
+        failedAt Instant
+    }
+    class type_4["ShippingAddressInput"]
+    class type_4 {
+        <<input>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    class type_5["FulfillmentItemInput"]
+    class type_5 {
+        <<input>>
+        sku String
+        quantity Integer
+    }
+    class type_6["FulfillmentStatus"]
+    class type_6 {
+        <<enumeration>>
+        SCHEDULED
+        READY_TO_SHIP
+        FAILED
+        CANCELLED
+    }
+    class type_7["ShippingAddress"]
+    class type_7 {
+        <<embedded>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    class type_8["FulfillmentItem"]
+    class type_8 {
+        <<embedded>>
+        sku String
+        quantity Integer
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    type_4 <-- input : shippingAddress
+    type_5 "*" <-- input : items
+    output --> type_6 : status
+    output --> type_7 : shippingAddress
+    output --> "*" type_8 : items
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+    style type_5 fill:#ffffff,stroke:#333333,color:#111111
+    style type_6 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_7 fill:#ffffff,stroke:#333333,color:#111111
+    style type_8 fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
 <summary>Input ScheduleFulfillmentInput (4)</summary>
 
 | Field | Type | Required | Description |
@@ -1771,6 +3455,92 @@ no event. No-op when there is no Fulfillment, it is not SCHEDULED, or paymentCap
 - Source: [`fulfillment-shipping-domain-model.zdl:121`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L121)
 
 <details>
+<summary>Diagram of recordPaymentCaptured</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["RecordPaymentCapturedInput"]
+    class input {
+        <<input>>
+        orderId String
+        capturedAt Instant
+    }
+    class service["FulfillmentShippingService"]
+    class service {
+        <<service>>
+        @listener#40;zdl: PaymentsProcessingZdl, event: PaymentCaptured#41;
+        recordPaymentCaptured(RecordPaymentCapturedInput) Fulfillment?
+    }
+    class output["Fulfillment"]
+    class output {
+        <<output>>
+        fulfillmentId String
+        orderId String
+        customerId String
+        status FulfillmentStatus
+        shippingAddress ShippingAddress
+        items FulfillmentItem#91;#93;
+        carrierCode String
+        trackingNumber String
+        scheduledAt Instant
+        readyAt Instant
+        failedAt Instant
+        failureReason String
+        paymentCapturedAt Instant
+        cancelledAt Instant
+        cancellationReason String
+    }
+    class type_2["FulfillmentStatus"]
+    class type_2 {
+        <<enumeration>>
+        SCHEDULED
+        READY_TO_SHIP
+        FAILED
+        CANCELLED
+    }
+    class type_3["ShippingAddress"]
+    class type_3 {
+        <<embedded>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    class type_4["FulfillmentItem"]
+    class type_4 {
+        <<embedded>>
+        sku String
+        quantity Integer
+    }
+    input --> service
+    service --> output : returns
+    output --> type_2 : status
+    output --> type_3 : shippingAddress
+    output --> "*" type_4 : items
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style type_2 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_3 fill:#ffffff,stroke:#333333,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
 <summary>Input RecordPaymentCapturedInput (2)</summary>
 
 | Field | Type | Required | Description |
@@ -1788,6 +3558,104 @@ No-op, no event, when there is no Fulfillment for orderId or it is FAILED or CAN
 - Emits: [`FulfillmentCancelled`](#fulfillmentcancelled)
 - Output: [`Fulfillment`](#aggregate-fulfillment) (optional)
 - Source: [`fulfillment-shipping-domain-model.zdl:130`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L130)
+
+<details>
+<summary>Diagram of cancelFulfillment</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["CancelFulfillmentInput"]
+    class input {
+        <<input>>
+        orderId String
+        reason String
+    }
+    class service["FulfillmentShippingService"]
+    class service {
+        <<service>>
+        @listener#40;zdl: OrdersCheckoutZdl, event: OrderCancelled#41;
+        @transition#40;from: #91;SCHEDULED, READY_TO_SHIP#93;, to: CANCELLED#41;
+        cancelFulfillment(CancelFulfillmentInput) Fulfillment?
+    }
+    class output["Fulfillment"]
+    class output {
+        <<output>>
+        fulfillmentId String
+        orderId String
+        customerId String
+        status FulfillmentStatus
+        shippingAddress ShippingAddress
+        items FulfillmentItem#91;#93;
+        carrierCode String
+        trackingNumber String
+        scheduledAt Instant
+        readyAt Instant
+        failedAt Instant
+        failureReason String
+        paymentCapturedAt Instant
+        cancelledAt Instant
+        cancellationReason String
+    }
+    class event_0["FulfillmentCancelled"]
+    class event_0 {
+        <<event>>
+        fulfillmentId String
+        orderId String
+        customerId String
+        reason String
+        cancelledAt Instant
+    }
+    class type_3["FulfillmentStatus"]
+    class type_3 {
+        <<enumeration>>
+        SCHEDULED
+        READY_TO_SHIP
+        FAILED
+        CANCELLED
+    }
+    class type_4["ShippingAddress"]
+    class type_4 {
+        <<embedded>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    class type_5["FulfillmentItem"]
+    class type_5 {
+        <<embedded>>
+        sku String
+        quantity Integer
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    output --> type_3 : status
+    output --> type_4 : shippingAddress
+    output --> "*" type_5 : items
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+    style type_5 fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
 
 <details>
 <summary>Input CancelFulfillmentInput (2)</summary>
@@ -1963,6 +3831,61 @@ stateDiagram-v2
     PENDING --> [*]
 ```
 
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class Notification {
+        <<aggregate>>
+        String notificationId
+        String customerId
+        String orderId
+        String[] skus
+        NotificationType type
+        NotificationChannel channel
+        NotificationStatus status
+        String subject
+        String body
+        String recipient
+        Instant createdAt
+        Instant sentAt
+        Instant failedAt
+        String failureReason
+    }
+    class NotificationType {
+        <<enumeration>>
+        ORDER_CONFIRMATION = 1
+        STOCK_UNAVAILABLE = 2
+        ORDER_CANCELLED = 3
+    }
+    class NotificationChannel {
+        <<enumeration>>
+        EMAIL = 1
+        SMS = 2
+        PUSH = 3
+    }
+    class NotificationStatus {
+        <<enumeration>>
+        PENDING = 1
+        SENT = 2
+        FAILED = 3
+    }
+    Notification --> NotificationType : type
+    Notification --> NotificationChannel : channel
+    Notification --> NotificationStatus : status
+    style Notification fill:#fbd3ee,stroke:#333333,color:#111111
+    style NotificationType fill:#f2f2f2,stroke:#333333,color:#111111
+    style NotificationChannel fill:#f2f2f2,stroke:#333333,color:#111111
+    style NotificationStatus fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
 <details>
 <summary>Fields of Notification (14)</summary>
 
@@ -2019,6 +3942,119 @@ stateDiagram-v2
 - Source: [`notifications-consumer-domain-model.zdl:100`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L100)
 
 <details>
+<summary>Diagram of sendOrderConfirmation</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["SendOrderConfirmationInput"]
+    class input {
+        <<input>>
+        orderId String
+        customerId String
+        customerEmail String
+    }
+    class service["NotificationsConsumerService"]
+    class service {
+        <<service>>
+        @listener#40;zdl: PaymentsProcessingZdl, event: PaymentCaptured#41;
+        @transition#40;to: #91;SENT, FAILED#93;#41;
+        sendOrderConfirmation(SendOrderConfirmationInput) Notification
+    }
+    class output["Notification"]
+    class output {
+        <<output>>
+        notificationId String
+        customerId String
+        orderId String
+        skus String#91;#93;
+        type NotificationType
+        channel NotificationChannel
+        status NotificationStatus
+        subject String
+        body String
+        recipient String
+        createdAt Instant
+        sentAt Instant
+        failedAt Instant
+        failureReason String
+    }
+    class event_0["OrderConfirmationSent"]
+    class event_0 {
+        <<event>>
+        notificationId String
+        orderId String
+        customerId String
+        channel NotificationChannel
+        recipient String
+        sentAt Instant
+    }
+    class event_1["NotificationDeliveryFailed"]
+    class event_1 {
+        <<event>>
+        notificationId String
+        orderId String
+        customerId String
+        skus String#91;#93;
+        type NotificationType
+        channel NotificationChannel
+        recipient String
+        reason String
+        failedAt Instant
+    }
+    class type_4["NotificationType"]
+    class type_4 {
+        <<enumeration>>
+        ORDER_CONFIRMATION
+        STOCK_UNAVAILABLE
+        ORDER_CANCELLED
+    }
+    class type_5["NotificationChannel"]
+    class type_5 {
+        <<enumeration>>
+        EMAIL
+        SMS
+        PUSH
+    }
+    class type_6["NotificationStatus"]
+    class type_6 {
+        <<enumeration>>
+        PENDING
+        SENT
+        FAILED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    output --> type_6 : status
+    output --> type_4 : type
+    output --> type_5 : channel
+    event_0 --> type_5 : channel
+    event_1 --> type_4 : type
+    event_1 --> type_5 : channel
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_5 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_6 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details>
 <summary>Input SendOrderConfirmationInput (3)</summary>
 
 | Field | Type | Required | Description |
@@ -2035,6 +4071,130 @@ stateDiagram-v2
 - Emits: [`StockUnavailableNotificationSent`](#stockunavailablenotificationsent) or [`NotificationDeliveryFailed`](#notificationdeliveryfailed)
 - Output: [`Notification`](#aggregate-notification)
 - Source: [`notifications-consumer-domain-model.zdl:104`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L104)
+
+<details>
+<summary>Diagram of sendStockUnavailableNotification</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["SendStockUnavailableNotificationInput"]
+    class input {
+        <<input>>
+        orderId String
+        customerId String
+        customerEmail String
+        unavailableItems StockUnavailableItemInput#91;#93;
+    }
+    class service["NotificationsConsumerService"]
+    class service {
+        <<service>>
+        @listener#40;zdl: OrdersCheckoutZdl, event: StockUnavailable#41;
+        @transition#40;to: #91;SENT, FAILED#93;#41;
+        sendStockUnavailableNotification(SendStockUnavailableNotificationInput) Notification
+    }
+    class output["Notification"]
+    class output {
+        <<output>>
+        notificationId String
+        customerId String
+        orderId String
+        skus String#91;#93;
+        type NotificationType
+        channel NotificationChannel
+        status NotificationStatus
+        subject String
+        body String
+        recipient String
+        createdAt Instant
+        sentAt Instant
+        failedAt Instant
+        failureReason String
+    }
+    class event_0["StockUnavailableNotificationSent"]
+    class event_0 {
+        <<event>>
+        notificationId String
+        orderId String
+        customerId String
+        skus String#91;#93;
+        channel NotificationChannel
+        recipient String
+        sentAt Instant
+    }
+    class event_1["NotificationDeliveryFailed"]
+    class event_1 {
+        <<event>>
+        notificationId String
+        orderId String
+        customerId String
+        skus String#91;#93;
+        type NotificationType
+        channel NotificationChannel
+        recipient String
+        reason String
+        failedAt Instant
+    }
+    class type_4["StockUnavailableItemInput"]
+    class type_4 {
+        <<embedded>>
+        sku String
+        requestedQuantity Integer
+        availableQuantity Integer
+    }
+    class type_5["NotificationType"]
+    class type_5 {
+        <<enumeration>>
+        ORDER_CONFIRMATION
+        STOCK_UNAVAILABLE
+        ORDER_CANCELLED
+    }
+    class type_6["NotificationChannel"]
+    class type_6 {
+        <<enumeration>>
+        EMAIL
+        SMS
+        PUSH
+    }
+    class type_7["NotificationStatus"]
+    class type_7 {
+        <<enumeration>>
+        PENDING
+        SENT
+        FAILED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    type_4 "*" <-- input : unavailableItems
+    output --> type_7 : status
+    output --> type_5 : type
+    output --> type_6 : channel
+    event_0 --> type_6 : channel
+    event_1 --> type_5 : type
+    event_1 --> type_6 : channel
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+    style type_5 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_6 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_7 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
 
 <details>
 <summary>Input SendStockUnavailableNotificationInput (4)</summary>
@@ -2062,6 +4222,121 @@ stateDiagram-v2
 - Emits: [`OrderCancelledNotificationSent`](#ordercancellednotificationsent) or [`NotificationDeliveryFailed`](#notificationdeliveryfailed)
 - Output: [`Notification`](#aggregate-notification)
 - Source: [`notifications-consumer-domain-model.zdl:108`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L108)
+
+<details>
+<summary>Diagram of sendOrderCancelledNotification</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class input["SendOrderCancelledNotificationInput"]
+    class input {
+        <<input>>
+        orderId String
+        customerId String
+        reason String
+        customerEmail String
+    }
+    class service["NotificationsConsumerService"]
+    class service {
+        <<service>>
+        @listener#40;zdl: OrdersCheckoutZdl, event: OrderCancelled#41;
+        @transition#40;to: #91;SENT, FAILED#93;#41;
+        sendOrderCancelledNotification(SendOrderCancelledNotificationInput) Notification
+    }
+    class output["Notification"]
+    class output {
+        <<output>>
+        notificationId String
+        customerId String
+        orderId String
+        skus String#91;#93;
+        type NotificationType
+        channel NotificationChannel
+        status NotificationStatus
+        subject String
+        body String
+        recipient String
+        createdAt Instant
+        sentAt Instant
+        failedAt Instant
+        failureReason String
+    }
+    class event_0["OrderCancelledNotificationSent"]
+    class event_0 {
+        <<event>>
+        notificationId String
+        orderId String
+        customerId String
+        reason String
+        channel NotificationChannel
+        recipient String
+        sentAt Instant
+    }
+    class event_1["NotificationDeliveryFailed"]
+    class event_1 {
+        <<event>>
+        notificationId String
+        orderId String
+        customerId String
+        skus String#91;#93;
+        type NotificationType
+        channel NotificationChannel
+        recipient String
+        reason String
+        failedAt Instant
+    }
+    class type_4["NotificationType"]
+    class type_4 {
+        <<enumeration>>
+        ORDER_CONFIRMATION
+        STOCK_UNAVAILABLE
+        ORDER_CANCELLED
+    }
+    class type_5["NotificationChannel"]
+    class type_5 {
+        <<enumeration>>
+        EMAIL
+        SMS
+        PUSH
+    }
+    class type_6["NotificationStatus"]
+    class type_6 {
+        <<enumeration>>
+        PENDING
+        SENT
+        FAILED
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    output --> type_6 : status
+    output --> type_4 : type
+    output --> type_5 : channel
+    event_0 --> type_5 : channel
+    event_1 --> type_4 : type
+    event_1 --> type_5 : channel
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_5 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_6 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
 
 <details>
 <summary>Input SendOrderCancelledNotificationInput (4)</summary>
@@ -2388,6 +4663,47 @@ stateDiagram-v2
     RETIRED --> [*]
 ```
 
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    class Product {
+        <<aggregate>>
+        String sku
+        String name
+        String description
+        BigDecimal price
+        String currency
+        Integer editionSize
+        InventoryTrackingMode trackingMode
+        Instant launchAt
+        ProductStatus status
+    }
+    class InventoryTrackingMode {
+        <<enumeration>>
+        QUANTITY = 1
+        SERIALIZED = 2
+    }
+    class ProductStatus {
+        <<enumeration>>
+        DRAFT = 1
+        PUBLISHED = 2
+        RETIRED = 3
+    }
+    Product --> InventoryTrackingMode : trackingMode
+    Product --> ProductStatus : status
+    style Product fill:#fbd3ee,stroke:#333333,color:#111111
+    style InventoryTrackingMode fill:#f2f2f2,stroke:#333333,color:#111111
+    style ProductStatus fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
 <details>
 <summary>Fields of Product (9)</summary>
 
@@ -2429,6 +4745,81 @@ stateDiagram-v2
 - Input: `id`
 - Output: [`Product`](#aggregate-product)
 - Source: [`catalog-products-domain-model.zdl:90`](arcadia-editions-modulith-api/catalog-products-domain-model.zdl#L90)
+
+<details>
+<summary>Diagram of publishProduct</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class service["ProductCatalogService"]
+    class service {
+        <<service>>
+        @post#40;"/#123;id#125;/publish"#41;
+        @transition#40;from: DRAFT, to: PUBLISHED#41;
+        publishProduct(id) Product
+    }
+    class output["Product"]
+    class output {
+        <<output>>
+        sku String
+        name String
+        description String
+        price BigDecimal
+        currency String
+        editionSize Integer
+        trackingMode InventoryTrackingMode
+        launchAt Instant
+        status ProductStatus
+    }
+    class event_0["ProductPublished"]
+    class event_0 {
+        <<event>>
+        productId String
+        sku String
+        name String
+        price BigDecimal
+        currency String
+        editionSize Integer
+        trackingMode InventoryTrackingMode
+        launchAt Instant
+        publishedAt Instant
+    }
+    class type_2["InventoryTrackingMode"]
+    class type_2 {
+        <<enumeration>>
+        QUANTITY
+        SERIALIZED
+    }
+    class type_3["ProductStatus"]
+    class type_3 {
+        <<enumeration>>
+        DRAFT
+        PUBLISHED
+        RETIRED
+    }
+    service --> output : returns
+    service --> event_0 : publishes
+    output --> type_3 : status
+    output --> type_2 : trackingMode
+    event_0 --> type_2 : trackingMode
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_2 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
 
 #### Events
 

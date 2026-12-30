@@ -12,6 +12,7 @@ Stakeholders · 2026-12-24
 - [Use cases](#use-cases)
 - [Glossary](#glossary)
 - [Place order flow](#place-order-flow)
+- [Lifecycles](#lifecycles)
 
 ## Use cases
 
@@ -125,3 +126,154 @@ Always true:
 - `noOrderWithoutStock`: When stock is unavailable there is neither an Order nor a Payment
 - `amountsMatch`: Payment.amount and currency equal Order.totalAmount and currency
 - `contentsMatch`: Fulfillment.items and shippingAddress equal those of the Order
+
+## Lifecycles
+
+### `Order`
+
+In Orders Checkout. Source: [`orders-checkout-domain-model.zdl:27`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L27).
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> CREATED : startOrderCheckout
+    CREATED --> CONFIRMED : confirmOrder
+    CREATED --> CANCELLED : cancelOrder
+    CONFIRMED --> CANCELLED : cancelOrder
+    CANCELLED --> [*]
+```
+
+### `StockReservation`
+
+In Catalog Inventory. Source: [`catalog-inventory-domain-model.zdl:25`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L25).
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> RESERVED : reserveStock
+    RESERVED --> RELEASED : releaseStock, expireReservation
+    CONFIRMED --> RELEASED : releaseStock
+    RESERVED --> CONFIRMED : confirmStockReservation
+    RELEASED --> [*]
+```
+
+### `Payment`
+
+In Payments Processing. Source: [`payments-processing-domain-model.zdl:26`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L26).
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> AUTHORIZATION_REQUESTED
+    AUTHORIZATION_REQUESTED --> AUTHORIZED : authorizePayment, reauthorizePayment
+    AUTHORIZATION_REQUESTED --> DECLINED : authorizePayment, reauthorizePayment
+    AUTHORIZATION_REQUESTED --> FAILED : authorizePayment, reauthorizePayment
+    FAILED --> FAILED : retryPayment
+    FAILED --> RETRY_EXHAUSTED : retryPayment
+    AUTHORIZED --> CAPTURED : capturePayment
+    AUTHORIZED --> CAPTURE_FAILED : capturePayment
+    AUTHORIZED --> VOIDED : voidPayment
+    AUTHORIZED --> VOID_FAILED : voidPayment
+    CAPTURE_FAILED --> VOIDED : voidPayment
+    CAPTURE_FAILED --> VOID_FAILED : voidPayment
+    DECLINED --> [*]
+    RETRY_EXHAUSTED --> [*]
+    CAPTURED --> [*]
+    VOIDED --> [*]
+    VOID_FAILED --> [*]
+```
+
+### `Fulfillment`
+
+In Fulfillment Shipping. Source: [`fulfillment-shipping-domain-model.zdl:26`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L26).
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> SCHEDULED : scheduleFulfillment
+    [*] --> FAILED : scheduleFulfillment
+    SCHEDULED --> READY_TO_SHIP : markReadyToShip
+    SCHEDULED --> CANCELLED : cancelFulfillment
+    READY_TO_SHIP --> CANCELLED : cancelFulfillment
+    FAILED --> [*]
+    CANCELLED --> [*]
+```
+
+### `Notification`
+
+In Notifications Consumer. Source: [`notifications-consumer-domain-model.zdl:26`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L26).
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> PENDING
+    [*] --> SENT : sendOrderConfirmation, sendStockUnavailableNotification, sendOrderCancelledNotification
+    [*] --> FAILED : sendOrderConfirmation, sendStockUnavailableNotification, sendOrderCancelledNotification
+    SENT --> [*]
+    FAILED --> [*]
+    PENDING --> [*]
+```
+
+### `Product`
+
+In Product Catalog. Source: [`catalog-products-domain-model.zdl:21`](arcadia-editions-modulith-api/catalog-products-domain-model.zdl#L21).
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> DRAFT : createProduct
+    DRAFT --> DRAFT : updateProduct
+    PUBLISHED --> DRAFT : updateProduct
+    DRAFT --> PUBLISHED : publishProduct
+    DRAFT --> RETIRED : retireProduct
+    PUBLISHED --> RETIRED : retireProduct
+    RETIRED --> [*]
+```

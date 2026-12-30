@@ -677,7 +677,7 @@ class DossierReviewTest {
             """,
         )
         fun input(link: String) = architects(useCase("u.md", "[x](m.zdl#$link)"), model)
-        fun chosen(link: String) = nodes(input(link)).filter { it.checked && it.kind in setOf(DossierNodeKind.ENTITY, DossierNodeKind.AGGREGATE, DossierNodeKind.RULE) }.map { it.title }
+        fun chosen(link: String) = nodes(input(link)).filter { it.checked && !it.id.startsWith("lifecycle:") && it.kind in setOf(DossierNodeKind.ENTITY, DossierNodeKind.AGGREGATE, DossierNodeKind.RULE) }.map { it.title }
         assertEquals(listOf("Thing", "Part"), nodes(input("Thing")).filter { it.kind == DossierNodeKind.ENTITY }.map { it.title })
         for (link in listOf("Thing", "Thing.a", "T.save", "T.touch")) assertEquals(listOf("Thing", "Thing.ofThing"), chosen(link), link)
         assertEquals(listOf("Order"), chosen("T.find"))
@@ -884,7 +884,7 @@ class DossierReviewTest {
             """,
         )
         fun reached(vararg commands: String) = nodes(architects(useCase("u.md", commands.joinToString(", ") { "[x](m.zdl#$it)" }), model))
-            .filter { it.checked && it.kind in setOf(DossierNodeKind.AGGREGATE, DossierNodeKind.RULE) }.map { it.title }
+            .filter { it.checked && !it.id.startsWith("lifecycle:") && it.kind in setOf(DossierNodeKind.AGGREGATE, DossierNodeKind.RULE) }.map { it.title }
         val order = listOf("Order", "Order.ofOrder")
         val invoice = listOf("Invoice", "Invoice.ofInvoice")
         val both = listOf("Order", "Invoice", "Order.ofOrder", "Invoice.ofInvoice")
@@ -933,7 +933,7 @@ class DossierReviewTest {
         val byHand = architects.check("v.md", false).check("a.zdl#events.Told", true).check("a.zdl#commands.S.run", false)
         val changed = byHand.preset(DossierPreset.STAKEHOLDERS)
         assertEquals(DossierPreset.STAKEHOLDERS, changed.selection.preset)
-        assertEquals(listOf("useCases", "glossary", "flows", "blueprints", "adrs"), docs.dossierOutline(changed).parts.map { it.id })
+        assertEquals(listOf("useCases", "glossary", "flows", "lifecycles", "blueprints", "adrs"), docs.dossierOutline(changed).parts.map { it.id })
         assertFalse(node(changed, "v.md").checked)
         assertFalse(node(changed, "a.zdl").checked)
         assertTrue(node(changed, "a.zdl#events.Told").checked)

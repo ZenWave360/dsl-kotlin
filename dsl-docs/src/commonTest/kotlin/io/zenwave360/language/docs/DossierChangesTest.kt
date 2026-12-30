@@ -487,7 +487,7 @@ class DossierChangesTest {
         assertContains(page, "#### Aggregate `Order`\n\n**Changed**\n\nAn order.")
         assertEquals(DossierChange.CHANGED, nodes(docs.dossierOutline(input)).first { it.id == "orders.zdl#events.Created" }.change)
         // Nothing selected still tells the changes.
-        val nothing = DossierSelection(DossierPreset.ARCHITECTS, items = listOf("useCases", "flows", "blueprints", "adrs", "glossary").map { DossierItem(it, false) })
+        val nothing = DossierSelection(DossierPreset.ARCHITECTS, items = listOf("useCases", "flows", "blueprints", "adrs", "glossary", "lifecycles").map { DossierItem(it, false) })
         assertContains(docs.dossier(input.copy(selection = nothing)).content, "- Changed: `Order` (left out; fields: ")
     }
 

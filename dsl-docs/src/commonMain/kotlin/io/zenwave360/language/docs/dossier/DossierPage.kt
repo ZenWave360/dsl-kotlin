@@ -19,9 +19,9 @@ import io.zenwave360.language.docs.pages.FlowContent
 import io.zenwave360.language.zdl.view.CommandAdapter
 import io.zenwave360.language.zdl.view.ZdlAggregate
 import io.zenwave360.language.zdl.view.ZdlCommand
+import io.zenwave360.language.zdl.view.ZdlCommandToMermaidClassDiagramTransformer
 import io.zenwave360.language.zdl.view.ZdlDomain
 import io.zenwave360.language.zdl.view.ZdlEventToMermaidClassDiagramTransformer
-import io.zenwave360.language.zdl.view.ZdlLifecycleToMermaidStateDiagramTransformer
 import io.zenwave360.language.zdl.view.ZdlType
 import io.zenwave360.language.zdl.view.ZdlTypeKind
 import io.zenwave360.language.zfl.semantic.ZflEndVariant
@@ -33,6 +33,7 @@ import io.zenwave360.language.zfl.semantic.ZflEndVariant
 internal class DossierPage(private val input: DossierInput, private val outlines: DossierOutlines = DossierOutlines(input)) {
     private val model = outlines.model
     private val parts = shown(outlines.outline.parts)
+    private val chosen = parts.flatMap(::ids).toSet()
     private val architects = input.selection.preset == DossierPreset.ARCHITECTS
     private val page = PageText.DOSSIER
     private val problems = mutableListOf<DossierProblem>()
@@ -60,6 +61,8 @@ internal class DossierPage(private val input: DossierInput, private val outlines
     private fun shown(nodes: List<DossierNode>): List<DossierNode> = nodes.filter { it.checked && it.kind != DossierNodeKind.MISSING }.map { it.copy(children = shown(it.children)) }
         .filter { it.children.isNotEmpty() || it.kind != DossierNodeKind.PART && it.kind != DossierNodeKind.GROUP }
 
+    private fun ids(node: DossierNode): List<String> = listOf(node.id) + node.children.flatMap(::ids)
+
     private fun build(anchors: Anchors): String = buildString {
         append(anchors.heading(1, page.heading(input.title).ifEmpty { page.heading(model.system ?: model.contexts.singleOrNull()?.document?.title) }.ifEmpty { TITLE }))
         append(versions())
@@ -73,6 +76,7 @@ internal class DossierPage(private val input: DossierInput, private val outlines
                     Ids.FLOWS -> part.children.joinToString("") { flow(it, anchors) }
                     Ids.BLUEPRINTS -> anchors.heading(2, "Blueprints") + part.children.joinToString("") { blueprint(it, anchors) }
                     Ids.ADRS -> adrs(part, anchors)
+                    Ids.LIFECYCLES -> lifecycles(part, anchors)
                     else -> glossary(part, anchors)
                 },
             )
@@ -424,11 +428,11 @@ internal class DossierPage(private val input: DossierInput, private val outlines
 
     /** Its lifecycle in view and its fields folded (spec:flows/dossier#dos-r20). */
     private fun aggregate(context: Context, aggregate: ZdlAggregate, id: String, anchors: Anchors): String = buildString {
-        val domain = context.domain
         append(anchors.heading(4, "Aggregate " + page.code(aggregate.name), id)).append(marked(id))
         aggregate.javadoc?.let { append(page.javadoc(it)).append("\n\n") }
         append("Source: ").append(source(context, id)).append(".\n\n")
-        append(diagram(id) { ZdlLifecycleToMermaidStateDiagramTransformer().transform(domain, aggregate)?.mermaid })
+        if (id + Ids.STATES in chosen) append(diagram(id + Ids.STATES) { context.lifecycles[aggregate.name]?.mermaid })
+        if (id + Ids.CLASSES in chosen) append(diagram(id + Ids.CLASSES) { context.classDiagrams[aggregate.name] })
         append(fields(context, "Fields of", aggregate.root, id, anchors))
     }
 
@@ -471,6 +475,12 @@ internal class DossierPage(private val input: DossierInput, private val outlines
             "Source" to listOf(source(context, id)),
         )
         append(lines(lines, command.javadoc))
+        if (id + Ids.CLASSES in chosen) {
+            val diagram = diagram(id + Ids.CLASSES) {
+                ZdlCommandToMermaidClassDiagramTransformer { client(context, it)?.domain }.transform(context.domain, command.owner, command.name)?.mermaid
+            }
+            if (diagram.isNotEmpty()) append(details("Diagram of ${context.name(command)}", diagram))
+        }
         append(folded)
     }
 
@@ -578,18 +588,19 @@ internal class DossierPage(private val input: DossierInput, private val outlines
         if (own.isEmpty()) return ""
         val (elsewhere, inside) = typesInside(context, type, anchors).partition { "${context.id}#$it" in opened }
         (inside + type).filter { domain.kindOf(it) == ZdlTypeKind.ENTITY }.forEach { opened["${context.id}#$it"] = entry }
-        return buildString {
-            val count = if (domain.kindOf(type) == ZdlTypeKind.ENUM) domain.enumValues(type).size else fieldsOf(domain, type).size
-            // The summary is one line of plain text, as the preview needs (MP-R21).
-            append("<details>\n<summary>").append(Markdown.inline((listOf("$label $type") + marks).joinToString(", ") + " ($count)").replace(Regex("[<>&]"), "")).append("</summary>\n\n")
+        val count = if (domain.kindOf(type) == ZdlTypeKind.ENUM) domain.enumValues(type).size else fieldsOf(domain, type).size
+        return details((listOf("$label $type") + marks).joinToString(", ") + " ($count)", buildString {
             append(own)
             for (nested in inside) fieldTable(context, nested, anchors).let { if (it.isNotEmpty()) append(page.code(nested)).append("\n\n").append(it) }
             for ((where, types) in elsewhere.groupBy { opened.getValue("${context.id}#$it") }) {
                 append(types.joinToString(", ") { page.code(it) }).append(if (types.size == 1) " is" else " are").append(" in ").append(anchors.link(where, page.code(where.substringAfterLast('.')))).append(".\n\n")
             }
-            append("</details>\n\n")
-        }
+        })
     }
+
+    /** A folded block with [body], which ends with an empty line. The summary is one line of plain text, as the preview needs (MP-R21). */
+    private fun details(summary: String, body: String): String =
+        "<details>\n<summary>${Markdown.inline(summary).replace(Regex("[<>&]"), "")}</summary>\n\n$body</details>\n\n"
 
     private fun fieldTable(context: Context, type: String, anchors: Anchors): String {
         val domain = context.domain
@@ -608,6 +619,19 @@ internal class DossierPage(private val input: DossierInput, private val outlines
     /** `OrderItem[]` as code: the brackets are the generator's, so they cannot be markup of the user. */
     private fun typeName(type: String, array: Boolean): String =
         if (array && type.matches(Regex("[A-Za-z0-9_.]+"))) Markdown.code("$type[]") else page.code(type) + if (array) "\\[\\]" else ""
+
+    /** The states of the aggregates apart from the design, for the ones who do not read the blueprints (spec:flows/dossier#dos-r29). */
+    private fun lifecycles(part: DossierNode, anchors: Anchors): String = anchors.heading(2, "Lifecycles") + part.children.joinToString("") { node ->
+        val id = Ids.lifecycleAggregate(node.id)
+        val context = model.contextOf(id)!!
+        val aggregate = context.aggregates.first { context.aggregateId(it) == id }
+        buildString {
+            append(anchors.heading(3, page.code(aggregate.name), node.id))
+            aggregate.javadoc?.let { append(page.javadoc(it)).append("\n\n") }
+            append(if (model.contexts.size > 1) "In ${contextLink(context, anchors)}. " else "").append("Source: ").append(source(context, id)).append(".\n\n")
+            append(diagram(id + Ids.STATES) { context.lifecycles[aggregate.name]?.mermaid })
+        }
+    }
 
     // ---- ADRs and glossary -------------------------------------------------------------------
 
