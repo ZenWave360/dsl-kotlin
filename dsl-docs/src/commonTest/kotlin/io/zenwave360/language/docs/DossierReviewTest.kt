@@ -21,7 +21,7 @@ class DossierReviewTest {
     private fun zdl(path: String, text: String) = DocsSource(SourceKind.ZDL, path, text.trimIndent())
     private fun zfl(path: String, text: String) = DocsSource(SourceKind.ZFL, path, text.trimIndent())
     private fun useCase(path: String, links: String) = DocsSource(
-        SourceKind.USE_CASE, path, "# $path\n\n- **Actor:** Ann\n- **Goal:** g\n- **Ends:**\n  - e\n- **Model:** $links\n",
+        SourceKind.USE_CASE, path, "# $path\n\n- **Actor:** Ann\n- **Goal:** g\n- **Outcomes:**\n  - e\n- **Model:** $links\n",
     )
     private fun architects(vararg sources: DocsSource) = DossierInput(sources.toList(), DossierSelection(DossierPreset.ARCHITECTS))
     private fun messages(dossier: Dossier): List<String> = dossier.problems.map { "${it.item ?: it.source}: ${it.message}" }
@@ -688,7 +688,7 @@ class DossierReviewTest {
         assertContains(dossier.content, "- **Model:** [`Thing`](#entity-thing), in [m.zdl](#mzdl)")
         assertContains(dossier.content, "Left out: `save`, `touch`, `find`, `Order`, `Part`.")
         val thing = section(dossier.content, "#### Entity `Thing`")
-        assertContains(thing, "On its own.\n\n<details>\n<summary>Fields of Thing (2)</summary>")
+        assertContains(thing, "On its own.\n\nSource: [`m.zdl:4`](m.zdl#L4).\n\n<details>\n<summary>Fields of Thing (2)</summary>")
         assertContains(thing, "`Part`\n\n| Field |")
         // With its own entry it is a link.
         val both = docs.dossier(input("T").full("m.zdl", true)).content
@@ -727,10 +727,10 @@ class DossierReviewTest {
 
     @Test
     fun repeatedLinesAndNumberedEndsAreKept() {
-        val text = "# T\n- **Actor:** Ann\n- **Actor:** Bob\n- **Goal:** g\n- **Ends:**\n  1. one\n  2. two\n- **Model:** [a](a.zdl#S.run)\n- **Model:** [b](a.zdl#S.notify)\n"
+        val text = "# T\n- **Actor:** Ann\n- **Actor:** Bob\n- **Goal:** g\n- **Outcomes:**\n  1. one\n  2. two\n- **Model:** [a](a.zdl#S.run)\n- **Model:** [b](a.zdl#S.notify)\n"
         val dossier = docs.dossier(architects(DocsSource(SourceKind.USE_CASE, "u.md", text), alpha))
         assertEquals(emptyList(), messages(dossier))
-        assertContains(dossier.content, "- **Actor:** Ann, Bob\n- **Goal:** g\n- **Ends:**\n  - one\n  - two\n- **Model:** [`run`](#run), in [S - Alpha](#s---alpha-1), [`notify`](#notify), in ")
+        assertContains(dossier.content, "- **Actor:** Ann, Bob\n- **Goal:** g\n- **Outcomes:**\n  - one\n  - two\n- **Model:** [`run`](#run), in [S - Alpha](#s---alpha-1), [`notify`](#notify), in ")
     }
 
     @Test
@@ -960,7 +960,7 @@ class DossierReviewTest {
     @Test
     fun theTitleOfADecisionIsNotInItsFrontMatterNorInACodeBlock() {
         val adr = DocsSource(SourceKind.ADR, "1.md", "---\n# comment\nstatus: accepted\n---\n```\n# code\n```\n# Real title\n")
-        assertContains(docs.dossier(architects(adr)).content, "- Real title: `1.md`")
+        assertContains(docs.dossier(architects(adr)).content, "- Real title: [`1.md`](1.md)")
     }
 
     @Test

@@ -2,7 +2,9 @@ package io.zenwave360.language.eventmodeling
 
 import io.zenwave360.language.eventmodeling.emlang.EmlangReader
 import io.zenwave360.language.eventmodeling.lint.EventModelChecks
+import io.zenwave360.language.eventmodeling.lint.Modules
 import io.zenwave360.language.eventmodeling.lint.Paths
+import io.zenwave360.language.eventmodeling.lint.ZdlBlocks
 import io.zenwave360.language.eventmodeling.lint.ZdlFile
 import io.zenwave360.language.eventmodeling.lint.ZflFile
 import io.zenwave360.language.eventmodeling.markdown.MarkdownReader
@@ -19,7 +21,8 @@ import kotlin.jvm.JvmOverloads
  * findings (spec:flows/event-modeling). [readers] are the formats, asked in order. A Markdown file is read for the fences of those.
  */
 class EventModeling(private val readers: List<EventModelReader> = listOf(MermaidReader(), EmlangReader())) {
-    private val all = readers + MarkdownReader(readers)
+    private val markdown = MarkdownReader(readers)
+    private val all = readers + markdown
 
     /** Whether a file with this name may be an event model. One of Mermaid or Markdown may also be something else, which its text says. */
     fun isEventModel(fileName: String): Boolean = all.any { it.acceptsName(fileName) }
@@ -55,6 +58,25 @@ class EventModeling(private val readers: List<EventModelReader> = listOf(Mermaid
         val model = reading.model ?: return reading
         val findings = reading.findings + EventModelChecks(model, reading.references, zdls, zfls).findings()
         return reading.copy(findings = findings.sortedWith(compareBy({ it.sourceRef.line }, { it.sourceRef.column })))
+    }
+
+    /**
+     * The diagrams of a Markdown file one by one, with what each names in the [zdls]; none when it is no event model. While there are no
+     * [zdls] nothing is missing, as a model comes before them (spec:flows/event-modeling#em-r6). The paths are as in [check].
+     */
+    fun sections(fileName: String, text: String, zdls: List<ZdlFile>): List<EventModelSection> {
+        val modules = Modules(fileName, zdls)
+        return markdown.readEach(fileName, text).map { (fence, reading) ->
+            val problems = reading.findings.map { it.message }.toMutableList()
+            val elements = reading.model?.let { model ->
+                val blocks = ZdlBlocks(model, reading.references, modules) { _, message, _ -> if (zdls.isNotEmpty()) problems += message }
+                model.blocks.mapNotNull { block ->
+                    blocks.methods[block.id]?.ref?.let { ref -> ref.module.file?.let { EventModelElement(it.path, ref.service, ref.name) } }
+                        ?: blocks.events[block.id]?.let { ref -> ref.module.file?.let { EventModelElement(it.path, null, ref.name) } }
+                }.distinct()
+            }.orEmpty()
+            EventModelSection(fence.heading, fence.language, fence.text, elements, problems.distinct())
+        }
     }
 
     companion object {

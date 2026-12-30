@@ -16,7 +16,7 @@ class DossierRequestTest {
         SourceKind.ZFL, path,
         "systems { @zdl(${zdls.joinToString(", ") { "\"$it\"" }}) M { service S { commands: run } } }\nflow F { start Go { a String } when Go do run { service M.S emits Done } end { ok: Done } }",
     )
-    private fun useCase(path: String, link: String) = DocsSource(SourceKind.USE_CASE, path, "# U\n\n- **Actor:** Ann\n- **Goal:** g\n- **Ends:**\n  - e\n- **Model:** [m]($link)\n")
+    private fun useCase(path: String, link: String) = DocsSource(SourceKind.USE_CASE, path, "# U\n\n- **Actor:** Ann\n- **Goal:** g\n- **Outcomes:**\n  - e\n- **Model:** [m]($link)\n")
     private fun input(vararg sources: DocsSource, base: String? = null) = DossierInput(sources.toList(), DossierSelection(DossierPreset.ARCHITECTS), base = base)
 
     /** The ids of the elements that the use cases reach, once there is nothing wrong. */

@@ -19,21 +19,23 @@ Stakeholders · 2026-12-24
 
 - **Actor:** Customer
 - **Goal:** get a piece of a limited edition before it sells out, and pay only if the order goes ahead
-- **Ends:**
+- **Outcomes:**
   - the order is confirmed, paid and scheduled for shipping, and the customer is told
   - the edition is sold out: no order is created and nothing is charged
   - the order is cancelled, because the payment, the shipping or the time to pay failed: nothing is charged
   - the order ends in one of these ways, but the message to the customer cannot be delivered
 - **Model:** [Place order flow](#place-order-flow)
+- **Source:** [`place-an-order.md`](arcadia-editions-architecture/use-cases/place-an-order.md)
 
 ### Put a product on sale
 
 - **Actor:** Catalog manager
 - **Goal:** let customers buy a limited edition from its launch date
-- **Ends:**
+- **Outcomes:**
   - the product is published, and is on sale from its launch date
   - it is refused, because the product is already published or is retired
-- **Model:** `publishProduct`, in Product Catalog
+- **Model:** [`publishProduct`](arcadia-editions-modulith-api/catalog-products-domain-model.zdl#L90), in Product Catalog
+- **Source:** [`put-a-product-on-sale.md`](arcadia-editions-architecture/use-cases/put-a-product-on-sale.md)
 
 ## Glossary
 
@@ -72,6 +74,8 @@ payment has started, payment owns the end: at most 3 attempts of at most
 
 Redelivery: every policy is a no-op, with no event, when the aggregate is
 already in a target state of that command.
+
+Source: [`place-order-flow.zfl:70`](arcadia-editions-architecture/business-flows/place-order-flow.zfl#L70).
 
 ### Happy path
 

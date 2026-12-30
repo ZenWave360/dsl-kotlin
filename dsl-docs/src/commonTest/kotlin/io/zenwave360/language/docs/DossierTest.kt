@@ -48,7 +48,8 @@ class DossierTest {
         }
     }
 
-    private val Dossier.messages: List<String> get() = problems.map { "${it.item ?: it.source}: ${it.message}" }
+    /** Without the commands that no use case reaches, which are in DossierEventModelsTest. */
+    private val Dossier.messages: List<String> get() = problems.filter { it.kind != DossierProblemKind.UNREACHED }.map { "${it.item ?: it.source}: ${it.message}" }
 
     // ---- a small shop ------------------------------------------------------------------------
 
@@ -117,7 +118,7 @@ class DossierTest {
     """.trimIndent()
 
     private fun useCase(links: String, title: String = "Buy") =
-        "# $title\n\n- **Actor:** Customer\n- **Goal:** get it\n- **Ends:**\n  - it is bought\n- **Model:** $links\n"
+        "# $title\n\n- **Actor:** Customer\n- **Goal:** get it\n- **Outcomes:**\n  - it is bought\n- **Model:** $links\n"
 
     private val ordersPath = "models/orders.zdl"
     private val billingPath = "models/billing.zdl"
@@ -222,8 +223,8 @@ class DossierTest {
     fun aUseCaseWithoutItsFormIsAWarningAndIsShown() {
         val dossier = docs.dossier(architects(DocsSource(SourceKind.USE_CASE, "use-cases/half.md", "Some text\n\n- **Actor:** Ann\n")))
         assertEquals(
-            listOf("title", "goal", "ends", "link to a model").map { "use-cases/half.md: it has no $it" } +
-                "use-cases/half.md: it has text outside title, actor, goal, ends and model, which is not shown",
+            listOf("title", "goal", "outcomes", "link to a model").map { "use-cases/half.md: it has no $it" } +
+                "use-cases/half.md: it has text outside title, actor, goal, outcomes and model, which is not shown",
             dossier.messages,
         )
         assertContains(dossier.content, "### half\n\n- **Actor:** Ann\n")
@@ -268,7 +269,7 @@ class DossierTest {
         assertEquals(listOf("Shop - Orders", "Shop - Billing"), checked(architects, DossierNodeKind.BLUEPRINT))
         // It hides nothing: the same elements in both.
         assertEquals(nodes(architects).map { it.id }.toSet(), nodes(stakeholders).map { it.id }.toSet())
-        assertContains(docs.dossier(architects).content, "## Architecture decisions\n\n- Use one database: `1.md`")
+        assertContains(docs.dossier(architects).content, "## Architecture decisions\n\n- Use one database: [`1.md`](adr/1.md)")
         assertFalse("Architecture decisions" in docs.dossier(stakeholders).content)
     }
 
@@ -404,10 +405,10 @@ class DossierTest {
         val input = shop().let { it.copy(selection = docs.dossierFull(it, ordersPath, true)) }
         val content = docs.dossier(input).content
         val created = section(content, "##### `OrderCreated`")
-        assertContains(created, "It was created.\n\n- Emitted by: [`createOrder`](#createorder)\n- Channel: `orders`\n- Topic: `shop.orders`\n- Key: `orderId`\n\n```mermaid\n")
+        assertContains(created, "It was created.\n\n- Emitted by: [`createOrder`](#createorder)\n- Channel: `orders`\n- Topic: `shop.orders`\n- Key: `orderId`\n- Source: [`orders.zdl:34`](models/orders.zdl#L34)\n\n```mermaid\n")
         assertContains(created, "<details>\n<summary>Fields of OrderCreated (1)</summary>\n\n")
         val paid = section(content, "##### `OrderPaid`")
-        assertContains(paid, "- Topic: `shop.paid`\n\n")
+        assertContains(paid, "- Topic: `shop.paid`\n- Source: ")
         assertFalse("Key" in paid)
         assertContains(paid, "`OrderStatus`\n\n| Value |")
         val saved = section(content, "##### `DraftSaved`")
@@ -419,7 +420,7 @@ class DossierTest {
         val input = shop().let { it.copy(selection = docs.dossierFull(it, ordersPath, true)) }
         val content = docs.dossier(input).content
         val create = section(content, "##### `createOrder`")
-        assertContains(create, "Creates it.\n\n- Triggered by: `POST /orders`\n- Emits: [`OrderCreated`](#ordercreated)\n- Output: [`Order`](#aggregate-order)\n\n")
+        assertContains(create, "Creates it.\n\n- Triggered by: `POST /orders`\n- Emits: [`OrderCreated`](#ordercreated)\n- Output: [`Order`](#aggregate-order)\n- Source: [`orders.zdl:20`](models/orders.zdl#L20)\n\n")
         // A type that contains itself is opened once.
         assertContains(create, "<summary>Input OrderInput (2)</summary>")
         assertEquals(1, create.lines().count { it == "`Node`" })
@@ -432,7 +433,7 @@ class DossierTest {
     @Test
     fun anAggregateShowsItsLifecycleAndItsFoldedFields() {
         val order = section(docs.dossier(shop()).content, "#### Aggregate `Order`")
-        assertContains(order, "An order \\| with a pipe.\n\n```mermaid\n")
+        assertContains(order, "An order \\| with a pipe.\n\nSource: [`orders.zdl:6`](models/orders.zdl#L6).\n\n```mermaid\n")
         assertContains(order, "stateDiagram-v2")
         assertContains(order, "<details>\n<summary>Fields of Order (3)</summary>\n\n| Field | Type | Required | Description |\n")
         assertTrue(order.indexOf("stateDiagram") < order.indexOf("<details>"))
@@ -499,7 +500,7 @@ class DossierTest {
         """.trimIndent()
         val dossier = docs.dossier(
             architects(
-                DocsSource(SourceKind.USE_CASE, "u.md", "# U $evil\n- **Actor:** $evil\n- **Goal:** $evil\n- **Ends:**\n  - $evil\n- **Model:** [$evil](m.zdl)\n"),
+                DocsSource(SourceKind.USE_CASE, "u.md", "# U $evil\n- **Actor:** $evil\n- **Goal:** $evil\n- **Outcomes:**\n  - $evil\n- **Model:** [$evil](m.zdl)\n"),
                 DocsSource(SourceKind.ZDL, "m.zdl", zdl),
                 DocsSource(SourceKind.ADR, "a.md", "# A $evil\n"),
                 DocsSource(SourceKind.GLOSSARY, "GLOSSARY.md", "## G $evil\n| Identifier | Term | Definition |\n|---|---|---|\n| X | $evil | $evil |\n"),
@@ -512,7 +513,7 @@ class DossierTest {
             if (text == "<details>" || text == "</details>" || Regex("^<summary>[^<>]*</summary>$").matches(text)) continue
             assertFalse(Regex("(?<!\\\\)<(?!br>)[a-z/!]", RegexOption.IGNORE_CASE).containsMatchIn(text), "a tag in: $line")
             assertFalse(Regex("(?<!\\\\)!\\[").containsMatchIn(text), "an image in: $line")
-            assertFalse(Regex("(?<!\\\\)\\]\\((?!#)").containsMatchIn(text), "a link in: $line")
+            assertFalse(Regex("(?<!\\\\)\\]\\((?!#|(u\\.md|a\\.md|m\\.zdl(#L\\d+)?)\\))").containsMatchIn(text), "a link in: $line")
         }
         assertEquals(lines.count { it == "<details>" }, lines.count { it == "</details>" })
         assertTrue(lines.none { it.startsWith("# Heading") })

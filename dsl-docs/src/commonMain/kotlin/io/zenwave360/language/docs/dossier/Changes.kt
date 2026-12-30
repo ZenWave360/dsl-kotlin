@@ -56,7 +56,7 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
     operator fun get(id: String): Change? = byId[id]
 
     companion object {
-        private val KINDS = setOf(SourceKind.USE_CASE, SourceKind.ZFL, SourceKind.ZDL)
+        private val KINDS = setOf(SourceKind.USE_CASE, SourceKind.EVENT_MODEL, SourceKind.ZFL, SourceKind.ZDL)
 
         /** [now] are the present sources, that [model] has read. [warn] takes the path of a file, if it is only one, and what is wrong in it. */
         fun of(model: DossierModel, now: List<DocsSource>, since: DossierSince, warn: (String?, String) -> Unit): Changes {
@@ -89,6 +89,7 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
         private fun present(model: DossierModel, source: DocsSource): Version = guarded {
             when (source.kind) {
                 SourceKind.USE_CASE -> Version(model.useCases.filter { it.source.path == source.path }.map(::element))
+                SourceKind.EVENT_MODEL -> Version(model.eventModels.filter { it.source.path == source.path }.flatMap(::elements))
                 SourceKind.ZDL -> of(model.contexts.first { it.id == source.path })
                 else -> {
                     val flows = model.flows.filter { it.source.path == source.path }
@@ -103,6 +104,7 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
         private fun read(source: DocsSource, paths: Paths, files: Set<String>): Version = guarded {
             when (source.kind) {
                 SourceKind.USE_CASE -> Version(listOf(element(UseCase(source, paths) { it in files })))
+                SourceKind.EVENT_MODEL -> Version(elements(EventModelDocument(source, emptyList())))
                 SourceKind.ZDL -> of(Context(source))
                 else -> {
                     val file = ZflParser().parseModel(source.content)
@@ -116,10 +118,6 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
         private fun guarded(read: () -> Version): Version = try { read() } catch (e: Exception) { Version(emptyList(), reason(e)) }
 
         private fun of(context: Context): Version = failure(context.document.model)?.let { Version(emptyList(), it) } ?: Version(elements(context))
-
-        /** Why a file is read only in part: what it lacks may be there. The other problems of a model leave all its elements. */
-        private fun failure(file: Map<String, Any?>): String? =
-            file["problems"].asList().map { it.asMap() }.firstOrNull { it["path"] == "syntax" || it["path"] == "parser" }?.let(::problemText)
 
         private fun compare(old: List<Element>, new: List<Element>): List<Change> {
             val before = old.associateBy { it.id }
@@ -153,10 +151,16 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
             DossierNodeKind.USE_CASE, useCase.source.path, useCase.source.path, useCase.title, useCase.title, null,
             listOf(
                 quiet("title", useCase.title), quiet("actor", useCase.actor), quiet("goal", useCase.goal),
-                Aspect("ends", useCase.ends.associate { Markdown.inline(it) to "" }, shown = false),
+                Aspect("outcomes", useCase.outcomes.associate { Markdown.inline(it) to "" }, shown = false),
                 Aspect("model", useCase.links.associate { it.path + "#" + it.element.orEmpty() to "" }, shown = false),
             ),
         )
+
+        /** The diagrams of an event model, by their heading. */
+        private fun elements(document: EventModelDocument): List<Element> = document.parts.map { part ->
+            val title = part.title ?: document.source.path.substringAfterLast('/')
+            Element(DossierNodeKind.EVENT_MODEL, part.id, document.source.path, title, title, null, listOf(quiet("title", part.title), quiet("diagram", part.diagrams.joinToString("\n") { it.text.trimEnd() })))
+        }
 
         /**
          * A flow of the [file] with these [flows]. Its order counts only where the page follows it: which start is the first, what a
@@ -227,7 +231,7 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
             val options = context.annotations(c)
             fun of(name: String) = options.filter { it["name"] == name }.map { it["value"] }
             // An aggregate, or an entity with its own entry, is another element.
-            fun fieldsOf(type: String?) = type?.takeIf { it !in ownEntry(context) }?.let { fields(context, it) }.orEmpty()
+            fun fieldsOf(type: String?) = type?.takeIf { it !in context.ownEntry }?.let { fields(context, it) }.orEmpty()
             val id = if (c.hasId || method["naturalId"] == true) mapOf("id" to "${method["naturalId"]} ${method["paramIdIsOptional"]}") else emptyMap()
             val calls = of("calls").map { it.asMap() }
             return listOf(
@@ -270,8 +274,6 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
             annotations(declaration(context, name)["optionsList"], without = setOf("copy")),
         )
 
-        private fun ownEntry(context: Context): Set<String> = context.domain.aggregateRoots + context.entities.map { it.name }
-
         /** A type of a ZDL as the parser gives it. */
         private fun declaration(context: Context, type: String): Map<String, Any?> = context.document.model.let { model ->
             val section = when (context.domain.kindOf(type)) {
@@ -285,25 +287,11 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
             model[section].asMap()[type].asMap()
         }
 
-        /** [type] and the types that its fields reach and that have no entry of their own: a change in one is a change of all that show it. */
-        private fun typesInside(context: Context, type: String): List<String> {
-            val own = ownEntry(context)
-            val found = linkedSetOf(type)
-            val waiting = ArrayDeque(found.toList())
-            while (waiting.isNotEmpty()) {
-                val current = waiting.removeFirst()
-                for (field in context.domain.fieldsOf(current) + context.domain.relationshipFieldsOf(current)) {
-                    if (field.type !in own && context.domain.kindOf(field.type) != null && found.add(field.type)) waiting += field.type
-                }
-            }
-            return found.toList()
-        }
-
         /** The fields of [type] by name, and the ones of the types inside it as `Type.field`, with everything the model says of each. */
         private fun fields(context: Context, type: String): Map<String, String> {
             val domain = context.domain
             val result = linkedMapOf<String, String>()
-            for (name in typesInside(context, type)) {
+            for (name in context.typesInside(type)) {
                 val prefix = if (name == type) "" else "$name."
                 if (name != type) result[TYPE + name] = text(domain.types[name]?.javadoc)
                 for (value in domain.enumValues(name)) result[prefix + value.name] = canonical(listOf(value.value, text(value.javadoc)))
@@ -318,7 +306,7 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
 
         /** The relationships that [type], and the types inside it, show as a field, and the ones without fields that start there. */
         private fun relationships(context: Context, type: String): Map<String, String> {
-            val types = typesInside(context, type).toSet()
+            val types = context.typesInside(type).toSet()
             val result = linkedMapOf<String, String>()
             for (relationship in context.document.model["relationships"].asMap().values.flatMap { it.asMap().values }.map { it.asMap() }) {
                 val (from, to) = relationship.string("from") to relationship.string("to")

@@ -12,6 +12,9 @@ enum class SourceKind {
     USE_CASE,
     ADR,
     GLOSSARY,
+
+    /** A Markdown file with diagrams of Event Modeling. */
+    EVENT_MODEL,
     ;
 
     companion object {

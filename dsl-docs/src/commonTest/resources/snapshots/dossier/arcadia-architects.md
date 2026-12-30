@@ -26,21 +26,23 @@ Architects · 2026-12-24
 
 - **Actor:** Customer
 - **Goal:** get a piece of a limited edition before it sells out, and pay only if the order goes ahead
-- **Ends:**
+- **Outcomes:**
   - the order is confirmed, paid and scheduled for shipping, and the customer is told
   - the edition is sold out: no order is created and nothing is charged
   - the order is cancelled, because the payment, the shipping or the time to pay failed: nothing is charged
   - the order ends in one of these ways, but the message to the customer cannot be delivered
 - **Model:** [Place order flow](#place-order-flow). Contexts: [Orders Checkout](#orders-checkout), [Catalog Inventory](#catalog-inventory), [Payments Processing](#payments-processing), [Fulfillment Shipping](#fulfillment-shipping), [Notifications Consumer](#notifications-consumer)
+- **Source:** [`place-an-order.md`](arcadia-editions-architecture/use-cases/place-an-order.md)
 
 ### Put a product on sale
 
 - **Actor:** Catalog manager
 - **Goal:** let customers buy a limited edition from its launch date
-- **Ends:**
+- **Outcomes:**
   - the product is published, and is on sale from its launch date
   - it is refused, because the product is already published or is retired
 - **Model:** [`publishProduct`](#publishproduct), in [Product Catalog](#product-catalog)
+- **Source:** [`put-a-product-on-sale.md`](arcadia-editions-architecture/use-cases/put-a-product-on-sale.md)
 
 ## Place order flow
 
@@ -69,7 +71,7 @@ payment has started, payment owns the end: at most 3 attempts of at most
 Redelivery: every policy is a no-op, with no event, when the aggregate is
 already in a target state of that command.
 
-Source: `place-order-flow.zfl`.
+Source: [`place-order-flow.zfl:70`](arcadia-editions-architecture/business-flows/place-order-flow.zfl#L70).
 
 ### Happy path
 
@@ -171,7 +173,7 @@ Always true:
 
 ### Orders Checkout
 
-Used by [Place an order](#place-an-order). Source: `orders-checkout-domain-model.zdl`.
+Used by [Place an order](#place-an-order). Source: [`orders-checkout-domain-model.zdl`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl).
 
 Left out: `getOrder`.
 
@@ -182,6 +184,8 @@ Left out: `getOrder`.
 | `POST /orders/start-checkout` | [`startOrderCheckout`](#startordercheckout) |
 
 #### Aggregate `Order`
+
+Source: [`orders-checkout-domain-model.zdl:27`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L27).
 
 ```mermaid
 ---
@@ -260,6 +264,7 @@ Persists the Order only on OrderCreated; StockUnavailable answers 409 and persis
 - Calls: [`InventoryService.reserveStock`](#reservestock), in [Catalog Inventory](#catalog-inventory)
 - Emits: [`OrderCreated`](#ordercreated) or [`StockUnavailable`](#stockunavailable)
 - Output: [`Order`](#aggregate-order)
+- Source: [`orders-checkout-domain-model.zdl:111`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L111)
 
 <details>
 <summary>Input StartOrderCheckoutInput (6)</summary>
@@ -304,6 +309,7 @@ held (NOT_HELD), the Order is not confirmed and OrderConfirmationRejected asks p
 - Calls: [`InventoryService.confirmStockReservation`](#confirmstockreservation), in [Catalog Inventory](#catalog-inventory)
 - Emits: [`OrderConfirmed`](#orderconfirmed) or [`OrderConfirmationRejected`](#orderconfirmationrejected)
 - Output: [`Order`](#aggregate-order)
+- Source: [`orders-checkout-domain-model.zdl:120`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L120)
 
 <details>
 <summary>Input ConfirmOrderInput (1)</summary>
@@ -321,6 +327,7 @@ No-op, no event, on CANCELLED (redelivered StockReleased).
 - Triggered by: event [`StockReleased`](#stockreleased), in [Catalog Inventory](#catalog-inventory)
 - Emits: [`OrderCancelled`](#ordercancelled)
 - Output: [`Order`](#aggregate-order)
+- Source: [`orders-checkout-domain-model.zdl:125`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L125)
 
 <details>
 <summary>Input CancelOrderInput (2)</summary>
@@ -337,6 +344,7 @@ No-op, no event, on CANCELLED (redelivered StockReleased).
 ##### `OrderCreated`
 
 - Emitted by: [`startOrderCheckout`](#startordercheckout)
+- Source: [`orders-checkout-domain-model.zdl:141`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L141)
 
 ```mermaid
 ---
@@ -380,6 +388,7 @@ classDiagram
 ##### `StockUnavailable`
 
 - Emitted by: [`startOrderCheckout`](#startordercheckout)
+- Source: [`orders-checkout-domain-model.zdl:153`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L153)
 
 ```mermaid
 ---
@@ -433,6 +442,7 @@ classDiagram
 ##### `OrderConfirmed`
 
 - Emitted by: [`confirmOrder`](#confirmorder)
+- Source: [`orders-checkout-domain-model.zdl:165`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L165)
 
 ```mermaid
 ---
@@ -514,6 +524,7 @@ classDiagram
 The authorization arrived for an order that is cancelled or whose stock is no longer held; payments voids it.
 
 - Emitted by: [`confirmOrder`](#confirmorder)
+- Source: [`orders-checkout-domain-model.zdl:198`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L198)
 
 ```mermaid
 ---
@@ -551,6 +562,7 @@ classDiagram
 ##### `OrderCancelled`
 
 - Emitted by: [`cancelOrder`](#cancelorder)
+- Source: [`orders-checkout-domain-model.zdl:186`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L186)
 
 ```mermaid
 ---
@@ -608,11 +620,13 @@ classDiagram
 
 ### Catalog Inventory
 
-Used by [Place an order](#place-an-order). Source: `catalog-inventory-domain-model.zdl`.
+Used by [Place an order](#place-an-order). Source: [`catalog-inventory-domain-model.zdl`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl).
 
 Left out: `createInventoryPosition`, `receiveStock`, `adjustStock`, `InventoryPosition`, `StockReceived`, `StockAdjusted`, 5 rules.
 
 #### Aggregate `StockReservation`
+
+Source: [`catalog-inventory-domain-model.zdl:25`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L25).
 
 ```mermaid
 ---
@@ -671,6 +685,8 @@ stateDiagram-v2
 #### Commands
 
 ##### `reserveStock`
+
+- Source: [`catalog-inventory-domain-model.zdl:152`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L152)
 
 <details>
 <summary>Input ReserveStockInput (2)</summary>
@@ -744,6 +760,7 @@ stateDiagram-v2
 Returns CONFIRMED with no change when every line is already CONFIRMED (redelivery).
 
 - Emits: [`StockReservationConfirmed`](#stockreservationconfirmed)
+- Source: [`catalog-inventory-domain-model.zdl:175`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L175)
 
 <details>
 <summary>Input ConfirmStockReservationInput (1)</summary>
@@ -792,6 +809,7 @@ The type of the triggering event sets the reason. No-op, no event, when already 
 - Triggered by: event [`PaymentDeclined`](#paymentdeclined), in [Payments Processing](#payments-processing), event [`PaymentRetryExhausted`](#paymentretryexhausted), in [Payments Processing](#payments-processing), event [`PaymentVoided`](#paymentvoided), in [Payments Processing](#payments-processing), event [`PaymentVoidFailed`](#paymentvoidfailed), in [Payments Processing](#payments-processing)
 - Emits: [`StockReleased`](#stockreleased)
 - Output: [`StockReservation`](#aggregate-stockreservation) (list)
+- Source: [`catalog-inventory-domain-model.zdl:160`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L160)
 
 <details>
 <summary>Input ReleaseStockInput (2)</summary>
@@ -823,6 +841,7 @@ on STARTED, payment owns the end and nothing happens.
 - Calls: [`PaymentsProcessingService.getPaymentStatus`](#getpaymentstatus), in [Payments Processing](#payments-processing)
 - Emits: [`StockReleased`](#stockreleased)
 - Output: [`StockReservation`](#aggregate-stockreservation) (list)
+- Source: [`catalog-inventory-domain-model.zdl:170`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L170)
 
 <details>
 <summary>Input ExpireReservationInput (1)</summary>
@@ -840,6 +859,7 @@ on STARTED, payment owns the end and nothing happens.
 Published on purpose (inventory projections); no step of place-order-flow consumes it.
 
 - Emitted by: [`confirmStockReservation`](#confirmstockreservation)
+- Source: [`catalog-inventory-domain-model.zdl:201`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L201)
 
 ```mermaid
 ---
@@ -891,6 +911,7 @@ classDiagram
 ##### `StockReleased`
 
 - Emitted by: [`releaseStock`](#releasestock), [`expireReservation`](#expirereservation)
+- Source: [`catalog-inventory-domain-model.zdl:188`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L188)
 
 ```mermaid
 ---
@@ -983,9 +1004,11 @@ classDiagram
 
 ### Payments Processing
 
-Used by [Place an order](#place-an-order). Source: `payments-processing-domain-model.zdl`.
+Used by [Place an order](#place-an-order). Source: [`payments-processing-domain-model.zdl`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl).
 
 #### Aggregate `Payment`
+
+Source: [`payments-processing-domain-model.zdl:26`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L26).
 
 ```mermaid
 ---
@@ -1067,6 +1090,7 @@ The processor call times out after 30 seconds and becomes PaymentFailed.
 - Triggered by: event [`OrderCreated`](#ordercreated), in [Orders Checkout](#orders-checkout)
 - Emits: [`PaymentAuthorized`](#paymentauthorized) or [`PaymentDeclined`](#paymentdeclined) or [`PaymentFailed`](#paymentfailed)
 - Output: [`Payment`](#aggregate-payment)
+- Source: [`payments-processing-domain-model.zdl:144`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L144)
 
 <details>
 <summary>Input AuthorizePaymentInput (6)</summary>
@@ -1089,6 +1113,7 @@ No-op, no event, when CAPTURED, CAPTURE_FAILED or VOIDED (redelivery).
 - Triggered by: event [`FulfillmentScheduled`](#fulfillmentscheduled), in [Fulfillment Shipping](#fulfillment-shipping)
 - Emits: [`PaymentCaptured`](#paymentcaptured) or [`PaymentCaptureFailed`](#paymentcapturefailed)
 - Output: [`Payment`](#aggregate-payment)
+- Source: [`payments-processing-domain-model.zdl:169`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L169)
 
 <details>
 <summary>Input CapturePaymentInput (1)</summary>
@@ -1109,6 +1134,7 @@ before attempt 2, 15 seconds before attempt 3. RETRY_EXHAUSTED at the limit.
 - Triggered by: event [`PaymentFailed`](#paymentfailed)
 - Emits: [`PaymentRetried`](#paymentretried) or [`PaymentRetryExhausted`](#paymentretryexhausted)
 - Output: [`Payment`](#aggregate-payment) (optional)
+- Source: [`payments-processing-domain-model.zdl:164`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L164)
 
 <details>
 <summary>Input RetryPaymentInput (2)</summary>
@@ -1129,6 +1155,7 @@ The processor call times out after 30 seconds and becomes PaymentFailed.
 - Triggered by: event [`PaymentRetried`](#paymentretried)
 - Emits: [`PaymentAuthorized`](#paymentauthorized) or [`PaymentDeclined`](#paymentdeclined) or [`PaymentFailed`](#paymentfailed)
 - Output: [`Payment`](#aggregate-payment) (optional)
+- Source: [`payments-processing-domain-model.zdl:154`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L154)
 
 <details>
 <summary>Input ReauthorizePaymentInput (2)</summary>
@@ -1149,6 +1176,7 @@ No-op, no event, when there is no Payment or it is not AUTHORIZED or CAPTURE_FAI
 - Triggered by: event [`OrderConfirmationRejected`](#orderconfirmationrejected), in [Orders Checkout](#orders-checkout), event [`FulfillmentFailed`](#fulfillmentfailed), in [Fulfillment Shipping](#fulfillment-shipping), event [`PaymentCaptureFailed`](#paymentcapturefailed)
 - Emits: [`PaymentVoided`](#paymentvoided) or [`PaymentVoidFailed`](#paymentvoidfailed)
 - Output: [`Payment`](#aggregate-payment) (optional)
+- Source: [`payments-processing-domain-model.zdl:180`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L180)
 
 <details>
 <summary>Input VoidPaymentInput (2)</summary>
@@ -1163,6 +1191,8 @@ No-op, no event, when there is no Payment or it is not AUTHORIZED or CAPTURE_FAI
 ##### `getPaymentStatus`
 
 Read only, for the reservation timer. STARTED for any existing Payment.
+
+- Source: [`payments-processing-domain-model.zdl:183`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L183)
 
 <details>
 <summary>Input GetPaymentStatusInput (1)</summary>
@@ -1223,6 +1253,7 @@ Read only, for the reservation timer. STARTED for any existing Payment.
 ##### `PaymentAuthorized`
 
 - Emitted by: [`authorizePayment`](#authorizepayment), [`reauthorizePayment`](#reauthorizepayment)
+- Source: [`payments-processing-domain-model.zdl:196`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L196)
 
 ```mermaid
 ---
@@ -1264,6 +1295,7 @@ classDiagram
 ##### `PaymentDeclined`
 
 - Emitted by: [`authorizePayment`](#authorizepayment), [`reauthorizePayment`](#reauthorizepayment)
+- Source: [`payments-processing-domain-model.zdl:206`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L206)
 
 ```mermaid
 ---
@@ -1305,6 +1337,7 @@ classDiagram
 ##### `PaymentFailed`
 
 - Emitted by: [`authorizePayment`](#authorizepayment), [`reauthorizePayment`](#reauthorizepayment)
+- Source: [`payments-processing-domain-model.zdl:216`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L216)
 
 ```mermaid
 ---
@@ -1344,6 +1377,7 @@ classDiagram
 ##### `PaymentCaptured`
 
 - Emitted by: [`capturePayment`](#capturepayment)
+- Source: [`payments-processing-domain-model.zdl:242`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L242)
 
 ```mermaid
 ---
@@ -1387,6 +1421,7 @@ classDiagram
 ##### `PaymentCaptureFailed`
 
 - Emitted by: [`capturePayment`](#capturepayment)
+- Source: [`payments-processing-domain-model.zdl:253`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L253)
 
 ```mermaid
 ---
@@ -1424,6 +1459,7 @@ classDiagram
 ##### `PaymentRetried`
 
 - Emitted by: [`retryPayment`](#retrypayment)
+- Source: [`payments-processing-domain-model.zdl:225`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L225)
 
 ```mermaid
 ---
@@ -1461,6 +1497,7 @@ classDiagram
 ##### `PaymentRetryExhausted`
 
 - Emitted by: [`retryPayment`](#retrypayment)
+- Source: [`payments-processing-domain-model.zdl:233`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L233)
 
 ```mermaid
 ---
@@ -1500,6 +1537,7 @@ classDiagram
 ##### `PaymentVoided`
 
 - Emitted by: [`voidPayment`](#voidpayment)
+- Source: [`payments-processing-domain-model.zdl:261`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L261)
 
 ```mermaid
 ---
@@ -1541,6 +1579,7 @@ classDiagram
 Published for ops (manual follow-up) and consumed by releaseStock.
 
 - Emitted by: [`voidPayment`](#voidpayment)
+- Source: [`payments-processing-domain-model.zdl:271`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L271)
 
 ```mermaid
 ---
@@ -1601,11 +1640,13 @@ classDiagram
 
 ### Fulfillment Shipping
 
-Used by [Place an order](#place-an-order). Source: `fulfillment-shipping-domain-model.zdl`.
+Used by [Place an order](#place-an-order). Source: [`fulfillment-shipping-domain-model.zdl`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl).
 
 Left out: `markReadyToShip`, `FulfillmentReadyToShip`.
 
 #### Aggregate `Fulfillment`
+
+Source: [`fulfillment-shipping-domain-model.zdl:26`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L26).
 
 ```mermaid
 ---
@@ -1687,6 +1728,7 @@ No-op, no event, when a Fulfillment exists for orderId (redelivery).
 - Triggered by: event [`OrderConfirmed`](#orderconfirmed), in [Orders Checkout](#orders-checkout)
 - Emits: [`FulfillmentScheduled`](#fulfillmentscheduled) or [`FulfillmentFailed`](#fulfillmentfailed)
 - Output: [`Fulfillment`](#aggregate-fulfillment)
+- Source: [`fulfillment-shipping-domain-model.zdl:114`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L114)
 
 <details>
 <summary>Input ScheduleFulfillmentInput (4)</summary>
@@ -1726,6 +1768,7 @@ no event. No-op when there is no Fulfillment, it is not SCHEDULED, or paymentCap
 
 - Triggered by: event [`PaymentCaptured`](#paymentcaptured), in [Payments Processing](#payments-processing)
 - Output: [`Fulfillment`](#aggregate-fulfillment) (optional)
+- Source: [`fulfillment-shipping-domain-model.zdl:121`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L121)
 
 <details>
 <summary>Input RecordPaymentCapturedInput (2)</summary>
@@ -1744,6 +1787,7 @@ No-op, no event, when there is no Fulfillment for orderId or it is FAILED or CAN
 - Triggered by: event [`OrderCancelled`](#ordercancelled), in [Orders Checkout](#orders-checkout)
 - Emits: [`FulfillmentCancelled`](#fulfillmentcancelled)
 - Output: [`Fulfillment`](#aggregate-fulfillment) (optional)
+- Source: [`fulfillment-shipping-domain-model.zdl:130`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L130)
 
 <details>
 <summary>Input CancelFulfillmentInput (2)</summary>
@@ -1760,6 +1804,7 @@ No-op, no event, when there is no Fulfillment for orderId or it is FAILED or CAN
 ##### `FulfillmentScheduled`
 
 - Emitted by: [`scheduleFulfillment`](#schedulefulfillment)
+- Source: [`fulfillment-shipping-domain-model.zdl:141`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L141)
 
 ```mermaid
 ---
@@ -1797,6 +1842,7 @@ classDiagram
 ##### `FulfillmentFailed`
 
 - Emitted by: [`scheduleFulfillment`](#schedulefulfillment)
+- Source: [`fulfillment-shipping-domain-model.zdl:149`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L149)
 
 ```mermaid
 ---
@@ -1838,6 +1884,7 @@ classDiagram
 Published for the warehouse; no step of place-order-flow consumes it.
 
 - Emitted by: [`cancelFulfillment`](#cancelfulfillment)
+- Source: [`fulfillment-shipping-domain-model.zdl:169`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L169)
 
 ```mermaid
 ---
@@ -1891,9 +1938,11 @@ classDiagram
 
 ### Notifications Consumer
 
-Used by [Place an order](#place-an-order). Source: `notifications-consumer-domain-model.zdl`.
+Used by [Place an order](#place-an-order). Source: [`notifications-consumer-domain-model.zdl`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl).
 
 #### Aggregate `Notification`
+
+Source: [`notifications-consumer-domain-model.zdl:26`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L26).
 
 ```mermaid
 ---
@@ -1967,6 +2016,7 @@ stateDiagram-v2
 - Triggered by: event [`PaymentCaptured`](#paymentcaptured), in [Payments Processing](#payments-processing)
 - Emits: [`OrderConfirmationSent`](#orderconfirmationsent) or [`NotificationDeliveryFailed`](#notificationdeliveryfailed)
 - Output: [`Notification`](#aggregate-notification)
+- Source: [`notifications-consumer-domain-model.zdl:100`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L100)
 
 <details>
 <summary>Input SendOrderConfirmationInput (3)</summary>
@@ -1984,6 +2034,7 @@ stateDiagram-v2
 - Triggered by: event [`StockUnavailable`](#stockunavailable), in [Orders Checkout](#orders-checkout)
 - Emits: [`StockUnavailableNotificationSent`](#stockunavailablenotificationsent) or [`NotificationDeliveryFailed`](#notificationdeliveryfailed)
 - Output: [`Notification`](#aggregate-notification)
+- Source: [`notifications-consumer-domain-model.zdl:104`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L104)
 
 <details>
 <summary>Input SendStockUnavailableNotificationInput (4)</summary>
@@ -2010,6 +2061,7 @@ stateDiagram-v2
 - Triggered by: event [`OrderCancelled`](#ordercancelled), in [Orders Checkout](#orders-checkout)
 - Emits: [`OrderCancelledNotificationSent`](#ordercancellednotificationsent) or [`NotificationDeliveryFailed`](#notificationdeliveryfailed)
 - Output: [`Notification`](#aggregate-notification)
+- Source: [`notifications-consumer-domain-model.zdl:108`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L108)
 
 <details>
 <summary>Input SendOrderCancelledNotificationInput (4)</summary>
@@ -2028,6 +2080,7 @@ stateDiagram-v2
 ##### `OrderConfirmationSent`
 
 - Emitted by: [`sendOrderConfirmation`](#sendorderconfirmation)
+- Source: [`notifications-consumer-domain-model.zdl:120`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L120)
 
 ```mermaid
 ---
@@ -2087,6 +2140,7 @@ classDiagram
 Ends place-order-flow as notificationFailed; `type` tells which business outcome the customer was not told.
 
 - Emitted by: [`sendOrderConfirmation`](#sendorderconfirmation), [`sendStockUnavailableNotification`](#sendstockunavailablenotification), [`sendOrderCancelledNotification`](#sendordercancellednotification)
+- Source: [`notifications-consumer-domain-model.zdl:153`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L153)
 
 ```mermaid
 ---
@@ -2166,6 +2220,7 @@ classDiagram
 ##### `StockUnavailableNotificationSent`
 
 - Emitted by: [`sendStockUnavailableNotification`](#sendstockunavailablenotification)
+- Source: [`notifications-consumer-domain-model.zdl:130`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L130)
 
 ```mermaid
 ---
@@ -2225,6 +2280,7 @@ classDiagram
 ##### `OrderCancelledNotificationSent`
 
 - Emitted by: [`sendOrderCancelledNotification`](#sendordercancellednotification)
+- Source: [`notifications-consumer-domain-model.zdl:141`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L141)
 
 ```mermaid
 ---
@@ -2298,7 +2354,7 @@ classDiagram
 
 ### Product Catalog
 
-Used by [Put a product on sale](#put-a-product-on-sale). Source: `catalog-products-domain-model.zdl`.
+Used by [Put a product on sale](#put-a-product-on-sale). Source: [`catalog-products-domain-model.zdl`](arcadia-editions-modulith-api/catalog-products-domain-model.zdl).
 
 Left out: `createProduct`, `updateProduct`, `retireProduct`, `ProductRetired`.
 
@@ -2309,6 +2365,8 @@ Left out: `createProduct`, `updateProduct`, `retireProduct`, `ProductRetired`.
 | `POST /products/{id}/publish` | [`publishProduct`](#publishproduct) |
 
 #### Aggregate `Product`
+
+Source: [`catalog-products-domain-model.zdl:21`](arcadia-editions-modulith-api/catalog-products-domain-model.zdl#L21).
 
 ```mermaid
 ---
@@ -2370,12 +2428,14 @@ stateDiagram-v2
 - Emits: [`ProductPublished`](#productpublished)
 - Input: `id`
 - Output: [`Product`](#aggregate-product)
+- Source: [`catalog-products-domain-model.zdl:90`](arcadia-editions-modulith-api/catalog-products-domain-model.zdl#L90)
 
 #### Events
 
 ##### `ProductPublished`
 
 - Emitted by: [`publishProduct`](#publishproduct)
+- Source: [`catalog-products-domain-model.zdl:103`](arcadia-editions-modulith-api/catalog-products-domain-model.zdl#L103)
 
 ```mermaid
 ---

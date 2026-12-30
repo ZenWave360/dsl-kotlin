@@ -13,7 +13,9 @@ import io.zenwave360.language.docs.internal.resolveRuleRef
 import io.zenwave360.language.docs.internal.ruleKey
 import io.zenwave360.language.docs.pages.FlowDocument
 import io.zenwave360.language.docs.pages.ZdlDocument
+import io.zenwave360.language.eventmodeling.lint.ZdlFile
 import io.zenwave360.language.zdl.statemachine.ZdlStateMachines
+import io.zenwave360.language.zdl.view.CommandAdapter
 import io.zenwave360.language.zdl.view.ZdlAggregate
 import io.zenwave360.language.zdl.view.ZdlCommand
 import io.zenwave360.language.zdl.view.ZdlDomain
@@ -77,9 +79,48 @@ internal class Context(val source: DocsSource) {
     fun aggregateId(a: ZdlAggregate) = "$id#aggregates.${a.name}"
     fun entityId(entity: String) = "$id#entities.$entity"
     fun eventId(event: String) = "$id#events.$event"
+    /** The line where an element is declared, by its id. */
+    fun lineOf(elementId: String): Int? {
+        val name = elementId.substringAfter("#").substringAfter('.')
+        val path = when (elementId.substringAfter("#").substringBefore('.')) {
+            "commands" -> {
+                val (owner, command) = name.substringBefore('.') to name.substringAfter('.')
+                if (domain.services.any { it.name == owner }) "services.$owner.methods.$command" else "aggregates.$owner.commands.$command"
+            }
+            "aggregates" -> if (name in document.model["aggregates"].asMap()) "aggregates.$name" else "entities.$name"
+            // The parser keeps the place of the name of an event, not of the event.
+            "events" -> "events.$name.name"
+            else -> "entities.$name"
+        }
+        return document.model.lineOf(path)
+    }
+
     fun ruleId(r: ZdlRule) = "$id#rules.${ruleKey(r.aggregate, r.name)}"
 
     val allIds: List<String> by lazy { commands.map(::commandId) + aggregates.map(::aggregateId) + entities.map { entityId(it.name) } + events.map { eventId(it.name) } + rules.map(::ruleId) }
+
+    /** The entities that have an entry of their own in the document. */
+    val ownEntry: Set<String> by lazy { domain.aggregateRoots + entityNames }
+
+    /** [type] and the types that its fields reach and that have no entry of their own: they are shown with it. */
+    fun typesInside(type: String): List<String> {
+        val found = linkedSetOf(type)
+        val waiting = ArrayDeque(found.toList())
+        while (waiting.isNotEmpty()) {
+            val current = waiting.removeFirst()
+            for (field in domain.fieldsOf(current) + domain.relationshipFieldsOf(current)) {
+                if (field.type !in ownEntry && domain.kindOf(field.type) != null && found.add(field.type)) waiting += field.type
+            }
+        }
+        return found.toList()
+    }
+
+    /** The elements that show each type that is no element itself, such as an enum. */
+    private val shownBy: Map<String, List<String>> by lazy {
+        val shown = aggregates.map { aggregateId(it) to listOf(it.root) } + entities.map { entityId(it.name) to listOf(it.name) } + events.map { eventId(it.name) to listOf(it.name) } +
+            commands.map { command -> commandId(command) to typesOf(command).filter { it !in ownEntry } }
+        shown.flatMap { (id, types) -> types.flatMap(::typesInside).distinct().map { it to id } }.groupBy({ it.first }, { it.second })
+    }
 
     /** What a command brings: itself, the aggregates it touches, the events it emits and the rules on them. */
     fun reach(command: ZdlCommand): List<String> {
@@ -95,10 +136,10 @@ internal class Context(val source: DocsSource) {
 
     private fun reachEntity(entity: String): List<String> = listOf(entityId(entity)) + rules.filter { it.aggregate == entity }.map(::ruleId)
 
-    /** The elements with a [name], and the types with it, which are no element of the outline. */
+    /** The elements with a [name], and a type with it, which is no element of the outline, with the ones that show it (spec:flows/dossier#dos-r12). */
     fun named(name: String): List<String> =
         aggregates.filter { it.name == name || it.root == name }.map(::aggregateId) + events.filter { it.name == name }.map { eventId(name) } +
-            commands.filter { it.name == name }.map(::commandId) + listOfNotNull(domain.types[name]?.let { if (name in entityNames) entityId(name) else "$id#types.$name" })
+            commands.filter { it.name == name }.map(::commandId) + listOfNotNull(domain.types[name]?.let { if (name in entityNames) entityId(name) else "$id#types.$name" }) + shownBy[name].orEmpty().filter { name !in entityNames && events.none { e -> e.name == name } && aggregates.none { a -> a.root == name } }
 
     /** What a short name (spec:flows/dossier#dos-r3) names, one entry per element that has it. */
     fun find(name: String): List<List<String>> {
@@ -241,6 +282,7 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
     val useCases = read(SourceKind.USE_CASE) { UseCase(it, paths) { path -> unique.any { source -> source.path == path } } }
     val contexts = read(SourceKind.ZDL, ::Context)
     val flows = read(SourceKind.ZFL) { Flow.all(it, contexts, paths) }.flatten()
+    val eventModels = contexts.filter { failure(it.document.model) == null }.map { ZdlFile(it.id, it.document.model) }.let { zdls -> read(SourceKind.EVENT_MODEL) { EventModelDocument(it, zdls) } }
     val adrs = of(SourceKind.ADR)
     val glossary = of(SourceKind.GLOSSARY).flatMap { source -> glossaryTerms(source.content).map { source to it } }
 
@@ -274,6 +316,7 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
         }
         unique.filter { it.kind !in KINDS }.forEach { problem(DossierProblemKind.SOURCE, it.path, "a dossier does not read ${it.kind} files") }
         reach = useCases.associate { useCase -> useCase.source.path to useCase.links.flatMap { ids(useCase, it) }.toSet() }
+        unreached()
         changes = since?.let { Changes.of(this, unique, it) { path, message -> problem(if (path == null) DossierProblemKind.SOURCE else DossierProblemKind.UNREADABLE, path, message) } }
     }
 
@@ -281,6 +324,21 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
         // Two flows of a file have the same problems of the file.
         val found = DossierProblem(severity, kind, message, source)
         if (found !in problems) problems += found
+    }
+
+    /**
+     * The commands of an API that no use case reaches, in the services where one does: a use case may lack a link (spec:flows/dossier#dos-r27).
+     * One that reads changes nothing, and one that something else runs has its use case there.
+     */
+    private fun unreached() {
+        val reached = reach.values.flatten().toSet()
+        for (context in contexts) {
+            val services = context.commands.filter { context.commandId(it) in reached }.map { it.owner }.toSet()
+            val left = context.commands.filter { command ->
+                command.owner in services && context.commandId(command) !in reached && command.adapters.any { it is CommandAdapter.Rest && !it.method.equals("get", ignoreCase = true) }
+            }
+            if (left.isNotEmpty()) problem(DossierProblemKind.UNREACHED, context.id, "no use case reaches ${left.joinToString(", ") { it.owner + "." + it.name }}")
+        }
     }
 
     private fun of(kind: SourceKind) = unique.filter { it.kind == kind }
@@ -331,6 +389,15 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
     /** The flows a link names: the one with its name, or all the ones of the file. */
     fun flows(link: ModelLink): List<Flow> = flows.filter { it.source.path == link.path && (link.element == null || link.element == it.name) }
 
+    /** The parts of an event model that a link names. */
+    fun eventModelParts(link: ModelLink): List<EventModelPart> = eventModels.firstOrNull { it.source.path == link.path }?.named(link.element).orEmpty()
+
+    /** The ids of what the diagrams of [part] name, in their order: a command brings what it touches, and an event only itself. */
+    fun reach(part: EventModelPart): List<String> = part.diagrams.flatMap { it.elements }.flatMap { element ->
+        val context = contexts.firstOrNull { it.id == element.zdl } ?: return@flatMap emptyList()
+        if (element.service == null) listOf(context.eventId(element.name)) else context.commands.filter { it.owner == element.service && it.name == element.name }.flatMap(context::reach)
+    }
+
     /** The id of the context or the element that a link names first. Null when it names nothing. */
     fun target(link: ModelLink): String? {
         val context = contexts.firstOrNull { it.id == link.path } ?: return null
@@ -343,6 +410,12 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
         fun warn(message: String) = problem(DossierProblemKind.LINK, useCase.source.path, message)
         val shown = link.path + link.element?.let { "#$it" }.orEmpty()
         if (flows.any { it.source.path == link.path }) return flows(link).also { if (it.isEmpty()) warn("the link $shown finds nothing") }.flatMap(::reach)
+        if (eventModels.any { it.source.path == link.path }) {
+            val parts = eventModelParts(link)
+            if (parts.isEmpty()) warn("the link $shown finds no diagram")
+            for (part in parts) part.diagrams.flatMap { it.problems }.forEach { problem(DossierProblemKind.MODEL, link.path, (part.title?.let { "$it: " }.orEmpty()) + it) }
+            return parts.flatMap(::reach)
+        }
         val context = contexts.firstOrNull { it.id == link.path }
         if (context == null) {
             warn("the file of the link $shown is not among the files")
@@ -357,8 +430,12 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
 
     companion object {
         const val TERM = "term:"
-        private val KINDS = setOf(SourceKind.USE_CASE, SourceKind.ZFL, SourceKind.ZDL, SourceKind.ADR, SourceKind.GLOSSARY)
+        private val KINDS = setOf(SourceKind.USE_CASE, SourceKind.EVENT_MODEL, SourceKind.ZFL, SourceKind.ZDL, SourceKind.ADR, SourceKind.GLOSSARY)
     }
 }
+
+/** Why a file is read only in part: what it lacks may be there. The other problems of a model leave all its elements. */
+internal fun failure(file: Map<String, Any?>): String? =
+    file["problems"].asList().map { it.asMap() }.firstOrNull { it["path"] == "syntax" || it["path"] == "parser" }?.let(::problemText)
 
 internal fun reason(e: Exception): String = e.message?.lineSequence()?.firstOrNull() ?: e::class.simpleName.orEmpty()

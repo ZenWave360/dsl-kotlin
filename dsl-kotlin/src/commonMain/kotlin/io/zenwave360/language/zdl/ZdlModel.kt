@@ -77,7 +77,7 @@ class ZdlModel(private val delegate: MutableMap<String, Any?> = buildMap()) : Mu
     }
 
     /** The line where the element at [path], or the nearest one that holds it, is declared: after its doc comment and annotations. */
-    internal fun lineOf(path: String): Int? {
+    fun lineOf(path: String): Int? {
         var candidate = path
         while (candidate.isNotEmpty()) {
             (declarations[candidate] ?: (getLocations()[candidate] as? IntArray)?.getOrNull(2))?.let { return it }

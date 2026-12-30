@@ -10,6 +10,7 @@ import io.zenwave360.language.docs.DossierNodeKind.BLUEPRINT
 import io.zenwave360.language.docs.DossierNodeKind.COMMAND
 import io.zenwave360.language.docs.DossierNodeKind.ENTITY
 import io.zenwave360.language.docs.DossierNodeKind.EVENT
+import io.zenwave360.language.docs.DossierNodeKind.EVENT_MODEL
 import io.zenwave360.language.docs.DossierNodeKind.FLOW
 import io.zenwave360.language.docs.DossierNodeKind.GROUP
 import io.zenwave360.language.docs.DossierNodeKind.MISSING
@@ -32,6 +33,13 @@ internal object Ids {
     const val BLUEPRINTS = "blueprints"
     const val ADRS = "adrs"
     const val GLOSSARY = "glossary"
+
+    /** A part of an event model inside a use case: the same one may be in several. */
+    fun eventModel(useCase: String, part: String): String = "$useCase$EVENT_MODEL_OF$part"
+
+    /** The part of the event model that the node [id] shows. */
+    fun eventModelPart(id: String): String = id.substringAfter(EVENT_MODEL_OF)
+    private const val EVENT_MODEL_OF = "#eventModel:"
 
     /** The blocks of a flow in the order of the document, with their title. */
     val FLOW_BLOCKS = listOf(
@@ -64,11 +72,14 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
             val settled = if (back) merged.asPreset() else merged
             settled.follow(settled.elements { !it.new })
         } ?: preset
-        outline = DossierOutline(model.changes?.let { changes -> parts.map { part -> part.updateFound { it.copy(change = changes[it.id]?.change) } } } ?: parts, model.problems + problems)
+        outline = DossierOutline(model.changes?.let { changes -> parts.map { part -> part.updateFound { it.copy(change = changes[if (it.kind == EVENT_MODEL) Ids.eventModelPart(it.id) else it.id]?.change) } } } ?: parts, model.problems + problems)
     }
 
     fun check(id: String, checked: Boolean): DossierSelection {
         val before = outline.parts
+        // A diagram of a use case that is not in the dossier brings the use case, with what it reaches.
+        val unchecked = if (checked) before.first { it.id == Ids.USE_CASES }.children.firstOrNull { !it.checked && it.children.any { child -> child.id == id } } else null
+        if (unchecked != null) return DossierOutlines(input.copy(selection = check(unchecked.id, true)), model).check(id, true)
         val after = if (before.any { part -> part.id == Ids.USE_CASES && part.children.any { it.id == id } }) {
             // Only what the preset changes with this use case: what was checked or unchecked by hand elsewhere stays.
             val now = before.chosen()
@@ -169,7 +180,11 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
 
         fun part(id: String, title: String, checked: Boolean, children: List<DossierNode>) = DossierNode(id, PART, title, checked, children = children)
 
-        val useCases = part(Ids.USE_CASES, "Use cases", true, model.useCases.map { it.source.path to it.title }.map { (id, title) -> DossierNode(id, USE_CASE, title, chosen == null || id in chosen) })
+        val useCases = part(Ids.USE_CASES, "Use cases", true, model.useCases.map { useCase ->
+            val id = useCase.source.path
+            val diagrams = useCase.links.flatMap(model::eventModelParts).distinctBy { it.id }.map { DossierNode(Ids.eventModel(id, it.id), EVENT_MODEL, it.title ?: model.fileName(it.id.substringBefore('#')), true) }
+            DossierNode(id, USE_CASE, useCase.title, chosen == null || id in chosen, children = diagrams)
+        })
         val flows = part(Ids.FLOWS, "Business flows", true, inStory(model.flows.map { it.id }).map { id ->
             val flow = model.flows.first { it.id == id }
             node(id, FLOW, flow.name, children = Ids.FLOW_BLOCKS.map { (block, title) ->
@@ -293,7 +308,7 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
 
     private fun DossierNode.hasMissing(): Boolean = kind == MISSING || children.any { it.hasMissing() }
 
-    private fun DossierNode.anyLeafChecked(): Boolean = if (children.isEmpty()) checked && kind != MISSING && !id.endsWith("#apis") else children.any { it.anyLeafChecked() }
+    private fun DossierNode.anyLeafChecked(): Boolean = if (children.isEmpty() || kind == USE_CASE) checked && kind != MISSING && !id.endsWith("#apis") else children.any { it.anyLeafChecked() }
 
     private fun checks(nodes: List<DossierNode>): Map<String, Boolean> {
         val result = mutableMapOf<String, Boolean>()

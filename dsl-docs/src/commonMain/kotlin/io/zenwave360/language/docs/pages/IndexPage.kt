@@ -64,5 +64,6 @@ internal object IndexPage {
             SourceKind.USE_CASE -> "Use case"
             SourceKind.ADR -> "ADR"
             SourceKind.GLOSSARY -> "Glossary"
+            SourceKind.EVENT_MODEL -> "Event model"
         }
 }

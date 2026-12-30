@@ -42,7 +42,7 @@ data class DossierSince(val label: String, val sources: List<DocsSource>, val mi
 /**
  * Everything a dossier needs: nothing is read from the filesystem or git.
  *
- * [sources] are the use cases, flows, models, ADRs and `GLOSSARY.md`, in the order to offer them. Their paths are relative to one
+ * [sources] are the use cases, event models, flows, models, ADRs and `GLOSSARY.md`, in the order to offer them. Their paths are relative to one
  * folder, also the ones of other repositories, because the links between them are resolved from these paths. They are also the ids of
  * the elements in a saved selection, so that folder must be the same every time a dossier file is opened: fix one per file, such as
  * its own folder, whatever the workspace is. They are as on disk, not encoded, or the address of a file that is not there, such as
@@ -152,6 +152,9 @@ enum class DossierNodeKind {
     /** An entity that no aggregate has. */
     ENTITY,
 
+    /** A diagram of an event model, inside each use case that links to it. */
+    EVENT_MODEL,
+
     /** A saved element that the sources do not have now. It keeps its place and its check, for when its source is back. */
     MISSING,
 }
@@ -206,6 +209,9 @@ enum class DossierProblemKind {
 
     /** A checked element that no longer exists. */
     VANISHED,
+
+    /** Commands of the API that no use case reaches, in a service where one does. */
+    UNREACHED,
 }
 
 /** Something wrong in the file [source], or in the element [item] of the selection. The [message] is for a person and has neither. */

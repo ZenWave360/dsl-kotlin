@@ -11,7 +11,7 @@ class DossierSelectionTest {
 
     private val docs = DslDocs()
 
-    private fun useCase(path: String, links: String) = DocsSource(SourceKind.USE_CASE, path, "# $path\n\n- **Actor:** Ann\n- **Goal:** g\n- **Ends:**\n  - e\n- **Model:** $links\n")
+    private fun useCase(path: String, links: String) = DocsSource(SourceKind.USE_CASE, path, "# $path\n\n- **Actor:** Ann\n- **Goal:** g\n- **Outcomes:**\n  - e\n- **Model:** $links\n")
 
     private val alpha = DocsSource(
         SourceKind.ZDL, "a.zdl",
