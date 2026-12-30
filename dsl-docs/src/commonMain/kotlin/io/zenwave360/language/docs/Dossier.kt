@@ -93,7 +93,7 @@ data class DossierResult(
  * `items`, its `children`: a client that has the outline as JSON can write them, in another order too. Without `new` they are the items
  * to save in the file, where nothing is new any more, see [saved]. [ordered] says that the parts are in an order made by hand, which
  * another preset keeps; a client only passes it on. [from] is the file the dossier was made from: an iteration gives the use cases, in
- * its order, and any other file only says it (spec:flows/dossier#dos-r30).
+ * its order; a project, that every source is of it; and any other file only says it (spec:flows/dossier#dos-r30).
  */
 @Serializable
 @OptIn(ExperimentalSerializationApi::class)

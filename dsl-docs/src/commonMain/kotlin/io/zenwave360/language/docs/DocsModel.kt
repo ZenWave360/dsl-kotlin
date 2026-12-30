@@ -21,6 +21,9 @@ enum class SourceKind {
 
     /** `verification-contract.md` of an iteration. */
     VERIFICATION_CONTRACT,
+
+    /** `docs/project.md` of zenwave-sdd: the files a project uses. */
+    PROJECT,
     ;
 
     companion object {

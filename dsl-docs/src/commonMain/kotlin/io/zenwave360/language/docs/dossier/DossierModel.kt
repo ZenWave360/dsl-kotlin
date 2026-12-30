@@ -300,6 +300,9 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
     val iteration: Iteration? = from?.let(paths::of)?.let { path -> read(SourceKind.ITERATION) { Iteration(it, paths) }.firstOrNull { it.source.path == path } }
     val contract: VerificationContract? = if (iteration == null) null else read(SourceKind.VERIFICATION_CONTRACT, ::VerificationContract).firstOrNull { folder(it.source.path) == folder(iteration.source.path) }
 
+    /** Whether the dossier is about a whole project, whose files are the sources (spec:flows/dossier#dos-r30). */
+    val ofProject: Boolean = from?.let(paths::of)?.let { path -> unique.any { it.kind == SourceKind.PROJECT && it.path == path } } ?: false
+
     /** The use cases that count: the ones of the iteration, and those added by hand. */
     private val scope: Set<String>? = iteration?.let { it.useCases.map { useCase -> useCase.path }.toSet() + added.map(paths::of) }
     private fun inScope(source: DocsSource) = source.kind != SourceKind.USE_CASE || scope == null || source.path in scope
@@ -344,6 +347,7 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
         reach = useCases.associate { useCase -> useCase.source.path to useCase.links.flatMap { ids(useCase, it) }.toSet() }
         // An iteration does not have to reach everything.
         if (iteration == null) unreached()
+        if (ofProject) unlinked()
         changes = since?.let { Changes.of(this, unique.filter(::inScope), it.copy(sources = it.sources.filter { old -> inScope(old.copy(path = paths.of(old.path))) })) { path, message -> problem(if (path == null) DossierProblemKind.SOURCE else DossierProblemKind.UNREADABLE, path, message) } }
     }
 
@@ -366,6 +370,12 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
             }
             if (left.isNotEmpty()) problem(DossierProblemKind.UNREACHED, context.id, "no use case reaches ${left.joinToString(", ") { it.owner + "." + it.name }}")
         }
+    }
+
+    /** The event models of a project that are in no use case, so the document does not have them. */
+    private fun unlinked() {
+        val linked = useCases.flatMap { it.links }.map { it.path }.toSet()
+        if (useCases.isNotEmpty()) eventModels.filter { it.source.path !in linked }.forEach { problem(DossierProblemKind.UNREACHED, it.source.path, "no use case links to this event model") }
     }
 
     private fun folder(path: String) = path.substringBeforeLast('/', "")
@@ -462,7 +472,7 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
 
     companion object {
         const val TERM = "term:"
-        private val KINDS = setOf(SourceKind.USE_CASE, SourceKind.EVENT_MODEL, SourceKind.ZFL, SourceKind.ZDL, SourceKind.ADR, SourceKind.GLOSSARY, SourceKind.ITERATION, SourceKind.VERIFICATION_CONTRACT)
+        private val KINDS = setOf(SourceKind.USE_CASE, SourceKind.EVENT_MODEL, SourceKind.ZFL, SourceKind.ZDL, SourceKind.ADR, SourceKind.GLOSSARY, SourceKind.ITERATION, SourceKind.VERIFICATION_CONTRACT, SourceKind.PROJECT)
     }
 }
 

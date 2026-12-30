@@ -149,4 +149,24 @@ class DossierIterationTest {
         val since = DossierSince("v1", given.sources.filter { it.kind == SourceKind.USE_CASE || it.kind == SourceKind.ZDL } + useCase("old", "changeOrder"))
         assertContains(docs.dossier(given.copy(since = since)).content, "No changes in the use cases, the flows and the models.")
     }
+
+    @Test
+    fun aDossierFromAProjectHasWhatIsAddedToItLater() {
+        val project = "docs/project.md"
+        val eventModel = DocsSource(SourceKind.EVENT_MODEL, "em/ann.md", "# Ann\n\n```mermaid\neventmodeling\n\ntf 01 cmd Order.placeOrder\n```\n")
+        fun input(vararg useCases: DocsSource, selection: DossierSelection = DossierSelection(from = project)) =
+            DossierInput(useCases.toList() + DocsSource(SourceKind.ZDL, "models/shop.zdl", shop) + eventModel + DocsSource(SourceKind.PROJECT, project, "# Shop\n"), selection)
+        val (place, cancel, change) = listOf(useCase("place", "placeOrder"), useCase("cancel", "cancelOrder"), useCase("change", "changeOrder"))
+        val first = input(place, cancel)
+        assertFalse(docs.dossierOutline(first).parts.any { it.id == "iteration" })
+        assertEquals(listOf("em/ann.md: no use case links to this event model", "models/shop.zdl: no use case reaches OrderService.changeOrder"), docs.dossierOutline(first).problems.map { "${it.source}: ${it.message}" }.sorted())
+
+        // One that someone unchecked stays so, and the one that comes later is in.
+        val saved = docs.dossierCheck(first, cancel.path, false).saved()
+        val later = part(docs.dossierOutline(input(place, cancel, change, selection = saved)), "useCases").children
+        assertEquals(mapOf(place.path to true, cancel.path to false, change.path to true), later.associate { it.id to it.checked })
+        // Any other file only says where the dossier comes from.
+        val other = part(docs.dossierOutline(input(place, cancel, change, selection = saved.copy(from = place.path))), "useCases").children
+        assertFalse(other.first { it.id == change.path }.checked)
+    }
 }

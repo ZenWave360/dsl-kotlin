@@ -357,6 +357,18 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
     }
 
     /**
+     * With the use cases that the project has since the selection was saved, and the flows of one without use cases
+     * (spec:flows/dossier#dos-r30).
+     */
+    private fun withTheProject(): DossierOutlines {
+        if (!model.ofProject || selection.items == null) return this
+        fun DossierOutlines.withNew(ids: Collection<String>) = ids.fold(this) { outlines, id -> DossierOutlines(input.copy(selection = outlines.check(id, true)), model) }
+        fun DossierOutlines.new(kind: DossierNodeKind) = outline.parts.flatMap { it.children }.filter { it.new && !it.checked && it.kind == kind }.map { it.id }
+        val withUseCases = withNew(new(USE_CASE))
+        return if (model.useCases.isEmpty()) withUseCases.withNew(withUseCases.new(FLOW)) else withUseCases
+    }
+
+    /**
      * With what the iteration has since the selection was saved: the choice is made in its file, so that is not left to be checked
      * (spec:flows/dossier#dos-r30). Its parts go where the preset has them.
      */
@@ -378,7 +390,7 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
     }
 
     companion object {
-        fun of(input: DossierInput, model: DossierModel = modelOf(input)): DossierOutlines = DossierOutlines(input, model).withTheIteration()
+        fun of(input: DossierInput, model: DossierModel = modelOf(input)): DossierOutlines = DossierOutlines(input, model).withTheIteration().withTheProject()
 
         private fun modelOf(input: DossierInput) = DossierModel(input.sources, input.base, input.since, input.selection.from, input.selection.files)
 
