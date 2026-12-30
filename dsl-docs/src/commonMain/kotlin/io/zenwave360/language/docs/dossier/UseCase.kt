@@ -58,7 +58,6 @@ internal class UseCase(val source: DocsSource, paths: Paths, known: (String) -> 
         val FIELDS = setOf("actor", "goal", "outcomes", "model")
         val FIELD = Regex("^[-*] \\*\\*([A-Za-z]+):?\\*\\*:?(.*)$")
         val NESTED = Regex("^\\s+(?:[-*+]|\\d+[.)]) (.*)$")
-        val LINK = Regex("\\[([^\\]]*)\\]\\(([^)\\s]*)\\)")
     }
 }
 

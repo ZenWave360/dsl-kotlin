@@ -288,14 +288,23 @@ internal class Flow(val document: FlowDocument, val id: String, contexts: List<C
 internal class Term(val id: String, val title: String, val elements: Set<String>, val written: GlossaryTerm?, /** Its id before the models had it. */ val word: String? = null)
 
 /** The sources of a dossier read once, with what each use case reaches. */
-internal class DossierModel(sources: List<DocsSource>, base: String? = null, since: DossierSince? = null) {
+internal class DossierModel(sources: List<DocsSource>, base: String? = null, since: DossierSince? = null, from: String? = null, added: List<String> = emptyList()) {
     val paths = Paths(base)
     val problems = mutableListOf<DossierProblem>()
     private val unique = sources.map { it.copy(path = paths.of(it.path)) }.let { all ->
         all.groupBy { it.path }.filter { it.value.size > 1 }.keys.forEach { problem(DossierProblemKind.SOURCE, it, "the file is given more than once, only the first one is read") }
         all.distinctBy { it.path }
     }
-    val useCases = read(SourceKind.USE_CASE) { UseCase(it, paths) { path -> unique.any { source -> source.path == path } } }
+
+    /** The iteration that the dossier is about, and its contract when it has one (spec:flows/dossier#dos-r30). */
+    val iteration: Iteration? = from?.let(paths::of)?.let { path -> read(SourceKind.ITERATION) { Iteration(it, paths) }.firstOrNull { it.source.path == path } }
+    val contract: VerificationContract? = if (iteration == null) null else read(SourceKind.VERIFICATION_CONTRACT, ::VerificationContract).firstOrNull { folder(it.source.path) == folder(iteration.source.path) }
+
+    /** The use cases that count: the ones of the iteration, and those added by hand. */
+    private val scope: Set<String>? = iteration?.let { it.useCases.map { useCase -> useCase.path }.toSet() + added.map(paths::of) }
+    private fun inScope(source: DocsSource) = source.kind != SourceKind.USE_CASE || scope == null || source.path in scope
+    val useCases = read(SourceKind.USE_CASE) { UseCase(it, paths) { path -> unique.any { source -> source.path == path } } }.filter { inScope(it.source) }
+        .let { all -> iteration?.useCases?.map { it.path }?.let { order -> all.sortedBy { order.indexOf(it.source.path).let { i -> if (i < 0) order.size else i } } } ?: all }
     val contexts = read(SourceKind.ZDL, ::Context)
     val flows = read(SourceKind.ZFL) { Flow.all(it, contexts, paths) }.flatten()
     val eventModels = contexts.filter { failure(it.document.model) == null }.map { ZdlFile(it.id, it.document.model) }.let { zdls -> read(SourceKind.EVENT_MODEL) { EventModelDocument(it, zdls) } }
@@ -312,6 +321,7 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
     val reach: Map<String, Set<String>>
 
     init {
+        iteration?.useCases.orEmpty().filter { listed -> useCases.none { it.source.path == listed.path } }.forEach { problem(DossierProblemKind.LINK, iteration!!.source.path, "the use case ${it.path} is not among the files") }
         for (useCase in useCases) useCase.problems.forEach { problem(DossierProblemKind.USE_CASE, useCase.source.path, it) }
         for (flow in flows) {
             flow.document.syntaxProblems.forEach { problem(DossierProblemKind.MODEL, flow.source.path, it, DossierSeverity.ERROR) }
@@ -332,8 +342,9 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
         }
         unique.filter { it.kind !in KINDS }.forEach { problem(DossierProblemKind.SOURCE, it.path, "a dossier does not read ${it.kind} files") }
         reach = useCases.associate { useCase -> useCase.source.path to useCase.links.flatMap { ids(useCase, it) }.toSet() }
-        unreached()
-        changes = since?.let { Changes.of(this, unique, it) { path, message -> problem(if (path == null) DossierProblemKind.SOURCE else DossierProblemKind.UNREADABLE, path, message) } }
+        // An iteration does not have to reach everything.
+        if (iteration == null) unreached()
+        changes = since?.let { Changes.of(this, unique.filter(::inScope), it.copy(sources = it.sources.filter { old -> inScope(old.copy(path = paths.of(old.path))) })) { path, message -> problem(if (path == null) DossierProblemKind.SOURCE else DossierProblemKind.UNREADABLE, path, message) } }
     }
 
     private fun problem(kind: DossierProblemKind, source: String?, message: String, severity: DossierSeverity = DossierSeverity.WARNING) {
@@ -356,6 +367,8 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
             if (left.isNotEmpty()) problem(DossierProblemKind.UNREACHED, context.id, "no use case reaches ${left.joinToString(", ") { it.owner + "." + it.name }}")
         }
     }
+
+    private fun folder(path: String) = path.substringBeforeLast('/', "")
 
     private fun of(kind: SourceKind) = unique.filter { it.kind == kind }
 
@@ -405,6 +418,9 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
     /** The flows a link names: the one with its name, or all the ones of the file. */
     fun flows(link: ModelLink): List<Flow> = flows.filter { it.source.path == link.path && (link.element == null || link.element == it.name) }
 
+    /** Whether [path] is a flow, a model or an event model of the dossier. */
+    fun knows(path: String): Boolean = contexts.any { it.id == path } || flows.any { it.source.path == path } || eventModels.any { it.source.path == path }
+
     /** The parts of an event model that a link names. */
     fun eventModelParts(link: ModelLink): List<EventModelPart> = eventModels.firstOrNull { it.source.path == link.path }?.named(link.element).orEmpty()
 
@@ -446,7 +462,7 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
 
     companion object {
         const val TERM = "term:"
-        private val KINDS = setOf(SourceKind.USE_CASE, SourceKind.EVENT_MODEL, SourceKind.ZFL, SourceKind.ZDL, SourceKind.ADR, SourceKind.GLOSSARY)
+        private val KINDS = setOf(SourceKind.USE_CASE, SourceKind.EVENT_MODEL, SourceKind.ZFL, SourceKind.ZDL, SourceKind.ADR, SourceKind.GLOSSARY, SourceKind.ITERATION, SourceKind.VERIFICATION_CONTRACT)
     }
 }
 

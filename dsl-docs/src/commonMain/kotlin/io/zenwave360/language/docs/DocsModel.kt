@@ -15,6 +15,12 @@ enum class SourceKind {
 
     /** A Markdown file with diagrams of Event Modeling. */
     EVENT_MODEL,
+
+    /** `iteration.md` of zenwave-sdd: a goal and its use cases. */
+    ITERATION,
+
+    /** `verification-contract.md` of an iteration. */
+    VERIFICATION_CONTRACT,
     ;
 
     companion object {

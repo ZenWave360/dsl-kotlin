@@ -92,7 +92,8 @@ data class DossierResult(
  * The [items] are the tree of [DossierOutline.parts], each node with only its `id`, `checked`, `full`, `new`, `byHand`, `stale` and, as
  * `items`, its `children`: a client that has the outline as JSON can write them, in another order too. Without `new` they are the items
  * to save in the file, where nothing is new any more, see [saved]. [ordered] says that the parts are in an order made by hand, which
- * another preset keeps; a client only passes it on.
+ * another preset keeps; a client only passes it on. [from] is the file the dossier was made from: an iteration gives the use cases, in
+ * its order, and any other file only says it (spec:flows/dossier#dos-r30).
  */
 @Serializable
 @OptIn(ExperimentalSerializationApi::class)
@@ -102,6 +103,7 @@ data class DossierSelection(
     val items: List<DossierItem>? = null,
     @EncodeDefault val version: Int = VERSION,
     val ordered: Boolean = false,
+    val from: String? = null,
 ) {
     /** The selection to save in the file: the user has seen what is new. */
     fun saved(): DossierSelection {
@@ -154,6 +156,9 @@ enum class DossierNodeKind {
 
     /** A diagram of an event model, inside each use case that links to it. */
     EVENT_MODEL,
+
+    /** What the verification contract of an iteration asks to demonstrate. */
+    GUARANTEE,
 
     /** A saved element that the sources do not have now. It keeps its place and its check, for when its source is back. */
     MISSING,

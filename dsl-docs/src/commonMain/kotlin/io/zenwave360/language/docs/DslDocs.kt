@@ -121,26 +121,26 @@ class DslDocs {
      * The tree of what a dossier can show, for a person to check and order: the selection of [input] over the present sources
      * (spec:flows/dossier#dos-r16). Without saved items it is the one of the preset.
      */
-    fun dossierOutline(input: DossierInput): DossierOutline = DossierOutlines(normalize(input)).outline
+    fun dossierOutline(input: DossierInput): DossierOutline = DossierOutlines.of(normalize(input)).outline
 
     /**
      * Experimental. The selection after checking or unchecking the element [id]. A use case brings, or takes away, what only it
      * reaches; any other element also checks what is above it, and one with nothing checked inside checks all of it. This, and the
      * other operations, keep what is new as new, except [id] and what is inside it: [DossierSelection.saved] gives the one for the file.
      */
-    fun dossierCheck(input: DossierInput, id: String, checked: Boolean): DossierSelection = DossierOutlines(normalize(input)).check(id, checked)
+    fun dossierCheck(input: DossierInput, id: String, checked: Boolean): DossierSelection = DossierOutlines.of(normalize(input)).check(id, checked)
 
     /**
      * Experimental. The selection after turning *Full blueprint* on, which checks the whole model, or off, for the blueprint [id]
      * (spec:flows/dossier#dos-r7).
      */
-    fun dossierFull(input: DossierInput, id: String, full: Boolean): DossierSelection = DossierOutlines(normalize(input)).full(id, full)
+    fun dossierFull(input: DossierInput, id: String, full: Boolean): DossierSelection = DossierOutlines.of(normalize(input)).full(id, full)
 
     /**
      * Experimental. The selection with another [preset]: its order and its checks, with the same use cases, the same full blueprints
      * and everything someone set or ordered by hand, so going back gives the same selection (spec:flows/dossier#dos-r8).
      */
-    fun dossierPreset(input: DossierInput, preset: DossierPreset): DossierSelection = DossierOutlines(normalize(input)).withPreset(preset)
+    fun dossierPreset(input: DossierInput, preset: DossierPreset): DossierSelection = DossierOutlines.of(normalize(input)).withPreset(preset)
 
     /**
      * Experimental. The Markdown document of what is checked in [dossierOutline]: use cases, flows, blueprints, ADRs and glossary,
@@ -159,7 +159,7 @@ class DslDocs {
      */
     fun dossierRequest(input: DossierInput, action: DossierAction? = null, document: Boolean = true): DossierResult {
         val given = normalize(input)
-        val before = DossierOutlines(given)
+        val before = DossierOutlines.of(given)
         val selection = when (action) {
             null -> given.selection
             is DossierAction.Check -> before.check(action.id, action.checked)
@@ -167,7 +167,7 @@ class DslDocs {
             is DossierAction.Preset -> before.withPreset(action.preset)
         }
         val now = given.copy(selection = selection)
-        val after = if (action == null) before else DossierOutlines(now, before.model)
+        val after = if (action == null) before else DossierOutlines.of(now, before.model)
         return DossierResult(selection, after.outline, if (document) DossierPage(now, after).render() else null)
     }
 

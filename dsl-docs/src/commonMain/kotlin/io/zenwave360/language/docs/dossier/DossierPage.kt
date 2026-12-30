@@ -30,7 +30,7 @@ import io.zenwave360.language.zfl.semantic.ZflEndVariant
  * The document of what an outline has checked: `#` the dossier, `##` a part or a flow, `###` a use case, a block or a context,
  * `####` an aggregate or a group and `#####` a command or an event. Anchors are keyed by the ids of the outline.
  */
-internal class DossierPage(private val input: DossierInput, private val outlines: DossierOutlines = DossierOutlines(input)) {
+internal class DossierPage(private val input: DossierInput, private val outlines: DossierOutlines = DossierOutlines.of(input)) {
     private val model = outlines.model
     private val parts = shown(outlines.outline.parts)
     private val chosen = parts.flatMap(::ids).toSet()
@@ -72,7 +72,9 @@ internal class DossierPage(private val input: DossierInput, private val outlines
         for (part in parts) {
             append(
                 when (part.id) {
+                    Ids.ITERATION -> iteration(part, anchors)
                     Ids.USE_CASES -> useCases(part, anchors)
+                    Ids.GUARANTEES -> guarantees(part, anchors)
                     Ids.FLOWS -> part.children.joinToString("") { flow(it, anchors) }
                     Ids.BLUEPRINTS -> anchors.heading(2, "Blueprints") + part.children.joinToString("") { blueprint(it, anchors) }
                     Ids.ADRS -> adrs(part, anchors)
@@ -186,6 +188,57 @@ internal class DossierPage(private val input: DossierInput, private val outlines
     /** The source of an element of a model. */
     private fun source(context: Context, elementId: String, label: String? = null): String = source(context.id, context.lineOf(elementId), label = label)
 
+    // ---- the iteration -----------------------------------------------------------------------
+
+    /** What the iteration is for and what it leaves out (spec:flows/dossier#dos-r30). */
+    private fun iteration(part: DossierNode, anchors: Anchors): String = buildString {
+        val iteration = model.iteration!!
+        append(anchors.heading(2, "Iteration " + page.heading(iteration.title), Ids.ITERATION))
+        for (block in part.children) {
+            if (block.id.endsWith(Ids.GOAL)) append("**Goal:** ").append(page.paragraph(iteration.goal!!)).append("\n\n")
+            else append("**Left out**\n\n").append(iteration.leftOut.joinToString("") { "- ${page.paragraph(it)}\n" }).append('\n')
+        }
+        append("Source: ").append(source(iteration.source.path)).append(".\n\n")
+    }
+
+    /** What must be demonstrated before release: for stakeholders what and why, for architects also how. */
+    private fun guarantees(part: DossierNode, anchors: Anchors): String = buildString {
+        val contract = model.contract!!
+        append(anchors.heading(2, "Guarantees"))
+        append(if (contract.approved == null) "Not approved yet." else "Approved: ${page.text(contract.approved)}.").append(" Source: ").append(source(contract.source.path)).append(".\n\n")
+        for (node in part.children) {
+            val guarantee = contract.guarantees.first { it.id == node.id }
+            append(anchors.heading(3, page.heading(guarantee.title), guarantee.id))
+            if (guarantee.text.isNotEmpty()) append(page.paragraph(guarantee.text)).append("\n\n")
+            for ((name, text) in guarantee.fields) {
+                val why = name.equals(WHY, ignoreCase = true)
+                if (!architects && !why) continue
+                if (name.equals("Source", ignoreCase = true)) append("- **Comes from:** ").append(linked(contract.source.path, text, anchors)) else append("- **").append(page.text(name)).append(":** ").append(page.paragraph(text))
+                append('\n')
+            }
+            append("- **Source:** ").append(source(contract.source.path, heading = guarantee.slug)).append("\n\n")
+        }
+    }
+
+    /** The [text] of the file [from], with the links to what the dossier knows. */
+    private fun linked(from: String, text: String, anchors: Anchors): String = buildString {
+        var end = 0
+        for (match in LINK.findAll(text)) {
+            append(page.paragraph(text.substring(end, match.range.first)).let { if (end > 0 && text[end] == ' ') " " + it.trimStart() else it })
+            val (label, href) = match.destructured
+            val link = ModelLink(label.trim('`'), model.paths.resolve(from, href.substringBefore('#')), href.substringAfter('#', "").ifEmpty { null })
+            if (isNotEmpty() && !last().isWhitespace() && text.getOrNull(match.range.first - 1) == ' ') append(' ')
+            append(when {
+                "://" in href -> page.paragraph(match.value)
+                anchors.has(USE_CASE + link.path) -> anchors.link(USE_CASE + link.path, page.heading(label))
+                model.knows(link.path) -> modelLink(link, anchors)
+                else -> source(link.path, heading = link.element, label = page.heading(label))
+            })
+            end = match.range.last + 1
+        }
+        append(page.paragraph(text.substring(end)).let { if (text.getOrNull(end) == ' ') " " + it.trimStart() else it })
+    }
+
     // ---- use cases ---------------------------------------------------------------------------
 
     private fun useCases(part: DossierNode, anchors: Anchors): String = buildString {
@@ -195,7 +248,9 @@ internal class DossierPage(private val input: DossierInput, private val outlines
             append(anchors.heading(3, page.heading(useCase.title), USE_CASE + node.id)).append(marked(node.id))
             useCase.actor?.let { append("- **Actor:** ").append(page.paragraph(it)).append('\n') }
             useCase.goal?.let { append("- **Goal:** ").append(page.paragraph(it)).append('\n') }
-            if (useCase.outcomes.isNotEmpty()) append("- **Outcomes:**\n").append(useCase.outcomes.joinToString("") { "  - ${page.paragraph(it)}\n" })
+            val taken = model.iteration?.useCases?.firstOrNull { it.path == node.id }?.outcomes.orEmpty()
+            if (useCase.outcomes.isNotEmpty()) append("- **Outcomes:**\n").append(useCase.outcomes.mapIndexed { i, text -> "  ${if (taken.isEmpty()) "-" else "${i + 1}."} ${page.paragraph(text)}\n" }.joinToString(""))
+            if (taken.isNotEmpty()) append("- **In this iteration:** ").append(if (taken.size == 1) "outcome " else "outcomes ").append(taken.joinToString(", ")).append('\n')
             if (useCase.links.isNotEmpty()) {
                 append("- **Model:** ").append(useCase.links.joinToString(", ") { modelLink(it, anchors) })
                 val contexts = useCase.links.flatMap { link ->
@@ -657,6 +712,7 @@ internal class DossierPage(private val input: DossierInput, private val outlines
     }
 
     private companion object {
+        const val WHY = "Why it matters"
         const val TITLE = "Dossier"
 
         /** The names that a line of the changes tells, of each thing. */
