@@ -133,7 +133,8 @@ enum class NavigationArrival {
 /**
  * An event or an error of a command, or a view that comes back from it (spec:flows/navigation-map#nav-r4, nav-r18). [to] is the screen it leads to, null when it leads to none. An
  * error [staysOnForm] when its `@ui` does not say a page; [page] is the one it says, which may be on no screen.
- * [arrival] is null for an error, and when nothing says it.
+ * [arrival] is null for an error, and when nothing says it. An event that [isFailure] is what the ZDL publishes when the command does not end
+ * well (spec:flows/navigation-map#nav-r25); it [staysOnForm] when it leads to no screen.
  */
 data class NavigationResult(
     val kind: NavigationResultKind,
@@ -144,6 +145,7 @@ data class NavigationResult(
     val staysOnForm: Boolean,
     val page: String?,
     val arrival: NavigationArrival? = null,
+    val isFailure: Boolean = kind == NavigationResultKind.ERROR,
 )
 
 enum class NavigationViewKind { LIST, DETAIL }
@@ -195,7 +197,7 @@ data class NavigationCommand(
 
 /**
  * An event of the event models (spec:flows/navigation-map#nav-r20). [fields] are taken as those of a view, and [reactions] are what the
- * ZDLs and the ZFLs do with it. [diagram] is the one of spec:dsl-kotlin/zdl-diagrams#zd-r2 in Mermaid, null when it is in no ZDL.
+ * ZDLs and the ZFLs do with it. It [isFailure] when every command that publishes it does so without ending well. [diagram] is the one of spec:dsl-kotlin/zdl-diagrams#zd-r2 in Mermaid, null when it is in no ZDL.
  */
 data class NavigationEvent(
     val id: String,
@@ -210,6 +212,7 @@ data class NavigationEvent(
     val sources: List<NavigationPlace>,
     val zdl: NavigationPlace?,
     val diagram: String?,
+    val isFailure: Boolean = false,
 )
 
 enum class NavigationReactionKind {

@@ -257,7 +257,8 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
 
     /**
      * The events of an action, each with the screen it leads to (spec:flows/navigation-map#nav-r4), and what comes back from it. When
-     * something comes back, an event with nothing after it is what the ZDL publishes, and no result for the person (spec:flows/navigation-map#nav-r18).
+     * something comes back, an event with nothing after it is what the ZDL publishes, and no result for the person (spec:flows/navigation-map#nav-r18),
+     * unless it says that the command did not end well: then nothing came back (spec:flows/navigation-map#nav-r25).
      */
     private fun outcomes(action: Action): List<Outcome> {
         val times = linkedMapOf<String, MutableList<Triple<Stretch, Event, After>>>()
@@ -272,7 +273,7 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
             }
         }
         val answers = answers(action)
-        return times.filterNot { (_, all) -> answers.isNotEmpty() && all.all { it.third.isNothing } }.map { (id, all) ->
+        return times.filterNot { (_, all) -> answers.isNotEmpty() && all.all { it.third.isNothing } && !action.command.isFailure(all.first().second.name) }.map { (id, all) ->
             val event = all.first().second
             val toFrom = screensFrom[id].orEmpty()
             val arrival = all.firstNotNullOfOrNull { (stretch, _, after) -> arrival(stretch.model, after.views) }
@@ -344,8 +345,11 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
 
     private fun built(action: Action, events: List<Outcome>): NavigationAction {
         val command = action.command
-        events.forEach { event -> event.to?.let { join(action.id, it.id, NavigationEdgeKind.SUCCESS, event.name) } }
-        val results = events.map { NavigationResult(it.kind, it.name, if (it.kind == NavigationResultKind.VIEW) Names.titleOfQuery(it.name) else Names.title(it.name), null, it.to?.id, staysOnForm = false, page = null, it.arrival) } +
+        val (failures, successes) = events.partition { it.kind == NavigationResultKind.EVENT && command.isFailure(it.name) }
+        successes.forEach { event -> event.to?.let { join(action.id, it.id, NavigationEdgeKind.SUCCESS, event.name) } }
+        failures.forEach { event -> event.to?.let { join(action.id, it.id, NavigationEdgeKind.FAILURE, event.name) } }
+        val results = successes.map { NavigationResult(it.kind, it.name, if (it.kind == NavigationResultKind.VIEW) Names.titleOfQuery(it.name) else Names.title(it.name), null, it.to?.id, staysOnForm = false, page = null, it.arrival) } +
+            failures.map { NavigationResult(it.kind, it.name, Names.title(it.name), null, it.to?.id, staysOnForm = it.to == null, page = null, it.arrival, isFailure = true) } +
             command.errors.map { error ->
                 val page = UiPage.afterFailure(command, error)
                 val to = page?.let { screensOf(it, action.screen) }?.let { found -> found.firstOrNull { it.journeys.any(action.journeys::contains) } ?: found.firstOrNull() }
@@ -464,12 +468,17 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         val last = mutableMapOf<Pair<Journey, String?>, Screen>()
         stretches.forEach { stretch ->
             if (stretch.startsAgain) last.clear()
-            stretch.blocks.filter { it.isPerson }.map { screen(it as Trigger) }.forEach { screen ->
+            stretch.blocks.filter { it.isPerson && !isAfterFailure(stretch.model, it) }.map { screen(it as Trigger) }.forEach { screen ->
                 val before = last.put(stretch.journey to screen.actor, screen) ?: return@forEach
                 if (before != screen && !leads(before, screen)) join(before.id, screen.id, NavigationEdgeKind.NEXT, stretch.journey.name)
             }
         }
     }
+
+    /** An ending of its own, written after the one where all goes well: nobody goes on from that one to it (spec:flows/navigation-map#nav-r25). */
+    private fun isAfterFailure(model: NavigationModel, screen: EventModelBlock): Boolean =
+        model.before(screen).flatMap { if (it is View) model.before(it) else listOf(it) }.filterIsInstance<Event>()
+            .any { event -> model.before(event).filterIsInstance<Command>().any { zdls.operation(model, it, it.context).isFailure(event.name) } }
 
     /** spec:flows/navigation-map#nav-r21 */
     private fun sequences(): List<NavigationSequence> {

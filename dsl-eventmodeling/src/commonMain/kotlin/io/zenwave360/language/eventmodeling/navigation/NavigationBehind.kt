@@ -13,6 +13,7 @@ internal class NavigationBehind(models: List<NavigationModel>, private val zdls:
     private class Published(val module: String?, val name: String, val ref: EventRef?) {
         val written = mutableListOf<Event>()
         val sources = linkedSetOf<NavigationPlace>()
+        val publishers = linkedSetOf<Operation>()
     }
 
     private val published = linkedMapOf<String, Published>()
@@ -31,7 +32,10 @@ internal class NavigationBehind(models: List<NavigationModel>, private val zdls:
                 if (block is Event) published.getOrPut(zdls.event(model, block)) { Published(zdls.moduleOf(model, block), model.references[block.id]?.name ?: block.name, model.blocks.events[block.id]) }
                     .let { it.written += block; it.sources += place(block.place) }
             }
-            blocks.forEach { block -> flows += flowsFrom(model, block) }
+            blocks.forEach { block ->
+                flows += flowsFrom(model, block)
+                if (block is Command) model.publishedBy(block, zdls).forEach { published[zdls.event(model, it)]?.publishers?.add(zdls.operation(model, block, block.context)) }
+            }
         }
         this.commands = commands
         this.flows = flows.toList()
@@ -44,6 +48,7 @@ internal class NavigationBehind(models: List<NavigationModel>, private val zdls:
         NavigationEvent(
             id, event.module, event.name, Names.title(event.name), event.ref?.let(zdls::descriptionOf), event.ref != null, fieldsFrom, fields,
             event.ref?.let(zdls::reactionsTo).orEmpty(), event.sources.toList(), event.ref?.let(zdls::placeOf), event.ref?.let(zdls::diagramOf),
+            isFailure = event.publishers.isNotEmpty() && event.publishers.all { it.isFailure(event.name) },
         )
     }
 

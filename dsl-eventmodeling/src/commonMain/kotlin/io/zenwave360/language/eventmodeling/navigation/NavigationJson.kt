@@ -23,11 +23,11 @@ import kotlinx.serialization.json.put
  * sequences [{ name, file, actor?, steps: [id] }]
  * actions  [{ id, screen: id, command: id, module?, service?, aggregate?, name, label, title, description?, isInZdl, fieldsFrom?: "zdl" | "model", states: [string],
  *             input: [field & { origin?: "shown" | "typed" | "missing" }],
- *             results: [{ kind: "event" | "error" | "view", name, title, description?, to?: id, staysOnForm, page?, arrival?: "response" | "redirect" }],
+ *             results: [{ kind: "event" | "error" | "view", name, title, description?, to?: id, staysOnForm, page?, arrival?: "response" | "redirect", isFailure }],
  *             journeys: [string], sources: [place], zdl?: place }]
  * views    [{ id, module?, service?, name, label, title, description?, kind?: "list" | "detail", fieldsFrom?: "zdl" | "model", type?, input: [field], output: [field], sources: [place], zdl?: place, diagram?: mermaid }]
  * commands [{ id, module?, service?, aggregate?, name, title, description?, isInZdl, fieldsFrom?: "zdl" | "model", input: [field], actions: [id], sources: [place], zdl?: place, diagram?: mermaid }]
- * events   [{ id, module?, name, title, description?, isInZdl, fieldsFrom?: "zdl" | "model", fields: [field],
+ * events   [{ id, module?, name, title, description?, isInZdl, isFailure, fieldsFrom?: "zdl" | "model", fields: [field],
  *             reactions: [{ kind: "start" | "when" | "timer" | "listener", flow?, module?, service?, command?, place }], sources: [place], zdl?: place, diagram?: mermaid }]
  * flows    [{ from: id, to: id, kind: "publishes" | "shows" | "updates" | "triggers" }]
  * edges    [{ from: id, to: id, kind: "action" | "success" | "failure" | "open" | "next", names: [string] }]
@@ -89,6 +89,7 @@ private fun json(graph: NavigationGraph): JsonObject = buildJsonObject {
             put("staysOnForm", result.staysOnForm)
             put("page", result.page)
             put("arrival", result.arrival?.let(::name))
+            put("isFailure", result.isFailure)
         }
         strings("journeys", it.journeys)
         list("sources", it.sources) { place -> place(place) }
@@ -136,6 +137,7 @@ private fun json(graph: NavigationGraph): JsonObject = buildJsonObject {
         put("isInZdl", it.isInZdl)
         put("fieldsFrom", it.fieldsFrom?.let(::name))
         list("fields", it.fields) { field -> field(field) }
+        put("isFailure", it.isFailure)
         list("reactions", it.reactions) { reaction ->
             put("kind", name(reaction.kind))
             put("flow", reaction.flow)
