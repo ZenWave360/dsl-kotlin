@@ -1,6 +1,8 @@
 package io.zenwave360.language.eventflow.view
 
 import io.zenwave360.language.zdl.ZdlParser
+import io.zenwave360.language.zfl.explore.RowChaining
+import io.zenwave360.language.zfl.explore.Semantics
 import io.zenwave360.language.zfl.explore.ZflExploration
 import io.zenwave360.language.zfl.explore.ZflFlowExplorer
 import io.zenwave360.language.zfl.explore.ZflStartExploration
@@ -294,7 +296,7 @@ class ZflTraceToMermaidTransformerTest {
 
     @Test
     fun aContinuationStepIsTheNextRowOfTheCommandAndCarriesItsEvents() {
-        // spec:dsl-kotlin/flow-explorer#fx-g9: the first row saves REQUESTED, a later step saves AUTHORIZED and emits the event
+        // spec:dsl-kotlin/flow-explorer#fx-g9: the first row saves REQUESTED and, with rowChaining=steps, a later step saves AUTHORIZED and emits the event
         val chainZdl = """
             @aggregate
             @lifecycle(field: status, initial: FAILED)
@@ -323,7 +325,7 @@ class ZflTraceToMermaidTransformerTest {
             }
         """
         val flow = ZflLinter().lint(zfl, "flow.zfl").model.flows.single()
-        val start = ZflFlowExplorer().explore(flow, mapOf("Shop" to ZdlParser().parseModel(chainZdl))).starts.single()
+        val start = ZflFlowExplorer(Semantics(rowChaining = RowChaining.STEPS)).explore(flow, mapOf("Shop" to ZdlParser().parseModel(chainZdl))).starts.single()
         val diagram = ZflTraceToMermaidTransformer(flow).state(start, start.atRest.single().id)!!
         val lines = diagram.lines().map { it.trim() }
         assertTrue("Note over PaymentService: Payment: FAILED→REQUESTED" in lines, diagram)
@@ -346,6 +348,49 @@ class ZflTraceToMermaidTransformerTest {
         val start = exploration.starts.single()
         val state = atRestWith(start, "CANCELLED", "CAPTURED")
         assertEquals(timerDiagram.replace("OrderFlow: s13", "OrderFlow: ${state.id}"), ZflTraceToMermaidTransformer(flow).state(start, state.id))
+    }
+
+    /** spec:dsl-kotlin/flow-explorer#fx-r15 */
+    @Test
+    fun aNoopStepNotesItsReason() {
+        val zfl = flow(
+            """
+            when OrderPlaced do confirmOrder {
+                service Shop.OrderService
+                on { Order: CREATED } noop("not yet")
+                emits OrderConfirmed
+            }
+            """,
+            "confirmed: OrderConfirmed",
+        )
+        val diagram = diagram(zfl, "E1")
+        assertTrue("Note over OrderService: noop: not yet" in diagram, diagram)
+    }
+
+    @Test
+    fun aStepOfAnAndJoinSaysWhatItWaitsForAndAnAsyncCallIsNamed() {
+        val zfl = flow(
+            """
+            when OrderPlaced do authorizePayment {
+                service Shop.PaymentService
+                @outcome(authorized)
+                emits PaymentAuthorized
+                @outcome(declined)
+                emits PaymentDeclined
+            }
+            when PaymentAuthorized and PaymentDeclined do confirmOrder {
+                service Shop.OrderService
+                emits OrderConfirmed
+            }
+            """,
+            "confirmed: OrderConfirmed",
+        )
+        val waiting = diagram(zfl, "E1")
+        assertTrue("Note over OrderService: confirmOrder join: waits for PaymentDeclined" in waiting, waiting)
+        assertTrue("OrderService->>OrderService: confirmOrder" !in waiting, waiting)
+
+        val called = diagram(flow("when OrderPlaced do confirmOrder {\nservice Shop.OrderService\nasync call capturePayment\n}\ndo capturePayment {\nservice Shop.PaymentService\nemits PaymentCaptured\n}", "confirmed: OrderConfirmed"), "E1")
+        assertTrue("PaymentService->>PaymentService: capturePayment (async call)" in called, called)
     }
 
     @Test

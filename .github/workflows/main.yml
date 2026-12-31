@@ -16,3 +16,4 @@ jobs:
         ./dsl-kotlin/build/reports/kover/report.xml
         ./dsl-views/build/reports/kover/report.xml
         ./dsl-docs/build/reports/kover/report.xml
+        ./dsl-eventmodeling/build/reports/kover/report.xml

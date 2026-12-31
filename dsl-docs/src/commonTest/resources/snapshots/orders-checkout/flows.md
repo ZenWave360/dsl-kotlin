@@ -7,5 +7,5 @@ One page per flow, with its happy path, flowchart and every alternative path as 
 
 | Flow | Starts | End outcomes | Paths | Source |
 | --- | --- | --- | --- | --- |
-| [PlaceOrderFlow](flows/place-order-flow.md) | `StartOrderCheckout`, `ReservationExpired` | `completed`, `stockGone`, `orderCancelled` | 12 | `../business-flows/place-order-flow.zfl` |
+| [PlaceOrderFlow](flows/place-order-flow.md) | `StartOrderCheckout`, `ReservationExpired` | `completed`, `stockGone`, `orderCancelled` | 11 | `../business-flows/place-order-flow.zfl` |
 

@@ -37,9 +37,12 @@ class PreviewZdlTest {
         val page = preview(ordersCheckout)
 
         assertTrue(page.startsWith("# Arcadia Editions - Orders Checkout\n"), page.take(80))
-        for (heading in listOf("## Contents", "## Services", "## Aggregates", "## Domain events", "## Commands", "## Glossary")) {
+        for (heading in listOf("## Contents", "## Aggregates", "## Services", "## Domain events", "## Glossary").also { headings ->
+            assertEquals(headings, page.lines().filter { it in headings }, "the order of the sections")
+        }) {
             assertTrue(page.contains("\n$heading\n"), heading)
         }
+        assertFalse(page.contains("## Commands"))
         assertTrue(page.contains("\nclassDiagram\n"))
         assertFalse(page.contains("## Architecture"))
         assertTrue(page.contains("```mermaid\n"))
@@ -83,10 +86,11 @@ class PreviewZdlTest {
         assertTrue(page.contains("[./orders.yml](./orders.yml)"), page)
         assertTrue(page.contains("[https\\://example.test/events.yml](https://example.test/events.yml)"), page)
         assertTrue(page.contains("## Rules"), page)
-        assertTrue(page.contains("### audit"), page)
-        assertTrue(page.contains("### orderNumberUnique"), page)
-        assertTrue(page.contains("Aggregate: Order"), page)
-        assertFalse(page.contains("Aggregate: Customer"), page)
+        assertTrue(page.contains("<summary>audit</summary>"), page)
+        assertTrue(page.contains("<summary>orderNumberUnique</summary>"), page)
+        val order = page.substringAfter("<summary>Order</summary>").substringBefore("<summary>Customer</summary>")
+        assertTrue(order.contains("<summary>orderNumberUnique</summary>") && !order.contains("<summary>audit</summary>"), page)
+        assertFalse(page.contains("Aggregate: "), page)
 
         val noApis = preview("@aggregate\nentity Invoice { id UUID }")
         assertFalse(noApis.contains("## APIs"), noApis)
@@ -109,12 +113,12 @@ class PreviewZdlTest {
             """.trimIndent(),
         )
 
-        assertTrue(page.indexOf("### alpha") < page.indexOf("### beta"), page)
-        assertTrue(page.indexOf("### first") < page.indexOf("### second"), page)
+        assertTrue(page.indexOf("<summary>alpha</summary>") < page.indexOf("<summary>beta</summary>"), page)
+        assertTrue(page.indexOf("<summary>first</summary>") < page.indexOf("<summary>second</summary>"), page)
     }
 
     @Test
-    fun aggregatesIncludeInputsOutputsAndOnlyUnusedEntitiesAndEnums() {
+    fun inputsAndOutputsAreInTheGlossaryAndOnlyUnusedEntitiesAndEnumsAmongTheAggregates() {
         val page = preview(
             """
                 input CreateOrder { details InputDetails }
@@ -130,9 +134,11 @@ class PreviewZdlTest {
             """.trimIndent(),
         )
 
-        assertTrue(page.contains("### Inputs\n\nInputs and the entities and enums they reach."), page)
-        assertTrue(page.contains("### Outputs\n\nOutputs and the entities and enums they reach."), page)
-        assertTrue(page.contains("### Unused entities and enums\n\nEntities and enums that no aggregate, input, output, event or service method reaches."), page)
+        // Inputs and outputs have no section of their own: they are in the diagram of their command and in the glossary.
+        assertFalse(page.lines().any { it == "## Inputs" || it == "## Outputs" }, page)
+        assertTrue(page.contains("### Inputs\n\n<details id=\"createorder\">\n<summary>CreateOrder</summary>\n\n| Field |"), page)
+        assertTrue(page.contains("### Outputs\n\n<details id=\"orderview\">\n<summary>OrderView</summary>\n\n| Field |"), page)
+        assertTrue(page.contains("<summary>Unused entities and enums</summary>\n\nEntities and enums that no aggregate, input, output, event or service method reaches."), page)
         assertTrue(page.contains("class Unused"), page)
         assertFalse(page.contains("### Other entities"), page)
     }
@@ -158,11 +164,75 @@ class PreviewZdlTest {
     fun everySameFileLinkHasItsHeading() {
         val page = preview(ordersCheckout)
         val headings = Regex("^#{1,6} (.+)$", RegexOption.MULTILINE).findAll(page).map { it.groupValues[1] }.toList()
-        val anchors = io.zenwave360.language.docs.internal.Anchors.slugs(headings).toSet()
+        val blocks = Regex("^<details id=\"([^\"]+)\">$", RegexOption.MULTILINE).findAll(page).map { it.groupValues[1] }.toList()
+        val anchors = (io.zenwave360.language.docs.internal.Anchors.slugs(headings) + blocks).also { assertEquals(it.distinct(), it) }.toSet()
 
         for (anchor in Regex("\\]\\(#([^)]*)\\)").findAll(page).map { it.groupValues[1] }) {
             assertTrue(anchor in anchors, "no heading for #$anchor")
         }
+    }
+
+    /** spec:dsl-kotlin/zdl-diagrams#zd-r3 */
+    @Test
+    fun theRulesOfAnAggregateAreInsideItAndTheGlobalOnesInTheirSection() {
+        val page = preview(
+            """
+            @lifecycle(field: status, initial: NEW) entity Order { status Status }
+            enum Status { NEW, PAID }
+            aggregate OrderAggregate (Order) { }
+            @aggregate entity Customer { name String }
+            rules (OrderAggregate) { byName "By name" }
+            rules (Order) { byRoot "By root" }
+            rules (Customer) { ofCustomer "Of the customer" }
+            rules (Missing) { ofNobody "Of nobody" }
+            rules { audit "Every change is audited" }
+            service Orders for (Order) {
+                @transition(from: NEW, to: PAID)
+                @rules(byRoot, audit)
+                pay(id) Order
+            }
+            """.trimIndent(),
+        )
+        fun blocks(text: String) = Regex("<summary>(\\w+)</summary>").findAll(text).map { it.groupValues[1] }.toList()
+
+        val order = page.substringAfter("<summary>OrderAggregate</summary>").substringBefore("<summary>Customer</summary>")
+        assertEquals(listOf("byName", "byRoot"), blocks(order), page)
+        assertTrue(order.indexOf("classDiagram") < order.indexOf("**Lifecycle**") && order.indexOf("**Lifecycle**") < order.indexOf("**Rules**"), page)
+        assertTrue(order.contains("<summary>byRoot</summary>\n\nBy root\n\nApplied by: `Orders.pay`\n\n</details>"), page)
+        assertEquals(listOf("Customer", "ofCustomer"), blocks("<summary>Customer</summary>" + page.substringAfter("<summary>Customer</summary>").substringBefore("\n## Rules\n")), page)
+        assertEquals(listOf("ofNobody", "audit"), blocks(page.substringAfter("\n## Rules\n").substringBefore("\n## ")), page)
+        assertTrue(page.contains("<summary>ofNobody</summary>\n\nAggregate: Missing\n\nOf nobody"), page)
+        assertTrue(page.contains("[byRoot](#byroot), [audit](#audit)"), page)
+        assertTrue(page.contains("  - [audit](#audit)\n") && !page.contains("  - [byRoot]"), page)
+
+        assertFalse(preview("@aggregate entity Order { id UUID }\nrules (Order) { only \"Only\" }").contains("## Rules"))
+    }
+
+    @Test
+    fun aServiceHasItsDescriptionItsDiagramAndItsCommandsInOneFoldedBlock() {
+        val page = preview(
+            """
+            @aggregate entity Order { id UUID }
+            /** Takes orders. */
+            service Orders for (Order) { place(id) Order }
+            service Returns for (Order) { open(id) Order }
+            """.trimIndent(),
+        )
+
+        val orders = page.substringAfter("<details id=\"orders\">\n<summary>Orders</summary>\n\nTakes orders.\n\n```mermaid\n").substringBefore("<summary>Returns</summary>")
+        assertTrue(orders.indexOf("**Commands**\n\n| Command |") in 0 until orders.indexOf("<details id=\"place\">\n<summary>place</summary>\n\n```mermaid\n"), page)
+        assertFalse(orders.contains("| open |"), page)
+        assertTrue(page.contains("- [Services](#services)\n  - [Orders](#orders)\n  - [Returns](#returns)\n"), page)
+        assertEquals(page.lines().count { it.startsWith("<details") }, page.lines().count { it == "</details>" })
+    }
+
+    @Test
+    fun aFoldedBlockDoesNotTakeTheAnchorOfAHeading() {
+        val page = preview("@aggregate entity Glossary { id UUID }")
+
+        assertTrue(page.contains("[Glossary](#glossary)\n"), page)
+        assertTrue(page.contains("  - [Glossary](#glossary-1)\n"), page)
+        assertTrue(page.contains("<details id=\"glossary-1\">\n<summary>Glossary</summary>"), page)
     }
 
     @Test
@@ -235,7 +305,7 @@ class PreviewZdlTest {
         }
         assertTrue(preview("").contains("no services, entities or events"))
         assertTrue(preview("config { title \"Only config\" }").startsWith("# Only config\n"))
-        assertTrue(preview("enum Kind { A, B }").contains("#### Kind"))
+        assertTrue(preview("enum Kind { A, B }").contains("<summary>Kind</summary>"))
     }
 
     @Test

@@ -15,17 +15,15 @@ Back to the [architecture](../architecture.md).
 ## Contents
 
 - [Architecture](#architecture)
-- [Services](#services)
-  - [FulfillmentShippingService](#fulfillmentshippingservice)
 - [Aggregates](#aggregates)
   - [Fulfillment](#fulfillment)
-  - [Inputs](#inputs)
+- [Services](#services)
+  - [FulfillmentShippingService](#fulfillmentshippingservice)
 - [Domain events](#domain-events)
-- [Commands](#commands)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
-  - [Inputs](#inputs-1)
+  - [Inputs](#inputs)
   - [Domain events](#domain-events-1)
 
 ## Architecture
@@ -88,46 +86,12 @@ flowchart LR
 
 Box = module. Blue = command. Orange = event; a pipe outside the boxes is an external event (has a topic). Solid = emits. Dashed = consumed by. Thick = direct call.
 
-## Services
-
-Each service with its commands (blue), queries (pale yellow) and the events commands emit (orange), inside the aggregate it works on.
-
-### FulfillmentShippingService
-
-```mermaid
----
-config:
-  themeVariables:
-    titleColor: "#111111"
----
-flowchart LR
-  classDef command fill:#a7c7f2,stroke:#3b6fb6,color:#111
-  classDef query fill:#fefce8,stroke:#ca8a04,color:#111
-  classDef event fill:#ffb76b,stroke:#d9822b,color:#111
-  subgraph agg_FulfillmentShippingService["service FulfillmentShippingService for Fulfillment"]
-    direction LR
-    cmd_scheduleFulfillment["scheduleFulfillment"]
-    cmd_markReadyToShip["markReadyToShip"]
-    evt_FulfillmentScheduled["FulfillmentScheduled"]
-    evt_FulfillmentFailed["FulfillmentFailed"]
-    evt_FulfillmentReadyToShip["FulfillmentReadyToShip"]
-  end
-  style agg_FulfillmentShippingService fill:#fbd3ee,stroke:#c2569b,color:#111
-  class cmd_scheduleFulfillment command
-  class cmd_markReadyToShip command
-  class evt_FulfillmentScheduled event
-  class evt_FulfillmentFailed event
-  class evt_FulfillmentReadyToShip event
-  cmd_scheduleFulfillment --> evt_FulfillmentScheduled
-  cmd_scheduleFulfillment --> evt_FulfillmentFailed
-  cmd_markReadyToShip --> evt_FulfillmentReadyToShip
-```
-
 ## Aggregates
 
 Each aggregate root with the entities and enums it owns, and how they relate.
 
-### Fulfillment
+<details id="fulfillment">
+<summary>Fulfillment</summary>
 
 ```mermaid
 ---
@@ -185,7 +149,7 @@ classDiagram
     style FulfillmentStatus fill:#f2f2f2,stroke:#333333,color:#111111
 ```
 
-#### Lifecycle
+**Lifecycle**
 
 ```mermaid
 ---
@@ -205,9 +169,53 @@ stateDiagram-v2
 
 Field `status`, initial `SCHEDULED`.
 
-### Inputs
+</details>
 
-Inputs and the entities and enums they reach.
+## Services
+
+Each service with its commands (blue), queries (pale yellow) and the events commands emit (orange), inside the aggregate it works on.
+
+<details id="fulfillmentshippingservice">
+<summary>FulfillmentShippingService</summary>
+
+```mermaid
+---
+config:
+  themeVariables:
+    titleColor: "#111111"
+---
+flowchart LR
+  classDef command fill:#a7c7f2,stroke:#3b6fb6,color:#111
+  classDef query fill:#fefce8,stroke:#ca8a04,color:#111
+  classDef event fill:#ffb76b,stroke:#d9822b,color:#111
+  subgraph agg_FulfillmentShippingService["service FulfillmentShippingService for Fulfillment"]
+    direction LR
+    cmd_scheduleFulfillment["scheduleFulfillment"]
+    cmd_markReadyToShip["markReadyToShip"]
+    evt_FulfillmentScheduled["FulfillmentScheduled"]
+    evt_FulfillmentFailed["FulfillmentFailed"]
+    evt_FulfillmentReadyToShip["FulfillmentReadyToShip"]
+  end
+  style agg_FulfillmentShippingService fill:#fbd3ee,stroke:#c2569b,color:#111
+  class cmd_scheduleFulfillment command
+  class cmd_markReadyToShip command
+  class evt_FulfillmentScheduled event
+  class evt_FulfillmentFailed event
+  class evt_FulfillmentReadyToShip event
+  cmd_scheduleFulfillment --> evt_FulfillmentScheduled
+  cmd_scheduleFulfillment --> evt_FulfillmentFailed
+  cmd_markReadyToShip --> evt_FulfillmentReadyToShip
+```
+
+**Commands**
+
+| Command | Input | Returns | Events | Triggered by | Description |
+| --- | --- | --- | --- | --- | --- |
+| scheduleFulfillment | [ScheduleFulfillmentInput](#schedulefulfillmentinput) | [Fulfillment](#fulfillment-1) | [FulfillmentScheduled](#fulfillmentscheduled-1) \| [FulfillmentFailed](#fulfillmentfailed-1) | listener [OrderConfirmed](orders-checkout.md) |  |
+| markReadyToShip | id | [Fulfillment](#fulfillment-1) | [FulfillmentReadyToShip](#fulfillmentreadytoship-1) |  |  |
+
+<details id="schedulefulfillment">
+<summary>scheduleFulfillment</summary>
 
 ```mermaid
 ---
@@ -220,36 +228,213 @@ config:
     transitionLabelColor: "#111111"
 ---
 classDiagram
-    class ScheduleFulfillmentInput {
+    direction LR
+    class input["ScheduleFulfillmentInput"]
+    class input {
         <<input>>
-        String orderId
-        String customerId
-        ShippingAddressInput shippingAddress
-        FulfillmentItemInput[] items
+        orderId String
+        customerId String
+        shippingAddress ShippingAddressInput
+        items FulfillmentItemInput#91;#93;
     }
-    class ShippingAddressInput {
+    class service["FulfillmentShippingService"]
+    class service {
+        <<service>>
+        @listener#40;zdl: OrdersCheckoutZdl, event: OrderConfirmed#41;
+        @transition#40;to: SCHEDULED#41;
+        scheduleFulfillment(ScheduleFulfillmentInput) Fulfillment
+    }
+    class output["Fulfillment"]
+    class output {
+        <<output>>
+        fulfillmentId String
+        orderId String
+        customerId String
+        status FulfillmentStatus
+        shippingAddress ShippingAddress
+        items FulfillmentItem#91;#93;
+        carrierCode String
+        trackingNumber String
+        scheduledAt Instant
+        readyAt Instant
+        failedAt Instant
+        failureReason String
+    }
+    class event_0["FulfillmentScheduled"]
+    class event_0 {
+        <<event>>
+        fulfillmentId String
+        orderId String
+        customerId String
+        scheduledAt Instant
+    }
+    class event_1["FulfillmentFailed"]
+    class event_1 {
+        <<event>>
+        fulfillmentId String
+        orderId String
+        customerId String
+        reason String
+        failedAt Instant
+    }
+    class type_4["ShippingAddressInput"]
+    class type_4 {
         <<input>>
-        String name
-        String line1
-        String line2
-        String city
-        String region
-        String postalCode
-        String country
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
     }
-    class FulfillmentItemInput {
+    class type_5["FulfillmentItemInput"]
+    class type_5 {
         <<input>>
-        String sku
-        Integer quantity
+        sku String
+        quantity Integer
     }
-    style ScheduleFulfillmentInput fill:#ffffff,stroke:#333333,color:#111111
-    style ShippingAddressInput fill:#ffffff,stroke:#333333,color:#111111
-    style FulfillmentItemInput fill:#ffffff,stroke:#333333,color:#111111
+    class type_6["FulfillmentStatus"]
+    class type_6 {
+        <<enumeration>>
+        SCHEDULED
+        READY_TO_SHIP
+        FAILED
+    }
+    class type_7["ShippingAddress"]
+    class type_7 {
+        <<embedded>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    class type_8["FulfillmentItem"]
+    class type_8 {
+        <<embedded>>
+        sku String
+        quantity Integer
+    }
+    input --> service
+    service --> output : returns
+    service --> event_0 : publishes
+    service --> event_1 : publishes
+    type_4 <-- input : shippingAddress
+    type_5 "*" <-- input : items
+    output --> type_6 : status
+    output --> type_7 : shippingAddress
+    output --> "*" type_8 : items
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style event_1 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+    style type_5 fill:#ffffff,stroke:#333333,color:#111111
+    style type_6 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_7 fill:#ffffff,stroke:#333333,color:#111111
+    style type_8 fill:#ffffff,stroke:#333333,color:#111111
 ```
+
+</details>
+
+<details id="markreadytoship">
+<summary>markReadyToShip</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class service["FulfillmentShippingService"]
+    class service {
+        <<service>>
+        @transition#40;from: SCHEDULED, to: READY_TO_SHIP#41;
+        markReadyToShip(id) Fulfillment
+    }
+    class output["Fulfillment"]
+    class output {
+        <<output>>
+        fulfillmentId String
+        orderId String
+        customerId String
+        status FulfillmentStatus
+        shippingAddress ShippingAddress
+        items FulfillmentItem#91;#93;
+        carrierCode String
+        trackingNumber String
+        scheduledAt Instant
+        readyAt Instant
+        failedAt Instant
+        failureReason String
+    }
+    class event_0["FulfillmentReadyToShip"]
+    class event_0 {
+        <<event>>
+        fulfillmentId String
+        orderId String
+        customerId String
+        carrierCode String
+        trackingNumber String
+        readyAt Instant
+    }
+    class type_2["FulfillmentStatus"]
+    class type_2 {
+        <<enumeration>>
+        SCHEDULED
+        READY_TO_SHIP
+        FAILED
+    }
+    class type_3["ShippingAddress"]
+    class type_3 {
+        <<embedded>>
+        name String
+        line1 String
+        line2 String
+        city String
+        region String
+        postalCode String
+        country String
+    }
+    class type_4["FulfillmentItem"]
+    class type_4 {
+        <<embedded>>
+        sku String
+        quantity Integer
+    }
+    service --> output : returns
+    service --> event_0 : publishes
+    output --> type_2 : status
+    output --> type_3 : shippingAddress
+    output --> "*" type_4 : items
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_2 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_3 fill:#ffffff,stroke:#333333,color:#111111
+    style type_4 fill:#ffffff,stroke:#333333,color:#111111
+```
+
+</details>
+
+</details>
 
 ## Domain events
 
 The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
+
+<details id="fulfillmentscheduled">
+<summary>FulfillmentScheduled</summary>
 
 ```mermaid
 ---
@@ -269,6 +454,25 @@ classDiagram
         String customerId
         Instant scheduledAt
     }
+    style FulfillmentScheduled fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="fulfillmentfailed">
+<summary>FulfillmentFailed</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class FulfillmentFailed {
         <<event>>
         String fulfillmentId
@@ -277,6 +481,25 @@ classDiagram
         String reason
         Instant failedAt
     }
+    style FulfillmentFailed fill:#ffe0bf,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="fulfillmentreadytoship">
+<summary>FulfillmentReadyToShip</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class FulfillmentReadyToShip {
         <<event>>
         String fulfillmentId
@@ -286,19 +509,10 @@ classDiagram
         String trackingNumber
         Instant readyAt
     }
-    style FulfillmentScheduled fill:#ffe0bf,stroke:#333333,color:#111111
-    style FulfillmentFailed fill:#ffe0bf,stroke:#333333,color:#111111
     style FulfillmentReadyToShip fill:#ffe0bf,stroke:#333333,color:#111111
 ```
 
-## Commands
-
-The methods of the module's services, the events each one emits and what triggers it.
-
-| Command | Input | Returns | Events | Triggered by | Description |
-| --- | --- | --- | --- | --- | --- |
-| scheduleFulfillment | [ScheduleFulfillmentInput](#schedulefulfillmentinput) | [Fulfillment](#fulfillment-1) | [FulfillmentScheduled](#fulfillmentscheduled) \| [FulfillmentFailed](#fulfillmentfailed) | listener [OrderConfirmed](orders-checkout.md) |  |
-| markReadyToShip | id | [Fulfillment](#fulfillment-1) | [FulfillmentReadyToShip](#fulfillmentreadytoship) |  |  |
+</details>
 
 ## Consumes
 
@@ -323,7 +537,8 @@ Every named type of this module, by kind.
 
 ### Aggregates
 
-#### Fulfillment
+<details id="fulfillment-1">
+<summary>Fulfillment</summary>
 
 Aggregate root
 
@@ -342,7 +557,10 @@ Aggregate root
 | failedAt | Instant |  |
 | failureReason | String |  |
 
-#### ShippingAddress
+</details>
+
+<details id="shippingaddress">
+<summary>ShippingAddress</summary>
 
 Embedded entity of `Fulfillment`
 
@@ -356,7 +574,10 @@ Embedded entity of `Fulfillment`
 | postalCode | String |  |
 | country | String |  |
 
-#### FulfillmentItem
+</details>
+
+<details id="fulfillmentitem">
+<summary>FulfillmentItem</summary>
 
 Embedded entity of `Fulfillment`
 
@@ -365,9 +586,12 @@ Embedded entity of `Fulfillment`
 | sku | String |  |
 | quantity | Integer |  |
 
+</details>
+
 ### Enums
 
-#### FulfillmentStatus
+<details id="fulfillmentstatus">
+<summary>FulfillmentStatus</summary>
 
 | Value | Description |
 | --- | --- |
@@ -375,9 +599,12 @@ Embedded entity of `Fulfillment`
 | READY_TO_SHIP |  |
 | FAILED |  |
 
+</details>
+
 ### Inputs
 
-#### ScheduleFulfillmentInput
+<details id="schedulefulfillmentinput">
+<summary>ScheduleFulfillmentInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -386,7 +613,10 @@ Embedded entity of `Fulfillment`
 | shippingAddress | [ShippingAddressInput](#shippingaddressinput) |  |
 | items | [FulfillmentItemInput](#fulfillmentiteminput)[] |  |
 
-#### ShippingAddressInput
+</details>
+
+<details id="shippingaddressinput">
+<summary>ShippingAddressInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -398,16 +628,22 @@ Embedded entity of `Fulfillment`
 | postalCode | String |  |
 | country | String |  |
 
-#### FulfillmentItemInput
+</details>
+
+<details id="fulfillmentiteminput">
+<summary>FulfillmentItemInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
 | sku | String |  |
 | quantity | Integer |  |
 
+</details>
+
 ### Domain events
 
-#### FulfillmentScheduled
+<details id="fulfillmentscheduled-1">
+<summary>FulfillmentScheduled</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -416,7 +652,10 @@ Embedded entity of `Fulfillment`
 | customerId | String |  |
 | scheduledAt | Instant |  |
 
-#### FulfillmentFailed
+</details>
+
+<details id="fulfillmentfailed-1">
+<summary>FulfillmentFailed</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -426,7 +665,10 @@ Embedded entity of `Fulfillment`
 | reason | String |  |
 | failedAt | Instant |  |
 
-#### FulfillmentReadyToShip
+</details>
+
+<details id="fulfillmentreadytoship-1">
+<summary>FulfillmentReadyToShip</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -436,4 +678,6 @@ Embedded entity of `Fulfillment`
 | carrierCode | String |  |
 | trackingNumber | String |  |
 | readyAt | Instant |  |
+
+</details>
 

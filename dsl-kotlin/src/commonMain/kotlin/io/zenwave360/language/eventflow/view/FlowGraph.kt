@@ -22,7 +22,9 @@ data class FlowGraphNode(
     /** What a policy waits on: actor or timer. Absent when it declares neither. */
     val policyKind: String? = null,
     /** Timer text of a policy with `@timer`/`@time`. */
-    val timer: String? = null
+    val timer: String? = null,
+    /** The reason of a `noop("reason")`. Present for NOOP nodes that have one. */
+    val reason: String? = null
 )
 
 enum class FlowGraphNodeType {
@@ -30,7 +32,9 @@ enum class FlowGraphNodeType {
     ACTION,
     OUTCOME,
     READ_MODEL,
-    POLICY
+    POLICY,
+    /** A `noop` exit of a command (ZFL-X5): the command changes nothing and emits nothing. */
+    NOOP
 }
 
 data class FlowGraphEdge(
@@ -40,7 +44,9 @@ data class FlowGraphEdge(
     val type: FlowGraphEdgeType,
     val label: String? = null,
     val outcome: String? = null,
-    val sourceRef: SourceRef? = null
+    val sourceRef: SourceRef? = null,
+    /** The state condition or rule (`Payment: not none`, `rules(x)`) under which a command takes a NOOP exit. */
+    val condition: String? = null
 )
 
 enum class FlowGraphEdgeType {

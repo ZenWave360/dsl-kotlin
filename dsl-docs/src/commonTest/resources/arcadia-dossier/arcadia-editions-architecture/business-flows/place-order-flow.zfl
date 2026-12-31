@@ -1,0 +1,364 @@
+config {
+    version "0.0.0"
+}
+
+systems {
+
+    @zdl("../../arcadia-editions-modulith-api/orders-checkout-domain-model.zdl")
+    OrdersCheckout {
+        service OrdersCheckoutService {
+            commands: startOrderCheckout, confirmOrder, cancelOrder
+        }
+    }
+    @zdl("../../arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl")
+    CatalogInventory {
+        service InventoryService for (StockReservation) {
+            commands: reserveStock, confirmStockReservation, releaseStock, expireReservation
+        }
+    }
+
+    @zdl("../../arcadia-editions-modulith-api/payments-processing-domain-model.zdl")
+    PaymentsProcessing {
+        service PaymentsProcessingService {
+            commands: authorizePayment, reauthorizePayment, retryPayment, capturePayment, voidPayment, getPaymentStatus
+        }
+    }
+
+    @zdl("../../arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl")
+    FulfillmentShipping {
+        service FulfillmentShippingService {
+            commands: scheduleFulfillment, recordPaymentCaptured, cancelFulfillment
+        }
+    }
+
+    @zdl("../../arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl")
+    NotificationsConsumer {
+        service NotificationsConsumerService {
+            commands: sendOrderConfirmation, sendStockUnavailableNotification, sendOrderCancelledNotification
+        }
+    }
+}
+
+/**
+ * Place Order Flow
+ *
+ * Covers the full lifecycle of a customer order during a limited edition drop,
+ * from the moment the customer submits their intent through payment capture and
+ * shipping confirmation — or cancellation if any step fails.
+ *
+ * Stock reservation happens before payment. In a scarcity-driven drop, inventory
+ * is the binding constraint. We hold the item first and charge second.
+ *
+ * Payment runs in two phases. Authorization at checkout places a hold on the
+ * customer's funds without moving money. Capture happens later, as soon as
+ * fulfillment is scheduled (FulfillmentScheduled); the warehouse may mark the
+ * order ready to ship only after capture. If fulfillment fails after
+ * authorization but before capture, the hold is voided — no charge ever appears
+ * on the customer's statement.
+ *
+ * Transient payment errors are retried a bounded number of times. A hard
+ * decline from the processor is not retried — it goes straight to cancellation.
+ *
+ * Reservation expiry is owned by the Scheduler. If payment has not started ten
+ * minutes after the order was created, the stock is returned to the pool. Once
+ * payment has started, payment owns the end: at most 3 attempts of at most
+ * 30 seconds each, with 5 and 15 seconds of backoff between them.
+ *
+ * Redelivery: every policy is a no-op, with no event, when the aggregate is
+ * already in a target state of that command.
+ */
+flow PlaceOrderFlow {
+
+    view PlaceOrderView by Order.orderId {
+        Order
+        StockReservation[].orderId
+        Payment.orderId
+        Fulfillment.orderId
+    }
+
+    rules (PlaceOrderView) {
+        @invariant neverChargedAndCancelled "An order is never both CANCELLED and with a CAPTURED Payment"
+        @invariant confirmedHoldsStock "A CONFIRMED Order has every StockReservation line CONFIRMED"
+        @invariant cancelledReleasesStock "A CANCELLED Order has every StockReservation line RELEASED and no READY_TO_SHIP Fulfillment"
+        @invariant noShipWithoutCapture "A Fulfillment is READY_TO_SHIP only if the Payment is CAPTURED"
+        @invariant noCaptureWithoutFulfillment "A Payment is CAPTURED only if the Order is CONFIRMED and has a Fulfillment"
+        @invariant noOrderWithoutStock "When stock is unavailable there is neither an Order nor a Payment"
+        @invariant amountsMatch "Payment.amount and currency equal Order.totalAmount and currency"
+        @invariant contentsMatch "Fulfillment.items and shippingAddress equal those of the Order"
+    }
+
+    rules {
+        stockBeforePayment "Stock is reserved before any payment is attempted: inventory is the binding constraint of a drop"
+        authorizeThenCapture "Funds are held at checkout and captured only once fulfillment is scheduled"
+        voidNotRefund "If the order fails after authorization and before capture, the hold is voided: no charge ever appears on the statement"
+        reservationExpiry "Stock reserved for an order with no payment started after 10 minutes goes back to the pool and the order is cancelled"
+        paymentOwnsEnd "Once payment has started, payment decides the end: at most 3 attempts of 30 seconds, 5 and 15 seconds apart"
+        singleOutcome "Every order ends in exactly one outcome: completed, stockGone, orderCancelled or notificationFailed"
+        customerToldOnce "The customer is told the outcome of the order exactly once, and the confirmation only after capture"
+        cancelOnce "An order is cancelled at most once, however many paths lead to the release of its stock"
+        idempotentSteps "Every step is a no-op, with no event, when its aggregate is already in a target state of that command"
+    }
+
+    /**
+     * The customer submits their intent to purchase. This is the command that
+     * opens the flow. Stock is reserved first. The Order is persisted only when
+     * the stock is reserved (OrderCreated); otherwise the customer gets 409
+     * (StockUnavailable) and no order record is created.
+     */
+    @actor(Customer)
+    start StartOrderCheckout {
+        customerId String
+        customerEmail String
+        paymentMethodId String
+        currency String
+        items OrderItem[]
+        shippingAddress ShippingAddress
+    }
+
+    when StartOrderCheckout do startOrderCheckout {
+        service OrdersCheckout.OrdersCheckoutService
+        call reserveStock
+        on StockReservedResult emits OrderCreated
+        on StockUnavailableResult emits StockUnavailable
+    }
+
+    /**
+     * Stock is reserved immediately on receipt of the customer's request.
+     * In a limited edition drop, inventory sells out in seconds. Holding the
+     * item now, before payment, is what guarantees the customer gets what they
+     * came for. If stock is gone, we tell the customer immediately and stop here.
+     */
+    do reserveStock {
+        service CatalogInventory.InventoryService
+        response StockReservedResult
+        response StockUnavailableResult
+    }
+
+    /**
+     * We place an authorization hold on the customer's payment method. Funds
+     * are reserved at the processor but not yet transferred to us. A decline
+     * means the processor rejected the card outright and we will not retry —
+     * the customer needs to act. A failure means a technical error on our side
+     * or the processor's, which we will retry a bounded number of times.
+     */
+    when OrderCreated do authorizePayment {
+        service PaymentsProcessing.PaymentsProcessingService
+        @outcome(authorized)
+        emits PaymentAuthorized
+        @outcome(declined)
+        emits PaymentDeclined
+        @failure @outcome(failed)
+        emits PaymentFailed
+    }
+
+    /**
+     * A technical failure during authorization is eligible for retry: at most 3
+     * attempts in all, 5 and 15 seconds apart. If all retry attempts are spent,
+     * PaymentRetryExhausted is emitted and the order moves to cancellation.
+     * PaymentRetried feeds back into reauthorizePayment for the next attempt.
+     */
+    when PaymentFailed do retryPayment {
+        service PaymentsProcessing.PaymentsProcessingService
+        @outcome(retried)
+        emits PaymentRetried
+        @outcome("retry-exhausted")
+        emits PaymentRetryExhausted
+    }
+
+    when PaymentRetried do reauthorizePayment {
+        service PaymentsProcessing.PaymentsProcessingService
+        @outcome(authorized)
+        emits PaymentAuthorized
+        @outcome(declined)
+        emits PaymentDeclined
+        @failure @outcome(failed)
+        emits PaymentFailed
+    }
+
+    /**
+     * Authorization succeeded. We update the order status so the rest of the
+     * system knows this order is payment-backed and ready for fulfillment.
+     * An authorization that arrives for a cancelled order, or after the timer
+     * released the stock, is rejected: OrderConfirmationRejected asks payments
+     * to void it.
+     */
+    when PaymentAuthorized do confirmOrder {
+        service OrdersCheckout.OrdersCheckoutService
+        call confirmStockReservation
+        @outcome("stock-not-held")
+        on StockReservationNotHeldResult emits OrderConfirmationRejected
+        @outcome(confirmed)
+        emits OrderConfirmed
+        @outcome("order-cancelled")
+        emits OrderConfirmationRejected
+    }
+
+    /**
+     * Stock Reservation is confirmed. NOT_HELD when some line is no longer
+     * RESERVED. StockReservationConfirmed is published on purpose; no step of
+     * this flow consumes it.
+     */
+    do confirmStockReservation {
+        service CatalogInventory.InventoryService
+        emits StockReservationConfirmed
+        response StockReservationConfirmedResult
+        response StockReservationNotHeldResult
+    }
+
+    /**
+     * The confirmed order is handed to the fulfillment team for picking,
+     * packing, and dispatch scheduling. If fulfillment cannot be arranged —
+     * warehouse issue, carrier problem, item damage — we void the payment
+     * authorization rather than capturing it.
+     */
+    when OrderConfirmed do scheduleFulfillment {
+        service FulfillmentShipping.FulfillmentShippingService
+        emits FulfillmentScheduled
+        emits FulfillmentFailed
+    }
+
+    /**
+     * Money moves here, not at checkout. We capture the authorization hold
+     * once fulfillment is scheduled, before the order is ready to ship. If capture
+     * fails, we void the authorization; the cancellation that follows also
+     * cancels the fulfillment.
+     */
+    when FulfillmentScheduled do capturePayment {
+        service PaymentsProcessing.PaymentsProcessingService
+        emits PaymentCaptured
+        emits PaymentCaptureFailed
+    }
+
+    /**
+     * Payment has been captured and the order is on its way. Only now do we
+     * send the customer their order confirmation. Sending it earlier — at
+     * authorization — would risk confirming an order we later have to cancel.
+     */
+    when PaymentCaptured do sendOrderConfirmation {
+        service NotificationsConsumer.NotificationsConsumerService
+        @outcome(sent)
+        emits OrderConfirmationSent
+        @failure @outcome(failed)
+        emits NotificationDeliveryFailed
+    }
+
+    /**
+     * Capture succeeded: the warehouse may now mark the order ready to ship.
+     * markReadyToShip is refused until this is recorded.
+     */
+    when PaymentCaptured do recordPaymentCaptured {
+        service FulfillmentShipping.FulfillmentShippingService
+    }
+
+    /**
+     * The item the customer wanted is no longer available. We notify them
+     * immediately so they can look for alternatives. No payment was attempted
+     * and no order record was created.
+     */
+    when StockUnavailable do sendStockUnavailableNotification {
+        service NotificationsConsumer.NotificationsConsumerService
+        @outcome(sent)
+        emits StockUnavailableNotificationSent
+        @failure @outcome(failed)
+        emits NotificationDeliveryFailed
+    }
+
+    /**
+     * Fulfillment could not be completed after we had already authorized
+     * payment. We void the authorization rather than capturing and then
+     * refunding — a void is cleaner, faster, and never appears as a charge
+     * on the customer's statement.
+     * OrderConfirmationRejected voids an authorization that arrived after the
+     * order was cancelled or its stock released. No-op when there is nothing to void.
+     * A refused void (PaymentVoidFailed) is left to ops; the order is cancelled anyway.
+     */
+    @compensates(authorizePayment)
+    when FulfillmentFailed, PaymentCaptureFailed, OrderConfirmationRejected do voidPayment {
+        service PaymentsProcessing.PaymentsProcessingService
+        @outcome(voided)
+        emits PaymentVoided
+        @failure @outcome("void-failed")
+        emits PaymentVoidFailed
+    }
+
+    /**
+     * All payment failure paths converge here. Whether payment was declined,
+     * retries were exhausted, or the authorization was voided (or the void was
+     * refused) — the outcome is the same: stock goes back to the pool.
+     * The type of the event that triggered this step sets the release reason.
+     * No-op, no event, when the stock is already RELEASED (a late authorization
+     * voided after the timer released it): the order is cancelled only once.
+     */
+    @compensates(reserveStock)
+    when PaymentDeclined, PaymentRetryExhausted, PaymentVoided, PaymentVoidFailed do releaseStock {
+        service CatalogInventory.InventoryService
+        emits StockReleased
+    }
+
+    /**
+     * Releases the RESERVED lines (RESERVATION_EXPIRED) only on NoPaymentResult.
+     * PaymentStartedResult is not handled: the step ends and payment owns the end.
+     * No-op, no event, when no line is RESERVED (late fire).
+     */
+    @compensates(reserveStock)
+    timer after OrderCreated "10 minutes" do expireReservation {
+        service CatalogInventory.InventoryService
+        call getPaymentStatus
+        @outcome(expired)
+        on NoPaymentResult emits StockReleased
+    }
+
+    do getPaymentStatus {
+        service PaymentsProcessing.PaymentsProcessingService
+        response NoPaymentResult
+        response PaymentStartedResult
+    }
+
+    /**
+     * Once stock is released, the order has no inventory backing it and must
+     * be cancelled. OrdersCheckout is the single owner of this transition —
+     * no other part of the system should emit OrderCancelled directly.
+     * No-op, no event, when the order is already CANCELLED.
+     */
+    @compensates(startOrderCheckout)
+    when StockReleased do cancelOrder {
+        service OrdersCheckout.OrdersCheckoutService
+        emits OrderCancelled
+    }
+
+    /**
+     * A cancelled order may already have a fulfillment (capture failed, void refused).
+     * We stop the warehouse. No-op when there is no Fulfillment, or it is FAILED or
+     * CANCELLED. FulfillmentCancelled is published for the warehouse.
+     */
+    @compensates(scheduleFulfillment)
+    when OrderCancelled do cancelFulfillment {
+        service FulfillmentShipping.FulfillmentShippingService
+        emits FulfillmentCancelled
+    }
+
+    /**
+     * The customer is informed that their order has been cancelled and why.
+     * At this point the reservation is gone and the order is closed. No payment
+     * was captured; when the void was refused (PAYMENT_VOID_FAILED) the hold may
+     * still show until ops release it, and the message must say so.
+     */
+    when OrderCancelled do sendOrderCancelledNotification {
+        service NotificationsConsumer.NotificationsConsumerService
+        @outcome(sent)
+        emits OrderCancelledNotificationSent
+        @failure @outcome(failed)
+        emits NotificationDeliveryFailed
+    }
+
+    /**
+     * notificationFailed hides the business outcome: NotificationDeliveryFailed.type
+     * says which one (ORDER_CONFIRMATION, STOCK_UNAVAILABLE, ORDER_CANCELLED).
+     */
+    end {
+        completed: OrderConfirmationSent { Order: CONFIRMED, Payment: CAPTURED }
+        stockGone: StockUnavailableNotificationSent { Order: none, Payment: none }
+        orderCancelled: OrderCancelledNotificationSent { Order: CANCELLED, Payment: [none, DECLINED, FAILED, RETRY_EXHAUSTED, VOIDED, VOID_FAILED], StockReservation: RELEASED }
+        notificationFailed: NotificationDeliveryFailed
+    }
+}

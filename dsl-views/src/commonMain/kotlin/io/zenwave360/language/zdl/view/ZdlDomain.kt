@@ -1,13 +1,16 @@
 package io.zenwave360.language.zdl.view
 
+import io.zenwave360.language.zdl.ZdlLookup
 import io.zenwave360.language.zdl.ZdlModel
+import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcomes
+import io.zenwave360.language.zdl.statemachine.ZdlTransition as ZdlStateMachineTransition
 
 /** The kind of a named type declared in a ZDL file. */
 enum class ZdlTypeKind { ENTITY, ENUM, INPUT, OUTPUT, EVENT }
 
 /**
  * A type declared in the ZDL. [embedded] is true for inline nested types (`items Item[] { ... }`).
- * [channel] and [topic] come from `@asyncapi` and are only set on events.
+ * [channel], [topic] and [key] (the field that gives the message key) come from `@asyncapi` and are only set on events.
  */
 data class ZdlType(
     val name: String,
@@ -16,6 +19,7 @@ data class ZdlType(
     val embedded: Boolean,
     val channel: String? = null,
     val topic: String? = null,
+    val key: String? = null,
 )
 
 /**
@@ -38,8 +42,11 @@ data class ZdlField(
 
 data class ZdlEnumValue(val name: String, val value: String?, val javadoc: String?)
 
-/** `@transition(from?, to)` of a command, both sides normalized to lists. No `from` means creation. */
-data class ZdlTransition(val from: List<String>, val to: List<String>)
+/**
+ * `@transition(from?, to)` of a command, both sides normalized to lists. No `from` means creation. [leftOut] are the pairs of a `from` and
+ * a `to` that the outcomes of the command leave out (spec:dsl-kotlin/command-outcomes#co-r6).
+ */
+data class ZdlTransition(val from: List<String>, val to: List<String>, val leftOut: Set<Pair<String, String>> = emptySet())
 
 /** `@lifecycle(field, initial)` of an aggregate root. */
 data class ZdlLifecycle(val field: String, val initial: String?)
@@ -81,6 +88,12 @@ data class ZdlRule(
     val javadoc: String? = null,
 )
 
+/** An annotation as written on a method. [value] is null for one without a value, such as `@post`; otherwise a text, a number, a list or a map. */
+data class ZdlAnnotation(val name: String, val value: Any?)
+
+/** `@calls(zdl: X, command: Service.command)` of a method. [zdl] is the client name, null for a command of the same ZDL. */
+data class ZdlCall(val zdl: String?, val service: String, val command: String)
+
 /**
  * A service method or an aggregate command.
  *
@@ -106,6 +119,12 @@ data class ZdlCommand(
     val adapters: List<CommandAdapter> = emptyList(),
     /** Names in the method's `@rules(...)`, in order. */
     val rules: List<String> = emptyList(),
+    /** The other types of the return, `Fail` and `Unknown` in `Order | Fail | Unknown`: how the command fails. */
+    val errors: List<String> = emptyList(),
+    /** The commands of its `@calls(...)`, in the order in which they are written, which is the one of execution. */
+    val calls: List<ZdlCall> = emptyList(),
+    /** Every annotation, in the order in which they are written, the repeated ones too. */
+    val annotations: List<ZdlAnnotation> = emptyList(),
 ) {
     /** Every event name, in order of appearance, without repeats. */
     val eventNames: List<String>
@@ -158,6 +177,10 @@ internal class ZdlRelationship(
     val toField: String?,
     val fromCardinality: String,
     val toCardinality: String,
+    val fromRequired: Boolean = false,
+    val toRequired: Boolean = false,
+    val fromJavadoc: String? = null,
+    val toJavadoc: String? = null,
 )
 
 /**
@@ -167,6 +190,10 @@ internal class ZdlRelationship(
  */
 class ZdlDomain(private val model: ZdlModel) {
 
+    /** The last part of the `id` of `config`: `bookings` in `urn:gal.pistaaberta:bookings`. Null without one. */
+    val module: String? = model.sub("config").text("id")?.substringAfterLast(':')
+
+    private val lookup = ZdlLookup(model)
     private val sections = ZdlTypeKind.entries.associateWith { kind -> model.sub(sectionOf(kind)) }
 
     /** All declared types by name; entities win over the other kinds on a name clash, like in the class diagram. */
@@ -200,7 +227,7 @@ class ZdlDomain(private val model: ZdlModel) {
                 all.getOrPut(name) {
                     ZdlType(
                         name, kind, d.text("javadoc"), options["embedded"] == true,
-                        asyncapi.text("channel"), asyncapi.text("topic"),
+                        asyncapi.text("channel"), asyncapi.text("topic"), asyncapi.text("key"),
                     )
                 }
             }
@@ -248,40 +275,15 @@ class ZdlDomain(private val model: ZdlModel) {
 
     // ---- fields ------------------------------------------------------------------------------
 
-    /**
-     * Fields of [type] with `@copy(X)` resolved: X's fields come first, followed by the type's own
-     * fields; an own field with the same name replaces the copied one in place. Relationships are
-     * not copied. X may be an entity, input, output or event of the same ZDL (resolved recursively);
-     * an unknown X, an enum or a cycle contributes nothing. Works for any type.
-     */
-    fun fieldsOf(type: String): List<ZdlField> = resolveFields(type, mutableSetOf())
+    /** Fields of [type], with those of `@copy(X)`. */
+    fun fieldsOf(type: String): List<ZdlField> = lookup.fieldsOf(type).map { field(it.name, it.definition.asMap()).copy(copied = it.isCopied) }
 
     /** Own fields only, ignoring `@copy`. */
     fun ownFieldsOf(type: String): List<ZdlField> =
-        declaration(type)?.sub("fields")?.map { (name, f) -> field(name, f.asMap()) }.orEmpty()
+        fieldsOf(type).filterNot { it.copied }
 
     /** Names given to `@copy` on [type], in order. */
     fun copiesOf(type: String): List<String> = names(declaration(type).asMap().sub("options")["copy"])
-
-    private fun resolveFields(type: String, visiting: MutableSet<String>): List<ZdlField> {
-        val own = ownFieldsOf(type)
-        if (!visiting.add(type)) return own
-        val result = mutableListOf<ZdlField>()
-        for (source in copiesOf(type)) {
-            if (source in visiting || types[source] == null || types[source]?.kind == ZdlTypeKind.ENUM) continue
-            for (f in resolveFields(source, visiting)) {
-                val i = result.indexOfFirst { it.name == f.name }
-                val copied = f.copy(copied = true)
-                if (i >= 0) result[i] = copied else result += copied
-            }
-        }
-        visiting.remove(type)
-        for (f in own) {
-            val i = result.indexOfFirst { it.name == f.name }
-            if (i >= 0) result[i] = f else result += f
-        }
-        return result
-    }
 
     fun enumValues(name: String): List<ZdlEnumValue> =
         model.sub("enums").sub(name).sub("values").map { (valueName, v) ->
@@ -322,10 +324,19 @@ class ZdlDomain(private val model: ZdlModel) {
                 val r = relationship.asMap()
                 val from = r.text("from") ?: continue
                 val to = r.text("to") ?: continue
-                result += ZdlRelationship(from, to, r.text("injectedFieldInFrom"), r.text("injectedFieldInTo"), fromCardinality, toCardinality)
+                result += ZdlRelationship(from, to, r.text("injectedFieldInFrom"), r.text("injectedFieldInTo"), fromCardinality, toCardinality,
+                    r["isInjectedFieldInFromRequired"] == true, r["isInjectedFieldInToRequired"] == true, r.text("commentInFrom"), r.text("commentInTo"))
             }
         }
         result
+    }
+
+    /** The fields that the relationships give [type], after its own: `items` of type `Item[]` in `OneToMany { Order{items} to Item }`. The comment of a side without a field is of the other. */
+    fun relationshipFieldsOf(type: String): List<ZdlField> = relationships.flatMap { r ->
+        listOfNotNull(
+            r.fromField?.takeIf { r.from == type }?.let { ZdlField(it, r.to, r.toCardinality == "*", r.fromRequired, r.fromJavadoc ?: r.toJavadoc.takeIf { r.toField == null }) },
+            r.toField?.takeIf { r.to == type }?.let { ZdlField(it, r.from, r.fromCardinality == "*", r.toRequired, r.toJavadoc ?: r.fromJavadoc.takeIf { r.fromField == null }) },
+        )
     }
 
     /** `A{b} to B` reaches B from A, `A to B{a}` reaches A from B, both fields reach both ways. */
@@ -453,7 +464,9 @@ class ZdlDomain(private val model: ZdlModel) {
         val transition = m.sub("transition").ifEmpty { m.sub("options").sub("transition") }
         val parsed = transition.takeIf { it.isNotEmpty() }?.let {
             val to = names(it["to"])
-            if (to.isEmpty()) null else ZdlTransition(names(it["from"]), to)
+            val from = names(it["from"])
+            val row = ZdlStateMachineTransition(owner, name, from, to, "", outcomes = ZdlCommandOutcomes.outcomesOf(m, name))
+            if (to.isEmpty()) null else ZdlTransition(from, to, from.flatMap { start -> to.filter { row.leavesOut(start, it) }.map { start to it } }.toSet())
         }
         val optionNames = (m["optionsList"] as? List<*>).orEmpty().mapNotNull { it.asMap()["name"] as? String } + m.sub("options").keys
         val query = events.isEmpty() && transition.isEmpty() && optionNames.none { it in TRIGGERS }
@@ -462,6 +475,20 @@ class ZdlDomain(private val model: ZdlModel) {
             m.text("returnType"), m["returnTypeIsArray"] == true, m["returnTypeIsOptional"] == true,
             events, query, parsed, m.text("javadoc"), adaptersOf(m, restBase),
             (m["rules"] as? List<*>).orEmpty().mapNotNull { it?.toString() },
+            (m["errors"] as? List<*>).orEmpty().mapNotNull { it.asMap().text("name") },
+            (m["optionsList"] as? List<*>).orEmpty().mapNotNull { raw ->
+                val option = raw.asMap()
+                val args = option["value"].asMap()
+                val target = args.text("command")
+                if (option["name"] != "calls" || target == null || !target.contains('.')) null
+                else ZdlCall(args.text("zdl"), target.substringBeforeLast('.'), target.substringAfterLast('.'))
+            },
+            (m["optionsList"] as? List<*>).orEmpty().map { it.asMap() }.let { written ->
+                // The parser copies `@rules` into a `policy` that nobody wrote.
+                val copied = written.any { it["name"] == "rules" }
+                written.filter { it["name"] is String && !(copied && it["name"] == "policy") }
+                    .map { ZdlAnnotation(it["name"] as String, it["value"].takeIf { value -> value != true }) }
+            },
         )
     }
 

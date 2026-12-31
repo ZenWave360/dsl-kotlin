@@ -1,0 +1,14 @@
+@aggregate
+@lifecycle(field: status, initial: RESERVED)
+entity Stock {
+    orderId String required
+    status StockStatus required
+}
+enum StockStatus { RESERVED(1) }
+input ReserveInput { orderId String required }
+output Reserved { orderId String }
+output Unavailable { orderId String }
+service StockService for (Stock) {
+    @transition(to: RESERVED)
+    reserve(ReserveInput) Reserved | Unavailable
+}

@@ -59,7 +59,7 @@ class ZflFlowExplorerTest {
         )
         assertEquals(listOf(listOf("OrderCancelled"), listOf("PaymentCaptured")), start.atRest.map { it.ends })
         assertEquals(emptyList(), start.state("s0")!!.timers)
-        assertEquals(listOf(ZflPendingDelivery("PlaceOrder", "placeOrder")), start.state("s0")!!.pending)
+        assertEquals(listOf(ZflPendingDelivery("PlaceOrder", "placeOrder", ExplorerFixtures.lineOf(flow(happy, happyEnd), "when PlaceOrder"))), start.state("s0")!!.pending)
     }
 
     @Test
@@ -186,7 +186,7 @@ class ZflFlowExplorerTest {
     }
 
     @Test
-    fun anAndJoinAndAnAsyncCallMakeTheStartIncompleteNamingTheConstructAndItsLine() {
+    fun anAndJoinAndAnAsyncCallAreExploredAndDoNotMakeTheStartIncomplete() {
         val join = """
             when PaymentAuthorized and OrderPlaced do confirmOrder {
                 service Shop.OrderService
@@ -195,11 +195,9 @@ class ZflFlowExplorerTest {
         """
         val joined = flow(authorize + join, "confirmed: OrderConfirmed")
         val start = explore(joined).starts.single()
-        assertEquals(ZflExplorationResult.INCOMPLETE, start.result)
-        assertEquals(
-            listOf(ZflIncompleteReason("join", "`and` join not explored, in confirmOrder", lineOf(joined, "when PaymentAuthorized and OrderPlaced"))),
-            start.incomplete,
-        )
+        assertEquals(emptyList(), start.incomplete)
+        assertTrue(start.atRest.any { it.ends == listOf("OrderConfirmed") && it.members["Order"] == "CONFIRMED" })
+        assertEquals(setOf(lineOf(joined, "when PaymentAuthorized and OrderPlaced")), start.steps.filter { it.command == "confirmOrder" }.map { it.line }.toSet())
 
         val async = """
             when PaymentAuthorized do confirmOrder {
@@ -212,10 +210,12 @@ class ZflFlowExplorerTest {
             }
         """
         val asynced = explore(flow(authorize + async, "confirmed: CustomerNotified")).starts.single()
-        assertEquals(ZflExplorationResult.INCOMPLETE, asynced.result)
-        assertEquals(listOf("asyncCall"), asynced.incomplete.map { it.kind })
-        assertTrue(asynced.incomplete.single().detail.contains("async call"))
-        assertNotNull(asynced.incomplete.single().line)
+        assertEquals(emptyList(), asynced.incomplete)
+        // the notification is sent or failed: two steps from the state the call was sent in
+        val called = asynced.steps.filter { it.kind == ZflStepKind.ASYNC_CALL }
+        assertEquals(setOf(listOf("CustomerNotified")), called.map { it.emits }.toSet())
+        assertEquals(setOf<String?>("notifyCustomer"), called.map { it.command }.toSet())
+        called.forEach { assertNotNull(it.line) }
     }
 
     @Test
@@ -270,6 +270,9 @@ class ZflFlowExplorerTest {
         }
     """
 
+    /** Rows run one after another only when asked for: a call takes one (spec:dsl-kotlin/flow-explorer#fx-g9). */
+    private val steps = Semantics(rowChaining = RowChaining.STEPS)
+
     private val chainZfl = """
         systems { Shop { service PaymentService { commands: reauthorizePayment, voidPayment } } }
         flow RetryFlow {
@@ -284,8 +287,8 @@ class ZflFlowExplorerTest {
     """
 
     @Test
-    fun rowsThatChainRunInSeparateStepsByDefaultAndTheEventsComeWithTheLastOne() {
-        val start = explore(chainZfl, zdl = chainZdl).starts.single()
+    fun rowsThatChainRunInSeparateStepsWhenAskedForAndTheEventsComeWithTheLastOne() {
+        val start = explore(chainZfl, steps, chainZdl).starts.single()
         assertEquals("AUTHORIZED", start.atRest.single().members["Payment"])
         val trace = start.traceTo(start.atRest.single().id)
         assertEquals(listOf(ZflStepKind.START, ZflStepKind.DELIVERY, ZflStepKind.CONTINUATION), trace.map { it.step.kind })
@@ -298,14 +301,15 @@ class ZflFlowExplorerTest {
         val between = start.state(trace[1].state)!!
         assertEquals(listOf("reauthorizePayment on Payment (REQUESTED)"), between.continuations)
         assertTrue(!between.atRest)
-        assertEquals(emptyMap(), explore(chainZfl, zdl = chainZdl).semantics)
+        assertEquals(mapOf("rowChaining" to "steps"), explore(chainZfl, steps, chainZdl).semantics)
     }
 
     @Test
-    fun alternativesRunOneRowPerRunAndChainedRunsAllInOneStep() {
-        val alternatives = explore(chainZfl, Semantics(rowChaining = RowChaining.ALTERNATIVES), chainZdl)
+    fun byDefaultACallTakesOneRowAndChainedRunsAllInOneStep() {
+        val alternatives = explore(chainZfl, zdl = chainZdl)
         assertEquals("REQUESTED", alternatives.starts.single().atRest.single().members["Payment"])
-        assertEquals(mapOf("rowChaining" to "alternatives"), alternatives.semantics)
+        assertTrue(alternatives.starts.single().steps.none { it.kind == ZflStepKind.CONTINUATION })
+        assertEquals(emptyMap(), alternatives.semantics)
         val chained = explore(chainZfl, Semantics(rowChaining = RowChaining.CHAINED), chainZdl)
         assertEquals("AUTHORIZED", chained.starts.single().atRest.single().members["Payment"])
         assertTrue(chained.starts.single().steps.none { it.kind == ZflStepKind.CONTINUATION })
@@ -327,7 +331,7 @@ class ZflFlowExplorerTest {
             }
             """,
         )
-        val start = explore(zfl, zdl = chainZdl, enabled = setOf("E5")).starts.single()
+        val start = explore(zfl, steps, chainZdl, enabled = setOf("E5")).starts.single()
         // the timer fires while the payment is in flight (REQUESTED), voids it, and the continuation finds it VOIDED
         val interleaved = start.steps.filter { it.kind == ZflStepKind.TIMER }.filter { start.state(it.from)!!.continuations.isNotEmpty() }
         assertTrue(interleaved.isNotEmpty())
@@ -341,7 +345,7 @@ class ZflFlowExplorerTest {
 
     @Test
     fun theGraphJsonCarriesTheContinuationStateAndEdge() {
-        val start = explore(chainZfl, zdl = chainZdl).starts.single()
+        val start = explore(chainZfl, steps, chainZdl).starts.single()
         val graph = Json.parseToJsonElement(start.graphJson("RetryFlow")).jsonObject
         val edges = graph["edges"]!!.jsonArray.map { it.jsonObject }
         assertTrue(edges.any { it["kind"]!!.jsonPrimitive.content == "continuation" && it["command"]!!.jsonPrimitive.content == "reauthorizePayment" })
@@ -355,7 +359,7 @@ class ZflFlowExplorerTest {
             "@transition(from: REQUESTED, to: AUTHORIZED)",
             "@transition(from: REQUESTED, to: FAILED)",
         )
-        val start = explore(chainZfl, zdl = zdl).starts.single()
+        val start = explore(chainZfl, steps, zdl).starts.single()
         // FAILED → REQUESTED → FAILED: each row runs once, the chain does not go round again
         assertEquals("FAILED", start.atRest.single().members["Payment"])
         assertEquals(1, start.steps.count { it.kind == ZflStepKind.CONTINUATION })
@@ -440,7 +444,7 @@ class ZflFlowExplorerTest {
         assertEquals(JsonArray(emptyList()), start.getValue("findings"))
         val rest = start.getValue("atRest").jsonArray.first().jsonObject
         val step = rest.getValue("trace").jsonArray[2].jsonObject
-        assertEquals(setOf("state", "kind", "command", "trigger", "line", "emits", "diff", "flowNodes", "flowEdges"), step.keys)
+        assertEquals(setOf("state", "kind", "command", "trigger", "line", "emits", "diff", "chosen", "flowNodes", "flowEdges"), step.keys)
     }
 
     @Test
@@ -477,6 +481,8 @@ class ZflFlowExplorerTest {
         val graph = exploration.starts.single().graphJson("OrderFlow", exploration.semantics)
         assertEquals(PARITY_RESULT, digest(result), "result of ${result.length} chars")
         assertEquals(PARITY_GRAPH, digest(graph), "graph of ${graph.length} chars")
+        val race = explore(flow(happy + timer, timerEnd), Semantics(delivery = Delivery.AT_LEAST_ONCE, unlessRace = true))
+        assertEquals(PARITY_GRAPH_RACE, digest(race.starts.single().graphJson("OrderFlow", exploration.semantics)))
     }
 
     @Test
@@ -509,7 +515,8 @@ class ZflFlowExplorerTest {
     }
 
     private companion object {
-        const val PARITY_RESULT = "60f1d914"
-        const val PARITY_GRAPH = "b9d306c8"
+        const val PARITY_RESULT = "b154020d"
+        const val PARITY_GRAPH = "4c524d59"
+        const val PARITY_GRAPH_RACE = "bccc79e7"
     }
 }

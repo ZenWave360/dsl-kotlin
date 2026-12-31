@@ -1,0 +1,156 @@
+/** Basic indicators for the municipal manager. */
+config {
+    id "urn:io.zenwave360.examples.sportslot:analytics"
+    version "0.1.0"
+    title "SportSlot - Analytics"
+    moduleBasePackage "io.zenwave360.examples.sportslot.analytics"
+    persistence jpa
+    layout SimpleDomainProjectLayout
+
+    plugins {
+        /** Generates an OpenAPI 3.0 specification from this ZDL model. */
+        ZDLToOpenAPIPlugin {
+            idType integer
+            idTypeFormat int64
+            targetFile "src/main/resources/public/apis/analytics-openapi.yml"
+        }
+    }
+}
+
+apis {
+    zdl client BookingsZdl "./bookings-domain-model.zdl"
+}
+
+/** Booking record. Anonymous copy of a booking, to work out the indicators. */
+@aggregate
+entity BookingRecord {
+    bookingId String required unique
+    municipalityId String required
+    facilityId String required
+    unitId String required
+    startsAt LocalDateTime required
+    channel BookingChannel required
+    partySize Integer required
+    status BookingRecordStatus required
+    clubBooking Boolean required
+    /** Resident or not, as declared. */
+    residentDeclared Boolean
+    cancellationReason String maxlength(40)
+}
+
+rules (BookingRecord) {
+    anonymousByDesign "Booking record. Holds no data about the holder. Kept after the booking is anonymised."
+    noShowIsIncomplete "No-show. The figure is incomplete, because it depends on the staff marking it."
+}
+
+enum BookingChannel {
+    ONLINE(1)
+    ASSISTED(2)
+}
+
+enum BookingRecordStatus {
+    CONFIRMED(1)
+    CANCELLED(2)
+    COMPLETED(3)
+    NO_SHOW(4)
+}
+
+input RecordBookingInput {
+    bookingId String required
+    municipalityId String required
+    facilityId String required
+    unitId String required
+    startsAt LocalDateTime required
+    channel BookingChannel required
+    partySize Integer required
+    clubId String
+    residentDeclared Boolean
+}
+
+input RecordBookingModificationInput {
+    bookingId String required
+    unitId String required
+    startsAt LocalDateTime required
+    partySize Integer required
+}
+
+input RecordBookingCancellationInput {
+    bookingId String required
+    reason String required
+}
+
+input RecordBookingStatusInput {
+    bookingId String required
+}
+
+input IndicatorsInput {
+    municipalityId String required
+    /** Empty for the whole municipality. */
+    facilityId String
+    from LocalDate required
+    to LocalDate required
+}
+
+/** Indicators. Seen on screen, with no scheduled export. */
+output MunicipalityIndicators {
+    municipalityId String
+    from LocalDate
+    to LocalDate
+    bookings Integer
+    cancellations Integer
+    noShows Integer
+    onlineBookings Integer
+    assistedBookings Integer
+    residentBookings Integer
+    nonResidentBookings Integer
+    occupancy UnitOccupancy[] {
+        unitId String
+        startsAt LocalDateTime
+        occupiedSeats Integer
+        capacity Integer
+    }
+}
+
+@ui("/{municipalitySlug}/manage/indicators")
+@rest("/indicators")
+service AnalyticsService for (BookingRecord) {
+
+    @listener(zdl: BookingsZdl, event: BookingConfirmed)
+    recordBooking(RecordBookingInput) BookingRecord withEvents BookingRecorded
+
+    @listener(zdl: BookingsZdl, event: BookingModified)
+    recordBookingModification(RecordBookingModificationInput) BookingRecord withEvents BookingModificationRecorded
+
+    @listener(zdl: BookingsZdl, event: BookingCancelled)
+    recordBookingCancellation(RecordBookingCancellationInput) BookingRecord withEvents BookingCancellationRecorded
+
+    @listener(zdl: BookingsZdl, event: BookingCompleted)
+    recordBookingCompletion(RecordBookingStatusInput) BookingRecord withEvents BookingCompletionRecorded
+
+    @listener(zdl: BookingsZdl, event: BookingMarkedNoShow)
+    recordBookingNoShow(RecordBookingStatusInput) BookingRecord withEvents BookingNoShowRecorded
+
+    /** Municipal manager of this municipality only. */
+    @post("/searches")
+    getMunicipalityIndicators(IndicatorsInput) MunicipalityIndicators
+}
+
+event BookingRecorded {
+    bookingId String
+}
+
+event BookingModificationRecorded {
+    bookingId String
+}
+
+event BookingCancellationRecorded {
+    bookingId String
+}
+
+event BookingCompletionRecorded {
+    bookingId String
+}
+
+event BookingNoShowRecorded {
+    bookingId String
+}

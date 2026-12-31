@@ -51,8 +51,8 @@ class RulesPagesTest {
     fun theModulePageListsTheRulesAndEachMethodsRules() {
         val page = DslDocs().previewZdl(zdl)
 
-        assertTrue("\n## Rules\n" in page, page)
-        assertTrue("### minimumAmount\n\nAggregate: Order\n\nAt least 10 EUR\n\nApplied by: `OrderService.placeOrder`\n" in page, page)
+        assertTrue("\n**Rules**\n" in page && "\n## Rules\n" !in page, page)
+        assertTrue("<summary>minimumAmount</summary>\n\nAt least 10 EUR\n\nApplied by: `OrderService.placeOrder`\n" in page, page)
         assertTrue("| Rules |" in page, page)
         assertTrue("[minimumAmount](#minimumamount)" in page, page)
     }
@@ -154,7 +154,7 @@ class RulesPagesTest {
         """.trimIndent()
         val page = DslDocs().previewZdl(text)
 
-        assertTrue("### noOversell\n\n`@invariant` `@pre(late)`\n\nSeats are never oversold.\n\nAggregate: Order\n\nNo oversell\n" in page, page)
-        assertTrue("### plain\n\nAggregate: Order\n\nPlain\n" in page, page)
+        assertTrue("<summary>noOversell</summary>\n\n`@invariant` `@pre(late)`\n\nSeats are never oversold.\n\nNo oversell\n" in page, page)
+        assertTrue("<summary>plain</summary>\n\nPlain\n" in page, page)
     }
 }

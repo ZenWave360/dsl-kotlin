@@ -2,20 +2,30 @@ grammar Zfl;
 
 @parser::members {
     override fun match(ttype: Int): org.antlr.v4.kotlinruntime.Token {
-        try { // hack to not parse suffix javadoc after new lines (hidden tokens)
-            if(context is Suffix_javadocContext) {
-                val currentTokenIndex = currentToken!!.tokenIndex;
-                val prevToken = tokenStream.get(currentTokenIndex - 1); // getTokenStream().get(currentTokenIndex - 1);
-                if(prevToken?.text?.contains("\n") == true) {
-                    // println("RULE_suffix_javadoc")
-                    val t = currentToken!!;
-                    return t;
-                }
-            }
-        } catch (e: Exception) {
-            e.printStackTrace();
+        // hack to not parse a javadoc on its own line as a suffix javadoc: the line breaks are in hidden tokens
+        if(context is Suffix_javadocContext && !isSuffixJavadoc()) {
+            return currentToken!!;
         }
         return super.match(ttype);
+    }
+
+    // same code in _parser_members.java.txt
+    private fun isSuffixJavadoc(): Boolean {
+        val index = currentToken!!.tokenIndex;
+        if(index > 0 && tokenStream.get(index - 1).text?.contains("\n") == true) {
+            return false;
+        }
+        // LINE_COMMENT takes its line break: look in every hidden token up to the previous visible one
+        var i = index - 1;
+        while(i >= 0 && tokenStream.get(i).channel != org.antlr.v4.kotlinruntime.Token.DEFAULT_CHANNEL) {
+            if(tokenStream.get(i).text?.contains("\n") == true) {
+                // with no declaration after it, it stays with the previous one: not a syntax error
+                val next = tokenStream.LA(2);
+                return next == Tokens.RBRACE || next == Tokens.LBRACE || next == Tokens.COMMA || next == Tokens.JAVADOC;
+            }
+            i--;
+        }
+        return true;
     }
 } // end members
 
@@ -203,11 +213,31 @@ flow_timer_unless: flow_timer_keyword flow_timer_event (COMMA flow_timer_event)*
 // action blocks
 flow_do: javadoc? annotations DO flow_command_name LBRACE flow_do_body RBRACE;
 flow_do_body: flow_do_statement*;
-flow_do_statement: flow_do_service | flow_do_call | flow_do_on | flow_do_signal;
+flow_do_statement: flow_do_service | flow_do_call | flow_do_on | flow_do_signal | flow_do_noop;
 flow_do_service: SERVICE flow_service_path;
-flow_do_call: ASYNC? CALL flow_command_name;
-flow_do_on: annotations ON flow_event_list (CALL flow_command_name | flow_signal_body);
+// `returns` is contextual: an ID the listener checks, so it stays usable as a name
+flow_do_call: ASYNC? CALL (flow_command_name | flow_qualified_command) flow_call_returns?;
+// a command of a system's ZDL that the flow does not declare: `System.Service.command`
+flow_qualified_command: flow_qualified_system DOT flow_qualified_service DOT flow_qualified_name;
+flow_qualified_system: ID;
+flow_qualified_service: ID;
+flow_qualified_name: ID;
+flow_call_returns: flow_call_returns_keyword flow_view_aggregate;
+flow_call_returns_keyword: ID;
+// `on` takes events, a state condition `{ Member: STATE }` or `rules(name)`
+flow_do_on: annotations ON (flow_event_list | flow_condition | flow_on_rules) (CALL (flow_command_name | flow_qualified_command) | flow_signal_body | flow_noop);
 flow_do_signal: annotations flow_signal_body;
+flow_do_noop: annotations flow_noop;
+// `noop` and `not` are contextual words, as `view` and `timer`
+flow_noop: flow_noop_keyword (LPAREN flow_noop_reason RPAREN)?;
+flow_noop_keyword: ID;
+flow_noop_reason: DOUBLE_QUOTED_STRING | SINGLE_QUOTED_STRING;
+flow_condition: LBRACE flow_condition_member (COMMA flow_condition_member)* COMMA? RBRACE;
+// `not` and `any` are contextual words: IDs before the state, the listener checks which
+flow_condition_member: flow_view_aggregate COLON flow_condition_word* flow_end_state_value;
+flow_condition_word: ID;
+flow_on_rules: RULES LPAREN flow_on_rules_name RPAREN;
+flow_on_rules_name: ID | POLICY_ID | DOUBLE_QUOTED_STRING | SINGLE_QUOTED_STRING;
 flow_signal_body: ((EMITS RESPONSE?) | RESPONSE) flow_event_list;
 flow_event_list: flow_event_name (COMMA flow_event_name)*;
 flow_service_path: flow_service_segment ((DOT | SLASH) flow_service_segment)*;

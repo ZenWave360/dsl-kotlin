@@ -54,7 +54,8 @@ class ZflToFlowGraphTransformer {
                 )
 
                 command.steps.filterIsInstance<ZflCallStep>().forEach { call ->
-                    if (flow.commands.none { it.name == call.action } && call.async) {
+                    ensureQualifiedNodes(nodeMap, command, call)
+                    if (call.target == null && flow.commands.none { it.name == call.action } && call.async) {
                         nodeMap[commandId(call.action)] = FlowGraphNode(
                             id = commandId(call.action),
                             type = FlowGraphNodeType.ACTION,
@@ -71,7 +72,7 @@ class ZflToFlowGraphTransformer {
                             source = commandId(command.name),
                             target = commandId(call.action),
                             type = FlowGraphEdgeType.CALL,
-                            label = if (call.async) "async" else null,
+                            label = if (call.async) "async" else call.returns?.let { "returns $it" },
                             sourceRef = command.sourceRef
                         )
                     )
@@ -79,6 +80,7 @@ class ZflToFlowGraphTransformer {
                         connectOutcomeHandlers(edgeMap, command, call, flow.commands)
                     }
                 }
+                connectNoopExits(nodeMap, edgeMap, command)
                 ensureHandlerSignalNodes(nodeMap, edgeMap, command)
                 connectHandlerEmitsToOutcomes(nodeMap, edgeMap, command)
 
@@ -215,6 +217,40 @@ class ZflToFlowGraphTransformer {
                     target = eventId(eventName),
                     type = FlowGraphEdgeType.CAUSATION,
                     sourceRef = policy.sourceRef
+                )
+            )
+        }
+    }
+
+    /** One NOOP node per distinct `noop` exit of [command] (ZFL-X5), hanging from it; its edge carries the condition, or the answer of an `on`. */
+    private fun connectNoopExits(
+        nodeMap: MutableMap<String, FlowGraphNode>,
+        edgeMap: MutableMap<String, FlowGraphEdge>,
+        command: ZflCommand
+    ) {
+        command.noopExits().forEach { noop ->
+            val id = noop.id
+            val ref = noop.sourceRef ?: command.sourceRef
+            nodeMap[id] = FlowGraphNode(
+                id = id,
+                type = FlowGraphNodeType.NOOP,
+                label = listOfNotNull("noop", noop.reason).joinToString(": "),
+                system = command.system,
+                service = command.service,
+                sourceRef = ref,
+                reason = noop.reason
+            )
+            val condition = noop.condition
+            addEdge(
+                edgeMap,
+                FlowGraphEdge(
+                    id = edgeId(commandId(command.name), id),
+                    source = commandId(command.name),
+                    target = id,
+                    type = if (condition != null) FlowGraphEdgeType.CONDITIONAL else FlowGraphEdgeType.CAUSATION,
+                    label = condition,
+                    sourceRef = ref,
+                    condition = condition
                 )
             )
         }
@@ -361,6 +397,21 @@ class ZflToFlowGraphTransformer {
                     )
                 )
             }
+    }
+
+    /** The command of `call System.Service.command` (ZFL-X8), which the flow does not declare, named as in its ZDL. */
+    private fun ensureQualifiedNodes(nodeMap: MutableMap<String, FlowGraphNode>, command: ZflCommand, call: ZflCallStep) {
+        call.target?.let { target ->
+            nodeMap[commandId(call.action)] = FlowGraphNode(
+                id = commandId(call.action),
+                type = FlowGraphNodeType.ACTION,
+                label = target.command,
+                system = target.system,
+                service = target.service,
+                sourceRef = command.sourceRef
+            )
+        }
+        call.handlers.forEach { handler -> handler.chainedCall?.let { ensureQualifiedNodes(nodeMap, command, it) } }
     }
 
     private fun connectOutcomeHandlers(

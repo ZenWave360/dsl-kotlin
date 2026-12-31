@@ -48,7 +48,7 @@ class GenerateFlowViewFromZflJvmTest {
     fun testAllZflFixturesHaveUniqueSemanticEdgeIds() {
         val root = generateSequence(File(".").canonicalFile) { it.parentFile }
             .first { File(it, "settings.gradle.kts").exists() }
-        val fixtures = listOf("dsl-kotlin", "dsl-views", "dsl-docs").flatMap { module ->
+        val fixtures = listOf("dsl-kotlin", "dsl-views", "dsl-docs", "dsl-eventmodeling").flatMap { module ->
             File(root, "$module/src/commonTest/resources").walkTopDown()
                 .filter { it.extension == "zfl" }
                 .toList()

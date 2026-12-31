@@ -1,0 +1,24 @@
+systems {
+    @zdl("./orders.zdl")
+    Orders { service OrderService { commands: place } }
+    @zdl("./stock.zdl")
+    Inventory { service StockService { commands: reserve } }
+}
+flow Mini {
+    view MiniView by Order.orderId {
+        Order
+        Stock.orderId
+    }
+    start Place { orderId String }
+    when Place do place {
+        service Orders.OrderService
+        call Inventory.StockService.reserve
+        on Typo emits OrderPlaced
+        on Unavailable emits OrderRefused
+    }
+
+    end {
+        completed: OrderPlaced { Order: CREATED, Stock: RESERVED }
+        refused: OrderRefused { Order: none, Stock: none }
+    }
+}

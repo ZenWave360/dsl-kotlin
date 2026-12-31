@@ -15,13 +15,23 @@ import io.zenwave360.language.zdl.view.ZdlToMermaidClassDiagramTransformer.Compa
  */
 class ZdlEventToMermaidClassDiagramTransformer {
 
+    /** One named diagram per event, in declaration order. */
+    fun transformEach(model: ZdlModel): List<EventClassDiagram> = transformEach(ZdlDomain(model))
+
+    fun transformEach(domain: ZdlDomain): List<EventClassDiagram> =
+        domain.events.mapNotNull { event -> transform(domain, event.name)?.let { EventClassDiagram(event.name, it) } }
+
     /** Null when the ZDL declares no events. */
     fun transform(model: ZdlModel): String? = transform(ZdlDomain(model))
 
     fun transform(domain: ZdlDomain): String? =
         domain.events.map { it.name }.takeIf { it.isNotEmpty() }?.let { render(domain, it) }
 
-    private fun render(domain: ZdlDomain, events: List<String>): String {
+    /** The diagram of one event with its nested types and the enums they use. Null when the ZDL does not declare it. */
+    fun transform(domain: ZdlDomain, event: String): String? =
+        domain.events.firstOrNull { it.name == event }?.let { render(domain, listOf(it.name), enums = true) }
+
+    private fun render(domain: ZdlDomain, events: List<String>, enums: Boolean = false): String {
         val classes = StringBuilder()
         val styles = StringBuilder()
         val links = LinkedHashSet<String>()
@@ -33,8 +43,16 @@ class ZdlEventToMermaidClassDiagramTransformer {
             classes.append(classBlock(name, stereotype, fields.map { f -> memberText(f.typeText + " " + f.name) }))
             styles.append(MermaidLight.styleLine(id(name), stereotype))
             for (f in fields) {
-                if (f.type !in nested || f.type == name) continue
                 val cardinality = if (f.isArray) "\"*\" " else ""
+                if (enums && domain.kindOf(f.type) == ZdlTypeKind.ENUM) {
+                    if (drawn.add(f.type)) {
+                        classes.append(classBlock(f.type, "enumeration", domain.enumValues(f.type).map { memberText(it.name) }))
+                        styles.append(MermaidLight.styleLine(id(f.type), "enumeration"))
+                    }
+                    links += "${id(name)} --> $cardinality${id(f.type)} : ${memberText(f.name)}"
+                    continue
+                }
+                if (f.type !in nested || f.type == name) continue
                 links += "${id(name)} *-- $cardinality${id(f.type)} : ${memberText(f.name)}"
             }
         }
@@ -53,3 +71,5 @@ class ZdlEventToMermaidClassDiagramTransformer {
         }
     }
 }
+
+data class EventClassDiagram(val event: String, val mermaid: String)

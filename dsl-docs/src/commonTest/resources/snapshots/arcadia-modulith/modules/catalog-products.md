@@ -12,19 +12,16 @@ Back to the [architecture](../architecture.md).
 ## Contents
 
 - [Architecture](#architecture)
-- [Services](#services)
-  - [ProductCatalogService](#productcatalogservice)
 - [Aggregates](#aggregates)
   - [Product](#product)
-  - [Inputs](#inputs)
-  - [Outputs](#outputs)
+- [Services](#services)
+  - [ProductCatalogService](#productcatalogservice)
 - [Domain events](#domain-events)
-- [Commands](#commands)
 - [Glossary](#glossary)
   - [Aggregates](#aggregates-1)
   - [Enums](#enums)
-  - [Inputs](#inputs-1)
-  - [Outputs](#outputs-1)
+  - [Inputs](#inputs)
+  - [Outputs](#outputs)
   - [Domain events](#domain-events-1)
 
 ## Architecture
@@ -67,47 +64,12 @@ flowchart LR
 
 Box = module. Blue = command. Orange = event; a pipe outside the boxes is an external event (has a topic). Solid = emits. Dashed = consumed by. Thick = direct call.
 
-## Services
-
-Each service with its commands (blue), queries (pale yellow) and the events commands emit (orange), inside the aggregate it works on.
-
-### ProductCatalogService
-
-```mermaid
----
-config:
-  themeVariables:
-    titleColor: "#111111"
----
-flowchart LR
-  classDef command fill:#a7c7f2,stroke:#3b6fb6,color:#111
-  classDef query fill:#fefce8,stroke:#ca8a04,color:#111
-  classDef event fill:#ffb76b,stroke:#d9822b,color:#111
-  subgraph agg_ProductCatalogService["service ProductCatalogService for Product"]
-    direction LR
-    cmd_createProduct["createProduct"]
-    cmd_updateProduct["updateProduct"]
-    cmd_publishProduct["publishProduct"]
-    cmd_retireProduct["retireProduct"]
-    evt_ProductPublished["ProductPublished"]
-    evt_ProductRetired["ProductRetired"]
-  end
-  style agg_ProductCatalogService fill:#fbd3ee,stroke:#c2569b,color:#111
-  class cmd_createProduct command
-  class cmd_updateProduct command
-  class cmd_publishProduct command
-  class cmd_retireProduct command
-  class evt_ProductPublished event
-  class evt_ProductRetired event
-  cmd_publishProduct --> evt_ProductPublished
-  cmd_retireProduct --> evt_ProductRetired
-```
-
 ## Aggregates
 
 Each aggregate root with the entities and enums it owns, and how they relate.
 
-### Product
+<details id="product">
+<summary>Product</summary>
 
 ```mermaid
 ---
@@ -150,7 +112,7 @@ classDiagram
     style ProductStatus fill:#f2f2f2,stroke:#333333,color:#111111
 ```
 
-#### Lifecycle
+**Lifecycle**
 
 ```mermaid
 ---
@@ -174,9 +136,56 @@ stateDiagram-v2
 
 Field `status`, initial `DRAFT`.
 
-### Inputs
+</details>
 
-Inputs and the entities and enums they reach.
+## Services
+
+Each service with its commands (blue), queries (pale yellow) and the events commands emit (orange), inside the aggregate it works on.
+
+<details id="productcatalogservice">
+<summary>ProductCatalogService</summary>
+
+```mermaid
+---
+config:
+  themeVariables:
+    titleColor: "#111111"
+---
+flowchart LR
+  classDef command fill:#a7c7f2,stroke:#3b6fb6,color:#111
+  classDef query fill:#fefce8,stroke:#ca8a04,color:#111
+  classDef event fill:#ffb76b,stroke:#d9822b,color:#111
+  subgraph agg_ProductCatalogService["service ProductCatalogService for Product"]
+    direction LR
+    cmd_createProduct["createProduct"]
+    cmd_updateProduct["updateProduct"]
+    cmd_publishProduct["publishProduct"]
+    cmd_retireProduct["retireProduct"]
+    evt_ProductPublished["ProductPublished"]
+    evt_ProductRetired["ProductRetired"]
+  end
+  style agg_ProductCatalogService fill:#fbd3ee,stroke:#c2569b,color:#111
+  class cmd_createProduct command
+  class cmd_updateProduct command
+  class cmd_publishProduct command
+  class cmd_retireProduct command
+  class evt_ProductPublished event
+  class evt_ProductRetired event
+  cmd_publishProduct --> evt_ProductPublished
+  cmd_retireProduct --> evt_ProductRetired
+```
+
+**Commands**
+
+| Command | Input | Returns | Events | Triggered by | Description |
+| --- | --- | --- | --- | --- | --- |
+| createProduct | [CreateProductInput](#createproductinput) | [Product](#product-1) |  | `POST /products` |  |
+| updateProduct | id, [UpdateProductInput](#updateproductinput) | [Product](#product-1) |  | `PUT /products/{id}` |  |
+| publishProduct | id | [Product](#product-1) | [ProductPublished](#productpublished-1) | `POST /products/{id}/publish` |  |
+| retireProduct | id | [Product](#product-1) | [ProductRetired](#productretired-1) | `POST /products/{id}/retire` |  |
+
+<details id="createproduct">
+<summary>createProduct</summary>
 
 ```mermaid
 ---
@@ -189,39 +198,75 @@ config:
     transitionLabelColor: "#111111"
 ---
 classDiagram
-    class CreateProductInput {
+    direction LR
+    class input["CreateProductInput"]
+    class input {
         <<input>>
-        String sku
-        String name
-        String description
-        BigDecimal price
-        String currency
-        Integer editionSize
-        InventoryTrackingMode trackingMode
-        Instant launchAt
+        sku String
+        name String
+        description String
+        price BigDecimal
+        currency String
+        editionSize Integer
+        trackingMode InventoryTrackingMode
+        launchAt Instant
     }
-    class UpdateProductInput {
-        <<input>>
-        String name
-        String description
-        BigDecimal price
-        String currency
-        Instant launchAt
+    class service["ProductCatalogService"]
+    class service {
+        <<service>>
+        @post
+        @transition#40;to: DRAFT#41;
+        createProduct(CreateProductInput) Product
     }
-    class InventoryTrackingMode {
+    class output["Product"]
+    class output {
+        <<output>>
+        sku String
+        name String
+        description String
+        price BigDecimal
+        currency String
+        editionSize Integer
+        trackingMode InventoryTrackingMode
+        launchAt Instant
+        status ProductStatus
+    }
+    class type_2["InventoryTrackingMode"]
+    class type_2 {
         <<enumeration>>
         QUANTITY
         SERIALIZED
     }
-    CreateProductInput --> InventoryTrackingMode : trackingMode
-    style CreateProductInput fill:#ffffff,stroke:#333333,color:#111111
-    style UpdateProductInput fill:#ffffff,stroke:#333333,color:#111111
-    style InventoryTrackingMode fill:#f2f2f2,stroke:#333333,color:#111111
+    class type_3["InventoryTrackingMode"]
+    class type_3 {
+        <<enumeration>>
+        QUANTITY
+        SERIALIZED
+    }
+    class type_4["ProductStatus"]
+    class type_4 {
+        <<enumeration>>
+        DRAFT
+        PUBLISHED
+        RETIRED
+    }
+    input --> service
+    service --> output : returns
+    type_2 <-- input : trackingMode
+    output --> type_3 : trackingMode
+    output --> type_4 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style type_2 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_4 fill:#f2f2f2,stroke:#333333,color:#111111
 ```
 
-### Outputs
+</details>
 
-Outputs and the entities and enums they reach.
+<details id="updateproduct">
+<summary>updateProduct</summary>
 
 ```mermaid
 ---
@@ -234,18 +279,213 @@ config:
     transitionLabelColor: "#111111"
 ---
 classDiagram
-    class ProductPublishedResponse {
-        <<output>>
-        String productId
-        String sku
-        Instant publishedAt
+    direction LR
+    class input["UpdateProductInput"]
+    class input {
+        <<input>>
+        name String
+        description String
+        price BigDecimal
+        currency String
+        launchAt Instant
     }
-    style ProductPublishedResponse fill:#ffffff,stroke:#333333,color:#111111
+    class service["ProductCatalogService"]
+    class service {
+        <<service>>
+        @put#40;"/#123;id#125;"#41;
+        @transition#40;from: #91;DRAFT, PUBLISHED#93;, to: DRAFT#41;
+        updateProduct(id, UpdateProductInput) Product
+    }
+    class output["Product"]
+    class output {
+        <<output>>
+        sku String
+        name String
+        description String
+        price BigDecimal
+        currency String
+        editionSize Integer
+        trackingMode InventoryTrackingMode
+        launchAt Instant
+        status ProductStatus
+    }
+    class type_2["InventoryTrackingMode"]
+    class type_2 {
+        <<enumeration>>
+        QUANTITY
+        SERIALIZED
+    }
+    class type_3["ProductStatus"]
+    class type_3 {
+        <<enumeration>>
+        DRAFT
+        PUBLISHED
+        RETIRED
+    }
+    input --> service
+    service --> output : returns
+    output --> type_2 : trackingMode
+    output --> type_3 : status
+    style input fill:#dcfce7,stroke:#15803d,color:#111111
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style type_2 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
 ```
+
+</details>
+
+<details id="publishproduct">
+<summary>publishProduct</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class service["ProductCatalogService"]
+    class service {
+        <<service>>
+        @post#40;"/#123;id#125;/publish"#41;
+        @transition#40;from: DRAFT, to: PUBLISHED#41;
+        publishProduct(id) Product
+    }
+    class output["Product"]
+    class output {
+        <<output>>
+        sku String
+        name String
+        description String
+        price BigDecimal
+        currency String
+        editionSize Integer
+        trackingMode InventoryTrackingMode
+        launchAt Instant
+        status ProductStatus
+    }
+    class event_0["ProductPublished"]
+    class event_0 {
+        <<event>>
+        productId String
+        sku String
+        name String
+        price BigDecimal
+        currency String
+        editionSize Integer
+        trackingMode InventoryTrackingMode
+        launchAt Instant
+        publishedAt Instant
+    }
+    class type_2["InventoryTrackingMode"]
+    class type_2 {
+        <<enumeration>>
+        QUANTITY
+        SERIALIZED
+    }
+    class type_3["ProductStatus"]
+    class type_3 {
+        <<enumeration>>
+        DRAFT
+        PUBLISHED
+        RETIRED
+    }
+    service --> output : returns
+    service --> event_0 : publishes
+    output --> type_3 : status
+    output --> type_2 : trackingMode
+    event_0 --> type_2 : trackingMode
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_2 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="retireproduct">
+<summary>retireProduct</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
+    direction LR
+    class service["ProductCatalogService"]
+    class service {
+        <<service>>
+        @post#40;"/#123;id#125;/retire"#41;
+        @transition#40;from: #91;DRAFT, PUBLISHED#93;, to: RETIRED#41;
+        retireProduct(id) Product
+    }
+    class output["Product"]
+    class output {
+        <<output>>
+        sku String
+        name String
+        description String
+        price BigDecimal
+        currency String
+        editionSize Integer
+        trackingMode InventoryTrackingMode
+        launchAt Instant
+        status ProductStatus
+    }
+    class event_0["ProductRetired"]
+    class event_0 {
+        <<event>>
+        productId String
+        sku String
+        retiredAt Instant
+    }
+    class type_2["InventoryTrackingMode"]
+    class type_2 {
+        <<enumeration>>
+        QUANTITY
+        SERIALIZED
+    }
+    class type_3["ProductStatus"]
+    class type_3 {
+        <<enumeration>>
+        DRAFT
+        PUBLISHED
+        RETIRED
+    }
+    service --> output : returns
+    service --> event_0 : publishes
+    output --> type_2 : trackingMode
+    output --> type_3 : status
+    style service fill:#dbeafe,stroke:#1d4ed8,color:#111111
+    style output fill:#ffffff,stroke:#333333,color:#111111
+    style event_0 fill:#ffedd5,stroke:#c2410c,color:#111111
+    style type_2 fill:#f2f2f2,stroke:#333333,color:#111111
+    style type_3 fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+</details>
 
 ## Domain events
 
 The events this module declares, with their fields. Fields copied with `@copy` are included; field descriptions are in the glossary.
+
+<details id="productpublished">
+<summary>ProductPublished</summary>
 
 ```mermaid
 ---
@@ -270,26 +510,42 @@ classDiagram
         Instant launchAt
         Instant publishedAt
     }
+    class InventoryTrackingMode {
+        <<enumeration>>
+        QUANTITY
+        SERIALIZED
+    }
+    ProductPublished --> InventoryTrackingMode : trackingMode
+    style ProductPublished fill:#ffe0bf,stroke:#333333,color:#111111
+    style InventoryTrackingMode fill:#f2f2f2,stroke:#333333,color:#111111
+```
+
+</details>
+
+<details id="productretired">
+<summary>ProductRetired</summary>
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+classDiagram
     class ProductRetired {
         <<event>>
         String productId
         String sku
         Instant retiredAt
     }
-    style ProductPublished fill:#ffe0bf,stroke:#333333,color:#111111
     style ProductRetired fill:#ffe0bf,stroke:#333333,color:#111111
 ```
 
-## Commands
-
-The methods of the module's services, the events each one emits and what triggers it.
-
-| Command | Input | Returns | Events | Triggered by | Description |
-| --- | --- | --- | --- | --- | --- |
-| createProduct | [CreateProductInput](#createproductinput) | [Product](#product-1) |  | `POST /products` |  |
-| updateProduct | id, [UpdateProductInput](#updateproductinput) | [Product](#product-1) |  | `PUT /products/{id}` |  |
-| publishProduct | id | [Product](#product-1) | [ProductPublished](#productpublished) | `POST /products/{id}/publish` |  |
-| retireProduct | id | [Product](#product-1) | [ProductRetired](#productretired) | `POST /products/{id}/retire` |  |
+</details>
 
 ## Glossary
 
@@ -297,7 +553,8 @@ Every named type of this module, by kind.
 
 ### Aggregates
 
-#### Product
+<details id="product-1">
+<summary>Product</summary>
 
 Aggregate root
 
@@ -313,9 +570,12 @@ Aggregate root
 | launchAt | Instant |  |
 | status | [ProductStatus](#productstatus) |  |
 
+</details>
+
 ### Enums
 
-#### ProductStatus
+<details id="productstatus">
+<summary>ProductStatus</summary>
 
 | Value | Description |
 | --- | --- |
@@ -323,16 +583,22 @@ Aggregate root
 | PUBLISHED |  |
 | RETIRED |  |
 
-#### InventoryTrackingMode
+</details>
+
+<details id="inventorytrackingmode">
+<summary>InventoryTrackingMode</summary>
 
 | Value | Description |
 | --- | --- |
 | QUANTITY |  |
 | SERIALIZED |  |
 
+</details>
+
 ### Inputs
 
-#### CreateProductInput
+<details id="createproductinput">
+<summary>CreateProductInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -345,7 +611,10 @@ Aggregate root
 | trackingMode | [InventoryTrackingMode](#inventorytrackingmode) |  |
 | launchAt | Instant |  |
 
-#### UpdateProductInput
+</details>
+
+<details id="updateproductinput">
+<summary>UpdateProductInput</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -354,10 +623,13 @@ Aggregate root
 | price | BigDecimal |  |
 | currency | String |  |
 | launchAt | Instant |  |
+
+</details>
 
 ### Outputs
 
-#### ProductPublishedResponse
+<details id="productpublishedresponse">
+<summary>ProductPublishedResponse</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -365,9 +637,12 @@ Aggregate root
 | sku | String |  |
 | publishedAt | Instant |  |
 
+</details>
+
 ### Domain events
 
-#### ProductPublished
+<details id="productpublished-1">
+<summary>ProductPublished</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -381,11 +656,16 @@ Aggregate root
 | launchAt | Instant |  |
 | publishedAt | Instant |  |
 
-#### ProductRetired
+</details>
+
+<details id="productretired-1">
+<summary>ProductRetired</summary>
 
 | Field | Type | Description |
 | --- | --- | --- |
 | productId | String |  |
 | sku | String |  |
 | retiredAt | Instant |  |
+
+</details>
 

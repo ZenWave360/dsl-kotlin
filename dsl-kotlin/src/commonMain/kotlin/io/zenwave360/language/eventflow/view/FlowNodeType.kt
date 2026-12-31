@@ -11,5 +11,7 @@ enum class FlowNodeType {
     COMMAND,
     EVENT,
     READ_MODEL,
-    POLICY
+    POLICY,
+    /** A `noop` exit of a command, with its reason in [FlowNode.reason]. */
+    NOOP
 }

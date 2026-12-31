@@ -27,7 +27,9 @@ export enum FlowNodeType {
   COMMAND = "COMMAND",
   EVENT = "EVENT",
   READ_MODEL = "READ_MODEL",
-  POLICY = "POLICY"
+  POLICY = "POLICY",
+  /** A `noop` exit of a command (ZFL-X5); its reason is in `FlowNode.reason`. */
+  NOOP = "NOOP"
 }
 
 /** Semantic meaning of a relationship between two flow nodes. */
@@ -99,6 +101,8 @@ export interface FlowNode {
   policyKind: "actor" | "timer" | null;
   /** Timer text of a policy with `@timer`/`@time`. */
   timer: string | null;
+  /** The reason of a `noop("reason")`. Present for NOOP nodes that have one. */
+  reason?: string | null;
   /** Id of the lane band this node is drawn in. Null when the flow is not drawn in lanes. */
   lane: string | null;
   /** Null until layout is applied. */
@@ -117,6 +121,8 @@ export interface FlowEdge {
   /** Outcome-node synthesis belongs to renderers; this model stores edge metadata only. */
   outcome: string | null;
   sourceRef: SourceRef | null;
+  /** The state condition or rule under which a command takes a NOOP exit; the same text is the `label`. */
+  condition?: string | null;
 }
 
 /** Visual grouping of nodes that belong to the same system (swim lane). */

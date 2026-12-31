@@ -63,7 +63,7 @@ class ZflFlowExplorerReviewTest {
     }
 
     @Test
-    fun whenACalleeIsSilentTheCallersNextCallDoesNotRun() {
+    fun whenACalleeIsSilentTheCallersNextCallStillRuns() {
         val body = """
             when OrderPlaced do authorizePayment {
                 service Shop.PaymentService
@@ -86,11 +86,15 @@ class ZflFlowExplorerReviewTest {
             }
         """
         val start = explore(flow(body, "cancelled: OrderCancelled")).starts.single()
-        val cancel = start.steps.single { it.command == "cancelOrder" }
-        assertEquals(emptyList(), cancel.emits)
-        assertEquals("none", start.atRest.single().members["Notification"])
+        // spec:dsl-kotlin/flow-explorer#fx-r15: capturePayment does nothing on a declined payment; the caller goes on
+        val cancels = start.steps.filter { it.command == "cancelOrder" }
+        assertEquals(setOf(setOf("CustomerNotified", "OrderCancelled")), cancels.map { it.emits.toSet() }.toSet())
+        assertEquals(setOf("[SENT]", "[FAILED]"), start.atRest.map { it.members["Notification"] }.toSet())
         // what the silent chain would have emitted is not looked at by E7 either
-        assertEquals(emptyList(), explore(flow(body, "cancelled: OrderCancelled"), enabled = only("E7")).starts.single().findings)
+        assertEquals(
+            listOf("CustomerNotified is emitted and nothing consumes it"),
+            explore(flow(body, "cancelled: OrderCancelled"), enabled = only("E7")).starts.single().findings.map { it.message },
+        )
     }
 
     @Test
@@ -239,9 +243,9 @@ class ZflFlowExplorerReviewTest {
         """
         val chained = explore(zfl, Semantics(rowChaining = RowChaining.CHAINED), zdl, enabled = only("E6")).findings
         assertTrue(chained.none { it.subject!!.startsWith("row:") }, "${chained.map { it.subject }}")
-        val steps = explore(zfl, Semantics(), zdl, enabled = only("E6")).findings
+        val steps = explore(zfl, Semantics(rowChaining = RowChaining.STEPS), zdl, enabled = only("E6")).findings
         assertTrue(steps.none { it.subject!!.startsWith("row:") }, "${steps.map { it.subject }}")
-        val alternatives = explore(zfl, Semantics(rowChaining = RowChaining.ALTERNATIVES), zdl, enabled = only("E6")).findings
+        val alternatives = explore(zfl, Semantics(), zdl, enabled = only("E6")).findings
         assertTrue(alternatives.any { it.subject!!.startsWith("row:") })
     }
 

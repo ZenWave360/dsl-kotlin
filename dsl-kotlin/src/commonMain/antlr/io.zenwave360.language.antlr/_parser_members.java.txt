@@ -1,17 +1,26 @@
 @parser::members {
     public Token match(int ttype) throws RecognitionException {
-        try { // hack to not parse suffix javadoc after new lines (hidden tokens)
-            if(getRuleContext() instanceof Suffix_javadocContext) {
-                // System.out.println("RULE_suffix_javadoc");
-                int currentTokenIndex = getCurrentToken().getTokenIndex();
-                var prevToken = getTokenStream().get(currentTokenIndex - 1);
-                if(prevToken.getText().contains("\n")) {
-                    return null;
-                }
-            }
-        } catch (Exception e) {
-            e.printStackTrace();
+        // hack to not parse a javadoc on its own line as a suffix javadoc: the line breaks are in hidden tokens
+        if(getRuleContext() instanceof Suffix_javadocContext && !isSuffixJavadoc()) {
+            return null;
         }
         return super.match(ttype);
+    }
+
+    // same code in Zdl.g4 and Zfl.g4
+    private boolean isSuffixJavadoc() {
+        int index = getCurrentToken().getTokenIndex();
+        if(index > 0 && getTokenStream().get(index - 1).getText().contains("\n")) {
+            return false;
+        }
+        // LINE_COMMENT takes its line break: look in every hidden token up to the previous visible one
+        for(int i = index - 1; i >= 0 && getTokenStream().get(i).getChannel() != Token.DEFAULT_CHANNEL; i--) {
+            if(getTokenStream().get(i).getText().contains("\n")) {
+                // with no declaration after it, it stays with the previous one: not a syntax error
+                int next = getTokenStream().LA(2);
+                return next == RBRACE || next == LBRACE || next == COMMA || next == JAVADOC;
+            }
+        }
+        return true;
     }
 }

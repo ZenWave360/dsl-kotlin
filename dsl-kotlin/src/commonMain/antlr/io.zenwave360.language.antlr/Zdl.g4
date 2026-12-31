@@ -4,20 +4,30 @@ grammar Zdl;
 
 @parser::members {
     override fun match(ttype: Int): org.antlr.v4.kotlinruntime.Token {
-        try { // hack to not parse suffix javadoc after new lines (hidden tokens)
-            if(context is Suffix_javadocContext) {
-                val currentTokenIndex = currentToken!!.tokenIndex;
-                val prevToken = tokenStream.get(currentTokenIndex - 1); // getTokenStream().get(currentTokenIndex - 1);
-                if(prevToken?.text?.contains("\n") == true) {
-                    // println("RULE_suffix_javadoc")
-                    val t = currentToken!!;
-                    return t;
-                }
-            }
-        } catch (e: Exception) {
-            e.printStackTrace();
+        // hack to not parse a javadoc on its own line as a suffix javadoc: the line breaks are in hidden tokens
+        if(context is Suffix_javadocContext && !isSuffixJavadoc()) {
+            return currentToken!!;
         }
         return super.match(ttype);
+    }
+
+    // same code in _parser_members.java.txt
+    private fun isSuffixJavadoc(): Boolean {
+        val index = currentToken!!.tokenIndex;
+        if(index > 0 && tokenStream.get(index - 1).text?.contains("\n") == true) {
+            return false;
+        }
+        // LINE_COMMENT takes its line break: look in every hidden token up to the previous visible one
+        var i = index - 1;
+        while(i >= 0 && tokenStream.get(i).channel != org.antlr.v4.kotlinruntime.Token.DEFAULT_CHANNEL) {
+            if(tokenStream.get(i).text?.contains("\n") == true) {
+                // with no declaration after it, it stays with the previous one: not a syntax error
+                val next = tokenStream.LA(2);
+                return next == Tokens.RBRACE || next == Tokens.LBRACE || next == Tokens.COMMA || next == Tokens.JAVADOC;
+            }
+            i--;
+        }
+        return true;
     }
 } // end members
 

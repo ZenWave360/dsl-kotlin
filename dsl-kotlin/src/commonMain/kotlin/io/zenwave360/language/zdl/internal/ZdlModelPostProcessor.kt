@@ -78,6 +78,8 @@ class ZdlModelPostProcessor {
                 error["output"] = outputs.containsKey(error["name"])
             }
 
+            ZdlCopies.resolve(model)
+
             return model
         }
     }

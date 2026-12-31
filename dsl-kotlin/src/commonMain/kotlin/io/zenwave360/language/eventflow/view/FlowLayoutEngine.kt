@@ -133,7 +133,8 @@ class FlowLayoutEngine {
                 FlowNodeType.EVENT,
                 FlowNodeType.READ_MODEL,
                 FlowNodeType.POLICY,
-                FlowNodeType.COMMAND
+                FlowNodeType.COMMAND,
+                FlowNodeType.NOOP
             )
 
             processingOrder.forEach { type ->
@@ -242,6 +243,7 @@ class FlowLayoutEngine {
             FlowNodeType.EVENT -> Dimensions(width = 160.0, height = 48.0)
             FlowNodeType.READ_MODEL -> Dimensions(width = 48.0, height = 48.0)
             FlowNodeType.POLICY -> Dimensions(width = 220.0, height = 64.0)
+            FlowNodeType.NOOP -> Dimensions(width = 160.0, height = 48.0)
         }
     }
 

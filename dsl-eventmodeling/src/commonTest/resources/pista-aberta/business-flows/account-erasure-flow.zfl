@@ -1,0 +1,90 @@
+config {
+    version "0.0.0"
+}
+
+systems {
+
+    @zdl("../models/accounts-domain-model.zdl")
+    Accounts {
+        service AccountService for (Citizen, Consent) {
+            commands: requestAccountErasure, eraseAccount
+        }
+    }
+
+    @zdl("../models/bookings-domain-model.zdl")
+    Bookings {
+        service BookingRetentionService for (Booking, SlotOccupancy) {
+            commands: releaseAccountBookings, anonymizeExpiredBookings, eraseExpiredGuestContacts
+        }
+    }
+}
+
+/**
+ * Account closure and data retention.
+ *
+ * When a citizen closes the account, their future bookings are cancelled and the past ones anonymised. The system
+ * also anonymises everybody's bookings after a period. The indicators are kept, because they count anonymous
+ * bookings.
+ */
+flow AccountErasureFlow {
+
+    /** The citizen asks to close their account. */
+    @actor(Citizen)
+    start RequestAccountClosure {
+        citizenId String
+    }
+
+    /**
+     * Records the request and confirms it on screen, because afterwards there will be no email address to write
+     * to. Removes the citizen's roles and club memberships.
+     */
+    when RequestAccountClosure do requestAccountErasure {
+        service Accounts.AccountService
+        emits response AccountErasureRequested
+    }
+
+    /**
+     * Cancels the citizen's future bookings, including those made in the name of a club, frees their seats and
+     * anonymises the past ones. Sends no notices.
+     */
+    when AccountErasureRequested do releaseAccountBookings {
+        service Bookings.BookingRetentionService
+        emits AccountBookingsReleased
+    }
+
+    /** Erases the personal data of the account, once nothing needs it any more. */
+    when AccountBookingsReleased do eraseAccount {
+        service Accounts.AccountService
+        emits AccountErased
+    }
+
+    /** Retention. The period is configurable per municipality, 2 years by default. */
+    @actor(Scheduler)
+    @time("daily, for bookings older than the Municipality retention period")
+    start BookingRetentionExpired {
+        municipalityId String
+    }
+
+    when BookingRetentionExpired do anonymizeExpiredBookings {
+        service Bookings.BookingRetentionService
+        emits ExpiredBookingsAnonymized
+    }
+
+    /** Guest without an account. Name and phone are erased after a period configurable per municipality. */
+    @actor(Scheduler)
+    @time("daily, for guest contacts past their retention period")
+    start GuestContactRetentionExpired {
+        municipalityId String
+    }
+
+    when GuestContactRetentionExpired do eraseExpiredGuestContacts {
+        service Bookings.BookingRetentionService
+        emits ExpiredGuestContactsErased
+    }
+
+    end {
+        accountErased: AccountErased
+        bookingsAnonymized: ExpiredBookingsAnonymized
+        guestContactsErased: ExpiredGuestContactsErased
+    }
+}

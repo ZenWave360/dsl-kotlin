@@ -1,0 +1,381 @@
+/** Sports facilities, bookable units, slot templates, usage rules and tariffs. What the manager writes is in a single language. */
+config {
+    id "urn:io.zenwave360.examples.sportslot:facilities"
+    version "0.1.0"
+    title "SportSlot - Facilities"
+    moduleBasePackage "io.zenwave360.examples.sportslot.facilities"
+    persistence jpa
+    layout LayeredProjectLayout
+
+    plugins {
+        /** Generates an OpenAPI 3.0 specification from this ZDL model. */
+        ZDLToOpenAPIPlugin {
+            idType integer
+            idTypeFormat int64
+            targetFile "src/main/resources/public/apis/facilities-openapi.yml"
+        }
+    }
+}
+
+apis {
+    zdl client BookingsZdl "./bookings-domain-model.zdl"
+    zdl client MunicipalitiesZdl "./municipalities-domain-model.zdl"
+}
+
+/** Sports facility. Physical site of a municipality. It is not booked directly. */
+@aggregate
+entity Facility {
+    municipalityId String required
+    name String required maxlength(120)
+    description String maxlength(1000)
+    address String required maxlength(255)
+    active Boolean required
+}
+
+/** Bookable unit. What is booked inside a facility. */
+@aggregate
+entity BookableUnit {
+    municipalityId String required
+    name String required maxlength(120)
+    description String maxlength(1000)
+    /** Capacity. Seats of the unit in each slot. Exclusive use is a capacity of 1. */
+    capacity Integer = 1 required min(1)
+    active Boolean required
+    /** Tariff. Price for information only. The platform takes no payments. */
+    tariff Tariff {
+        standardAmount BigDecimal
+        /** Resident tariff. Checked by the staff, not by the platform. */
+        residentAmount BigDecimal
+        currency String = "EUR" maxlength(3)
+        notes String maxlength(255)
+    }
+    /** Booking policy that overrides the municipality's. An empty value is inherited. */
+    bookingPolicyOverride BookingPolicyOverride {
+        maxAdvanceDays Integer
+        maxActiveBookingsPerCitizen Integer
+        maxActiveBookingsPerClub Integer
+        cancellationDeadlineHours Integer
+        maxPartySize Integer
+    }
+}
+
+relationship ManyToOne {
+    BookableUnit{facility required} to Facility
+}
+
+/**
+ * Slot template. Slots per day of the week, with validity dates. Belongs to a facility or, when it names a unit,
+ * only to that unit.
+ */
+@aggregate
+@lifecycle(field: status, initial: DRAFT)
+entity SlotTemplate {
+    municipalityId String required
+    facilityId String required
+    /** Empty for the general template of the facility. */
+    unitId String
+    name String required maxlength(120)
+    status SlotTemplateStatus required
+    validFrom LocalDate required
+    /** Empty when it has no end date. */
+    validTo LocalDate
+    /** Length of each slot, in minutes. */
+    slotDurationMinutes Integer required min(5)
+    @json dailySchedules DailySchedule[] required minlength(1) {
+        dayOfWeek Weekday required
+        /** Time of the first slot, as HH:mm. */
+        opensAt String required pattern(/^([01][0-9]|2[0-3]):[0-5][0-9]$/)
+        /** Time the last slot ends, as HH:mm. */
+        closesAt String required pattern(/^([01][0-9]|2[0-3]):[0-5][0-9]$/)
+    }
+}
+
+rules (SlotTemplate) {
+    templateInForceIsNotEditable "Slot template. A template in force is not edited: another one is activated with a start date."
+    unitTemplateOverridesFacility "Slot template. The unit inherits the one of its facility, unless it has its own."
+}
+
+enum SlotTemplateStatus {
+    DRAFT(1)
+    ACTIVE(2)
+    RETIRED(3)
+}
+
+enum Weekday {
+    MONDAY(1)
+    TUESDAY(2)
+    WEDNESDAY(3)
+    THURSDAY(4)
+    FRIDAY(5)
+    SATURDAY(6)
+    SUNDAY(7)
+}
+
+/**
+ * Usage rules. Text written by the manager for a facility or a unit. The system does not enforce them. Each
+ * publication is a new version, to keep the one that was accepted.
+ */
+@aggregate
+entity UsageRules {
+    municipalityId String required
+    facilityId String required
+    /** Empty for the rules of the facility. */
+    unitId String
+    /** Revision: number of the publication. The one the citizen accepts when booking. */
+    revision Integer required min(1)
+    text String required maxlength(10000)
+    publishedAt Instant required
+}
+
+input GetBookingTermsInput {
+    unitId String required
+    startsAt LocalDateTime required
+}
+
+/** What is needed to decide on a booking for a slot that exists. */
+output BookingTermsResult {
+    municipalityId String
+    facilityId String
+    unitId String
+    startsAt LocalDateTime
+    endsAt LocalDateTime
+    capacity Integer
+    /** Effective booking policy: the municipality's, or the one the unit overrides. */
+    bookingPolicy EffectiveBookingPolicy {
+        maxAdvanceDays Integer
+        maxActiveBookingsPerCitizen Integer
+        maxActiveBookingsPerClub Integer
+        cancellationDeadlineHours Integer
+        maxPartySize Integer
+    }
+    usageRulesVersion Integer
+}
+
+output SlotNotBookable {
+    unitId String
+    startsAt LocalDateTime
+    reason SlotNotBookableReason
+}
+
+enum SlotNotBookableReason {
+    UNIT_NOT_FOUND(1)
+    UNIT_INACTIVE(2)
+    NO_SUCH_SLOT(3)
+    SLOT_ALREADY_STARTED(4)
+}
+
+input ListBookableUnitsInput {
+    municipalityId String required
+    /** Empty for the whole municipality. */
+    facilityId String
+}
+
+output BookableUnitsResult {
+    units BookableUnitSummary[] {
+        unitId String
+        facilityId String
+        name String
+    }
+}
+
+input ListOfferedFacilitiesInput {
+    municipalityId String required
+}
+
+/** Facility as a citizen sees it, with the units that can be booked. */
+output OfferedFacility {
+    facilityId String
+    name String
+    description String
+    address String
+    units OfferedUnit[] {
+        unitId String
+        name String
+        description String
+        capacity Integer
+        /** Tariffs, for information only. */
+        standardAmount BigDecimal
+        residentAmount BigDecimal
+        currency String
+        tariffNotes String
+    }
+}
+
+input ListUnitSlotsInput {
+    unitId String required
+    from LocalDate required
+    to LocalDate required
+}
+
+/** One slot of a unit, from the template in force. */
+output UnitSlot {
+    unitId String
+    startsAt LocalDateTime
+    endsAt LocalDateTime
+    capacity Integer
+}
+
+input FacilityInput {
+    municipalityId String required
+    name String required maxlength(120)
+    description String maxlength(1000)
+    address String required maxlength(255)
+}
+
+input BookableUnitInput {
+    facilityId String required
+    name String required maxlength(120)
+    description String maxlength(1000)
+    capacity Integer required min(1)
+    tariff TariffInput {
+        standardAmount BigDecimal
+        residentAmount BigDecimal
+        currency String maxlength(3)
+        notes String maxlength(255)
+    }
+    bookingPolicyOverride BookingPolicyOverrideInput {
+        maxAdvanceDays Integer
+        maxActiveBookingsPerCitizen Integer
+        maxActiveBookingsPerClub Integer
+        cancellationDeadlineHours Integer
+        maxPartySize Integer
+    }
+}
+
+input SlotTemplateInput {
+    facilityId String required
+    unitId String
+    name String required maxlength(120)
+    validFrom LocalDate required
+    validTo LocalDate
+    slotDurationMinutes Integer required min(5)
+    dailySchedules DailyScheduleInput[] required minlength(1) {
+        dayOfWeek Weekday required
+        @widget("time") opensAt String required
+        @widget("time") closesAt String required
+    }
+}
+
+/** Creates another draft template from an existing one, for another season. */
+input CloneSlotTemplateInput {
+    name String required maxlength(120)
+    validFrom LocalDate required
+    validTo LocalDate
+}
+
+input ChangeSlotTemplateInput {
+    templateId String required
+    validFrom LocalDate required
+}
+
+output SlotTemplateImpactPreview {
+    templateId String
+    validFrom LocalDate
+    /** Confirmed bookings that fall outside the new slots. */
+    affectedBookings AffectedBooking[] {
+        bookingId String
+        unitId String
+        startsAt LocalDateTime
+    }
+}
+
+input UsageRulesInput {
+    facilityId String required
+    unitId String
+    text String required maxlength(10000)
+}
+
+@ui("/{municipalitySlug}/manage/facilities")
+@rest("/facilities")
+service FacilityCatalogService for (Facility, BookableUnit) {
+
+    @post
+    createFacility(FacilityInput) Facility
+
+    @put("/{id}")
+    updateFacility(id, FacilityInput) Facility?
+
+    @get("/{id}")
+    getFacility(id) Facility?
+
+    @get
+    listFacilities() Facility[]
+
+    @post("/units")
+    createBookableUnit(BookableUnitInput) BookableUnit
+
+    @put("/units/{id}")
+    updateBookableUnit(id, BookableUnitInput) BookableUnit?
+
+    @get("/units/{id}")
+    getBookableUnit(id) BookableUnit?
+
+    /** Called from bookings when booking or modifying. A slot that has already started is not bookable. */
+    @calls(zdl: MunicipalitiesZdl, command: MunicipalityService.getMunicipality)
+    getBookingTerms(GetBookingTermsInput) BookingTermsResult | SlotNotBookable
+
+    /** Called from bookings to work out the scope of a block. */
+    listBookableUnits(ListBookableUnitsInput) BookableUnitsResult
+}
+
+/** What the municipality offers. Public and read-only. The screen of free slots uses it. */
+@rest("/facility-offers")
+service FacilityOfferService for (Facility, BookableUnit, SlotTemplate) {
+
+    /** Active facilities and units of a municipality. */
+    @post("/searches")
+    listOfferedFacilities(ListOfferedFacilitiesInput) OfferedFacility[]
+
+    /** Called from bookings to show the free slots. */
+    listUnitSlots(ListUnitSlotsInput) UnitSlot[]
+}
+
+@ui("/{municipalitySlug}/manage/slot-templates")
+@rest("/slot-templates")
+service SlotTemplateService for (SlotTemplate) {
+
+    @post
+    @transition(to: DRAFT)
+    createSlotTemplate(SlotTemplateInput) SlotTemplate
+
+    @post("/{id}/clones")
+    @transition(to: DRAFT)
+    cloneSlotTemplate(id, CloneSlotTemplateInput) SlotTemplate
+
+    @rules(templateInForceIsNotEditable)
+    @put("/{id}")
+    @transition(from: DRAFT, to: DRAFT)
+    updateSlotTemplate(id, SlotTemplateInput) SlotTemplate?
+
+    @get("/{id}")
+    getSlotTemplate(id) SlotTemplate?
+
+    /** Shows the affected bookings to the manager. Changes nothing. */
+    @post("/change-previews")
+    @calls(zdl: BookingsZdl, command: BookingService.findBookingsOutsideSlots)
+    previewSlotTemplateChange(ChangeSlotTemplateInput) SlotTemplateImpactPreview
+
+    @post("/activations")
+    @transition(from: DRAFT, to: ACTIVE)
+    activateSlotTemplate(ChangeSlotTemplateInput) SlotTemplate withEvents SlotTemplateActivated
+}
+
+@ui("/{municipalitySlug}/manage/usage-rules")
+@rest("/usage-rules")
+service UsageRulesService for (UsageRules) {
+
+    @post
+    publishUsageRules(UsageRulesInput) UsageRules
+
+    @get("/{id}")
+    getUsageRules(id) UsageRules?
+}
+
+event SlotTemplateActivated {
+    templateId String
+    municipalityId String
+    facilityId String
+    /** Empty for the general template of the facility. */
+    unitId String
+    validFrom LocalDate
+}

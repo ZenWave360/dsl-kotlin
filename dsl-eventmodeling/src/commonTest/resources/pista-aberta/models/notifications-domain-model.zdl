@@ -1,0 +1,118 @@
+/** Email notices. */
+config {
+    id "urn:io.zenwave360.examples.sportslot:notifications"
+    version "0.1.0"
+    title "SportSlot - Notifications"
+    moduleBasePackage "io.zenwave360.examples.sportslot.notifications"
+    persistence jpa
+    layout HexagonalProjectLayout
+}
+
+apis {
+    zdl client BookingsZdl "./bookings-domain-model.zdl"
+    zdl client AccountsZdl "./accounts-domain-model.zdl"
+}
+
+/**
+ * Notice. Email to a citizen about a booking. It is the record that a notice was due and how it ended. It is
+ * stored once, already with its result: until then, what is pending is the event. It does not store the email
+ * address: it is read from accounts when sending, so that no personal data is kept after an account is closed.
+ */
+@aggregate
+entity Notification {
+    municipalityId String required
+    bookingId String required
+    citizenId String
+    type NotificationType required
+    status NotificationStatus required
+    createdAt Instant required
+    sentAt Instant
+    failedAt Instant
+    failureReason String maxlength(255)
+}
+
+rules (Notification) {
+    noAccountNoEmail "Notice. A guest without an account gets no email."
+    emailFailureKeepsBooking "Notice. If the email fails, the booking does not change."
+}
+
+enum NotificationType {
+    BOOKING_CONFIRMATION(1)
+    BOOKING_MODIFICATION(2)
+    BOOKING_CANCELLATION(3)
+    BOOKING_REMINDER(4)
+}
+
+enum NotificationStatus {
+    SENT(1)
+    SKIPPED(2)
+    FAILED(3)
+}
+
+/** The reminder only brings the booking: the rest is read from it. */
+input SendNotificationInput {
+    bookingId String required
+    /** Not in the event: it follows from which event arrives. */
+    type NotificationType
+    municipalityId String
+    facilityId String
+    unitId String
+    startsAt LocalDateTime
+    endsAt LocalDateTime
+    /** Empty if the holder has no account. */
+    citizenId String
+    /** Reason and note, only for a cancellation. */
+    reason String
+    note String
+}
+
+input ListBookingNotificationsInput {
+    bookingId String required
+}
+
+service NotificationService for (Notification) {
+
+    /**
+     * One text per type. The confirmation and the modification have an iCalendar attached. The reminder is only
+     * sent if the booking is still confirmed.
+     */
+    @listener(zdl: BookingsZdl, event: BookingConfirmed)
+    @listener(zdl: BookingsZdl, event: BookingModified)
+    @listener(zdl: BookingsZdl, event: BookingCancelled)
+    @timer(api: SchedulerApi, channel: "booking-reminder-due-event-v1")
+    @calls(zdl: BookingsZdl, command: BookingService.getBooking)
+    @calls(zdl: AccountsZdl, command: AccountService.getNotificationContact)
+    @rules(noAccountNoEmail)
+    @rules(emailFailureKeepsBooking)
+    sendNotification(SendNotificationInput) withEvents [NotificationSent | NotificationSkipped | NotificationFailed]
+
+    /**
+     * Notices of one booking, for the staff. The desk detail asks for them after getDeskBooking, which is what
+     * checks that the person is staff of the facility.
+     */
+    listBookingNotifications(ListBookingNotificationsInput) Notification[]
+}
+
+/** Notice sent. The type says why. */
+event NotificationSent {
+    notificationId String
+    bookingId String
+    type NotificationType
+    sentAt Instant
+}
+
+/** Notice not sent: the holder has no account. */
+event NotificationSkipped {
+    notificationId String
+    bookingId String
+    type NotificationType
+}
+
+/** The email failed. The booking does not change. */
+event NotificationFailed {
+    notificationId String
+    bookingId String
+    type NotificationType
+    reason String
+    failedAt Instant
+}

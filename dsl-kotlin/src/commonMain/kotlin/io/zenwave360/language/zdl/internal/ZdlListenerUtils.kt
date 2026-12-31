@@ -5,6 +5,8 @@ import io.zenwave360.language.utils.Inflector
 import io.zenwave360.language.utils.buildMap
 import io.zenwave360.language.utils.with
 import org.antlr.v4.kotlinruntime.ParserRuleContext
+import org.antlr.v4.kotlinruntime.Token
+import org.antlr.v4.kotlinruntime.tree.TerminalNode
 
 internal object ZdlListenerUtils {
 
@@ -128,6 +130,11 @@ internal object ZdlListenerUtils {
             ?.replace(Regex("^\\s*\\* "), "")
             ?.trim()
     }
+
+    /** The first token of an element after its doc comment and annotations. */
+    fun declarationToken(ctx: ParserRuleContext): Token? =
+        ctx.children?.firstOrNull { it !is ZdlParser.JavadocContext && it !is ZdlParser.AnnotationsContext }
+            ?.let { (it as? TerminalNode)?.symbol ?: (it as? ParserRuleContext)?.start }
 
     fun getLocations(ctx: ParserRuleContext?): IntArray? {
         if (ctx == null) return null

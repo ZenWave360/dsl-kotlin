@@ -141,6 +141,7 @@ actual class ElkFlowLayoutEngine actual constructor() {
         FlowNodeType.EVENT   -> Dimensions(width = 180.0, height = 124.0)
         FlowNodeType.READ_MODEL -> Dimensions(width = READ_MODEL_NODE_SIZE, height = READ_MODEL_NODE_SIZE)
         FlowNodeType.POLICY  -> Dimensions(width = 180.0, height = 124.0)
+        FlowNodeType.NOOP    -> Dimensions(width = 180.0, height = 124.0)
     }
 
     private fun rankSpacingFor(viewModel: FlowViewModel): Double =

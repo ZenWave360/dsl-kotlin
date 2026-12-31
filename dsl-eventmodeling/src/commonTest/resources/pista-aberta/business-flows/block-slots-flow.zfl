@@ -1,0 +1,201 @@
+config {
+    version "0.0.0"
+}
+
+systems {
+
+    @zdl("../models/bookings-domain-model.zdl")
+    Bookings {
+        service SlotBlockService for (SlotBlock, SlotOccupancy) {
+            commands: previewSlotBlock, createSlotBlocks
+        }
+        service BookingService for (Booking, SlotOccupancy, PendingGuestCall) {
+            commands: findBookingsOutsideSlots, cancelBlockedBookings, recordPendingGuestCall
+        }
+        service PendingGuestCallService for (PendingGuestCall) {
+            commands: recordGuestCall
+        }
+    }
+
+    @zdl("../models/facilities-domain-model.zdl")
+    Facilities {
+        service FacilityCatalogService for (Facility, BookableUnit) {
+            commands: listBookableUnits
+        }
+        service SlotTemplateService for (SlotTemplate) {
+            commands: previewSlotTemplateChange, activateSlotTemplate
+        }
+    }
+
+    @zdl("../models/accounts-domain-model.zdl")
+    Accounts {
+        service AccountService for (Citizen, Consent) {
+            commands: getNotificationContact
+        }
+        service ActorService for (Citizen, RoleAssignment) {
+            commands: checkFacilityStaff
+        }
+    }
+
+    @zdl("../models/notifications-domain-model.zdl")
+    Notifications {
+        service NotificationService for (Notification) {
+            commands: sendNotification
+        }
+    }
+
+    @zdl("../models/analytics-domain-model.zdl")
+    Analytics {
+        service AnalyticsService for (BookingRecord) {
+            commands: recordBookingCancellation
+        }
+    }
+}
+
+/**
+ * Block slots.
+ *
+ * Brings together three decisions of the municipality that collide with existing bookings: a block, a public
+ * holiday block and a change of slot template. All three follow the same rule: the municipal manager sees the
+ * affected bookings and confirms, they are cancelled with a reason, and each person is told.
+ *
+ * A block takes the whole bookable unit. The regular season of a club is a recurring block in the name of the
+ * club.
+ *
+ * A guest without an account gets no email. They go to a list of pending calls, for the facility staff to phone
+ * them.
+ */
+flow BlockSlotsFlow {
+
+    /** Block of a unit, for a club, maintenance, an event or a closure. */
+    @actor(MunicipalManager)
+    start RequestSlotBlock {
+        unitId String
+        from LocalDateTime
+        to LocalDateTime
+        reason SlotBlockReason
+        /** Optional. Days of the week, for a recurring block. */
+        recurrence Weekday[]
+        /** Optional. Only if the block is in the name of a club. */
+        clubId String
+    }
+
+    /** Public holiday block. The manager enters the dates and the scope. No holiday calendar is stored. */
+    @actor(MunicipalManager)
+    start RequestHolidayBlock {
+        dates LocalDate[]
+        /** Optional. When empty, the scope is the whole municipality. */
+        facilityId String
+    }
+
+    /**
+     * Shows the affected bookings to the manager. Nothing changes yet. For a public holiday block it is worked out
+     * for every unit and date in the scope. listBookableUnits answers the bookable units of the chosen scope.
+     */
+    when RequestSlotBlock, RequestHolidayBlock do previewSlotBlock {
+        service Bookings.SlotBlockService
+        call Facilities.FacilityCatalogService.listBookableUnits
+        response SlotBlockImpactPreview
+    }
+
+    /** The municipal manager confirms the block after seeing the affected bookings. */
+    @actor(MunicipalManager)
+    start ConfirmSlotBlock {
+        /** The same units, dates and reason as in the preview. */
+        blocks SlotBlockRequest[]
+    }
+
+    /**
+     * Creates one block per unit and date, and takes the whole slot. From this moment nobody can book those slots.
+     * A booking that came in after the preview is affected too.
+     */
+    when ConfirmSlotBlock do createSlotBlocks {
+        service Bookings.SlotBlockService
+        emits SlotsBlocked
+    }
+
+    /**
+     * Change of slot template. A template in force is not edited: another one is activated with a start date. The
+     * preview shows the bookings that fall outside the new slots.
+     */
+    @actor(MunicipalManager)
+    start RequestSlotTemplateChange {
+        templateId String
+        validFrom LocalDate
+    }
+
+    /** findBookingsOutsideSlots finds the confirmed bookings that do not fit in the new slots. */
+    when RequestSlotTemplateChange do previewSlotTemplateChange {
+        service Facilities.SlotTemplateService
+        call Bookings.BookingService.findBookingsOutsideSlots
+        response SlotTemplateImpactPreview
+    }
+
+    /** The municipal manager confirms the change after seeing the affected bookings. */
+    @actor(MunicipalManager)
+    start ConfirmSlotTemplateChange {
+        templateId String
+        validFrom LocalDate
+    }
+
+    when ConfirmSlotTemplateChange do activateSlotTemplate {
+        service Facilities.SlotTemplateService
+        emits SlotTemplateActivated
+    }
+
+    /**
+     * Cancels the affected bookings with a reason, one by one. Each one emits its cancellation. It is a decision
+     * of the municipality, so the cancellation deadline does not apply.
+     */
+    when SlotsBlocked, SlotTemplateActivated do cancelBlockedBookings {
+        service Bookings.BookingService
+        emits BookingCancelled
+    }
+
+    /**
+     * Cancellation email, with the reason. A guest without an account gets no email: see the pending call. If the
+     * email fails, the cancellation stands.
+     */
+    when BookingCancelled do sendNotification {
+        service Notifications.NotificationService
+        call Accounts.AccountService.getNotificationContact
+        @outcome(sent)
+        emits NotificationSent
+        @outcome("no-account")
+        emits NotificationSkipped
+        @failure @outcome(failed)
+        emits NotificationFailed
+    }
+
+    /** Indicators. Records the cancellation and frees the counted occupancy. */
+    when BookingCancelled do recordBookingCancellation {
+        service Analytics.AnalyticsService
+        emits BookingCancellationRecorded
+    }
+
+    /**
+     * Pending call. Adds the guest without an account to the staff's list. Does nothing if the holder has an
+     * account.
+     */
+    when BookingCancelled do recordPendingGuestCall {
+        service Bookings.BookingService
+        emits PendingGuestCallRecorded
+    }
+
+    /** The facility staff write down that they have already phoned that person. */
+    @actor(FacilityStaff)
+    when PendingGuestCallRecorded do recordGuestCall {
+        service Bookings.PendingGuestCallService
+        call Accounts.ActorService.checkFacilityStaff
+        @outcome("not-staff")
+        on NotFacilityStaff response StaffNotAllowed
+        emits GuestCallCompleted
+    }
+
+    end {
+        notified: NotificationSent
+        guestNotified: GuestCallCompleted
+        cancelledWithoutNotice: NotificationFailed
+        notAllowed: StaffNotAllowed
+    }
+}

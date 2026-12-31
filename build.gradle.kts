@@ -70,7 +70,7 @@ subprojects {
 
         // Each module sets its own pom name and description.
         extensions.configure<com.vanniktech.maven.publish.MavenPublishBaseExtension> {
-            publishToMavenCentral(com.vanniktech.maven.publish.SonatypeHost.CENTRAL_PORTAL)
+            publishToMavenCentral()
 
             if (hasSigningCredentials) {
                 signAllPublications()
@@ -155,6 +155,7 @@ dependencies {
     kover(project(":dsl-kotlin"))
     kover(project(":dsl-views"))
     kover(project(":dsl-docs"))
+    kover(project(":dsl-eventmodeling"))
 }
 
 kover {

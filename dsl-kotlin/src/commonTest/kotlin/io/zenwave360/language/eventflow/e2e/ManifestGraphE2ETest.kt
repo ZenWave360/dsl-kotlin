@@ -29,7 +29,7 @@ class ManifestGraphE2ETest {
                         call reserveStock
                         on Reserved call completeCheckout
                         @outcome(rejected) on Rejected emits response CheckoutRejected
-                        async call notifyAudit
+                        async call Audit.AuditService.notifyAudit
                     }
 
                     do reserveStock {
@@ -57,7 +57,7 @@ class ManifestGraphE2ETest {
         val flow = semanticModel.flows.single()
         val orchestrate = flow.commands.single { it.name == "orchestrateCheckout" }
         val calls = orchestrate.steps.filterIsInstance<ZflCallStep>()
-        assertEquals(listOf("reserveStock", "notifyAudit"), calls.map { it.action })
+        assertEquals(listOf("reserveStock", "Audit.AuditService.notifyAudit"), calls.map { it.action })
         assertTrue(calls.last().async)
         assertEquals("completeCheckout", calls.first().handlers.first().action)
         val completeCheckout = assertNotNull(calls.first().handlers.first().chainedCall)
@@ -65,10 +65,10 @@ class ManifestGraphE2ETest {
         assertEquals("rejected", completeCheckout.handlers.single().signal?.outcome)
 
         val graph = ZflToFlowGraphTransformer().transform(semanticModel)
-        assertNotNull(graph.nodes.singleOrNull { it.id == "command:notifyAudit" })
+        assertNotNull(graph.nodes.singleOrNull { it.id == "command:Audit.AuditService.notifyAudit" })
         assertNotNull(graph.edges.singleOrNull {
             it.source == "command:orchestrateCheckout" &&
-                it.target == "command:notifyAudit" &&
+                it.target == "command:Audit.AuditService.notifyAudit" &&
                 it.label == "async"
         })
         val viewModel = ZflToFlowViewModelTransformer().transform(semanticModel)

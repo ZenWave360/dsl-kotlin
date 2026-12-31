@@ -1,0 +1,16 @@
+@aggregate
+@lifecycle(field: status, initial: CREATED)
+entity Order {
+    orderId String required
+    status OrderStatus required
+}
+enum OrderStatus { CREATED(1) }
+input PlaceInput { orderId String required }
+service OrderService for (Order) {
+    @transition(to: CREATED)
+    @success(to: CREATED, events: OrderPlaced)
+    @failure(events: OrderRefused)
+    place(PlaceInput) Order withEvents [OrderPlaced | OrderRefused]
+}
+event OrderPlaced { orderId String }
+event OrderRefused { orderId String }

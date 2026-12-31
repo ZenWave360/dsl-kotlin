@@ -1,0 +1,83 @@
+# Book, modify and cancel a booking: what each person does and sees, step by step. No fields, rules or examples here.
+# Event Modeling, in Emlang 1.2: https://emlang-project.github.io/spec-1.2.html
+#
+# t: trigger, actor/screen                  Citizen/Free slots
+# c: command, module/service.command        Bookings/MyBookingsService.bookSlot
+# v: view, module/service.query             Bookings/MyBookingsService.listMyBookings
+# e: event, module/event                    Bookings/BookingConfirmed
+#
+# The module, the service and the names are those of the ZDL: Bookings is docs/models/bookings-domain-model.zdl.
+# A ZFL calls the same command Bookings.MyBookingsService.bookSlot.
+slices:
+  Open slots for booking:
+    - t: Municipal manager/Slot templates
+    - c: Facilities/SlotTemplateService.activateSlotTemplate
+    - e: Facilities/SlotTemplateActivated
+  Find a free slot:
+    - e: Facilities/SlotTemplateActivated
+    - v: Bookings/SlotAvailabilityService.getSlotAvailability
+  Book a slot:
+    - t: Citizen/Free slots
+    - c: Bookings/MyBookingsService.bookSlot
+    - e: Bookings/BookingConfirmed
+    - v: Bookings/MyBookingsService.listMyBookings
+  Modify a booking:
+    - t: Citizen/My bookings
+    - c: Bookings/MyBookingsService.modifyBooking
+    - e: Bookings/BookingModified
+    - v: Bookings/MyBookingsService.listMyBookings
+  Cancel a booking:
+    - t: Citizen/My bookings
+    - c: Bookings/MyBookingsService.cancelBooking
+    - e: Bookings/BookingCancelled
+    - v: Bookings/MyBookingsService.listMyBookings
+  Book for someone:
+    - t: Facility staff/Bookings of the day
+    - c: Bookings/StaffDeskService.bookAssistedSlot
+    - e: Bookings/BookingConfirmed
+    - v: Bookings/StaffDeskService.listDayBookings
+  Modify for someone:
+    - t: Facility staff/Bookings of the day
+    - c: Bookings/StaffDeskService.modifyAssistedBooking
+    - e: Bookings/BookingModified
+    - v: Bookings/StaffDeskService.listDayBookings
+  Cancel for someone:
+    - t: Facility staff/Bookings of the day
+    - c: Bookings/StaffDeskService.cancelAssistedBooking
+    - e: Bookings/BookingCancelled
+    - v: Bookings/StaffDeskService.listDayBookings
+  # Automatic, one email per event. The staff see how it ended in the detail of the booking.
+  Tell the holder:
+    - e: Bookings/BookingConfirmed
+    - e: Bookings/BookingModified
+    - e: Bookings/BookingCancelled
+    - c: Notifications/NotificationService.sendNotification
+    - e: Notifications/NotificationSent
+    - e: Notifications/NotificationSkipped
+    - e: Notifications/NotificationFailed
+    - v: Notifications/NotificationService.listBookingNotifications
+  # Automatic. A booking never waits for it.
+  Count it in the indicators:
+    - e: Bookings/BookingConfirmed
+    - c: Analytics/AnalyticsService.recordBooking
+    - e: Analytics/BookingRecorded
+    - e: Bookings/BookingModified
+    - c: Analytics/AnalyticsService.recordBookingModification
+    - e: Analytics/BookingModificationRecorded
+    - e: Bookings/BookingCancelled
+    - c: Analytics/AnalyticsService.recordBookingCancellation
+    - e: Analytics/BookingCancellationRecorded
+timelines:
+  Citizen:
+    - Open slots for booking
+    - Find a free slot
+    - Book a slot
+    - Modify a booking
+    - Cancel a booking
+  Facility staff:
+    - Book for someone
+    - Modify for someone
+    - Cancel for someone
+  After each change:
+    - Tell the holder
+    - Count it in the indicators

@@ -15,5 +15,7 @@ data class FlowEdge(
     val label: String? = null,
     /** Outcome-node synthesis belongs to renderers; this model stores edge metadata only. */
     val outcome: String? = null,
-    val sourceRef: SourceRef? = null
+    val sourceRef: SourceRef? = null,
+    /** The state condition or rule under which a command takes a NOOP exit; the same text is the [label]. */
+    val condition: String? = null
 )

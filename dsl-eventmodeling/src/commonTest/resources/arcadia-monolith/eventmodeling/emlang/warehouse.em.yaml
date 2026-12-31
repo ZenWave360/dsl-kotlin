@@ -1,0 +1,31 @@
+# What a warehouse operator sees and does, from a paid order to a parcel ready for the carrier.
+# It starts where the saga ends: FulfillmentReleased.
+slices:
+  See what to prepare:
+    - e: FulfillmentShipping/FulfillmentReleased
+    - v: FulfillmentShipping/WarehouseService.listFulfillmentsToPick
+  Start a picking wave:
+    - t: Warehouse operator/Orders to prepare
+    - c: FulfillmentShipping/WarehouseService.createPickingWave
+    - e: FulfillmentShipping/PickingWaveCreated
+    - v: FulfillmentShipping/WarehouseService.getPickingWave
+  Collect the pieces:
+    - t: Warehouse operator/Picking list
+    - c: FulfillmentShipping/WarehouseService.completePickingWave
+    - e: FulfillmentShipping/PickingWaveCompleted
+    - v: FulfillmentShipping/WarehouseService.listFulfillmentsToPack
+  Pack an order:
+    - t: Warehouse operator/Packing table
+    - c: FulfillmentShipping/WarehouseService.markReadyToShip
+      props:
+        id: String
+        carrierCode: String
+        trackingNumber: String
+    - e: FulfillmentShipping/FulfillmentReadyToShip
+    - v: FulfillmentShipping/WarehouseService.listFulfillmentsToPack
+timelines:
+  Warehouse operator:
+    - See what to prepare
+    - Start a picking wave
+    - Collect the pieces
+    - Pack an order

@@ -1,5 +1,6 @@
 package io.zenwave360.language.zdl.statemachine
 
+import io.zenwave360.language.zdl.ZdlLookup
 import io.zenwave360.language.zdl.ZdlModel
 import kotlinx.serialization.Serializable
 
@@ -43,6 +44,9 @@ data class ZdlTransition(
     val outcomes: List<ZdlCommandOutcome> = emptyList(),
 ) {
     val creating: Boolean get() = from.isEmpty()
+
+    /** Whether the [outcomes] leave out the pair [start], null for a creation, and [target] of this row, as each is in another (spec:dsl-kotlin/command-outcomes#co-r6). */
+    fun leavesOut(start: String?, target: String): Boolean = ZdlOutcomeCoverage(from, to, outcomes).leavesOut(start, target)
 }
 
 @Serializable
@@ -75,7 +79,7 @@ object ZdlStateMachines {
             val lifecycle = (entity["lifecycle"] ?: (entity["options"] as? Map<*, *>)?.get("lifecycle")) as? Map<*, *>
                 ?: return@mapNotNull null
             val field = lifecycle["field"] as? String ?: return@mapNotNull null
-            val enumName = ((entity["fields"] as? Map<*, *>)?.get(field) as? Map<*, *>)?.get("type") as? String ?: return@mapNotNull null
+            val enumName = ZdlLookup(model).fieldType(name, field) ?: return@mapNotNull null
             val states = ((enums[enumName] as? Map<*, *>)?.get("values") as? Map<*, *>)?.keys?.map { it.toString() } ?: return@mapNotNull null
             build(model, name, field, enumName, states, lifecycle["initial"] as? String)
         }
@@ -115,7 +119,7 @@ object ZdlStateMachines {
         while (queue.isNotEmpty()) {
             val state = queue.removeFirst()
             if (!reachable.add(state)) continue
-            transitions.filter { state in it.from }.forEach { transition -> queue += transition.to.filter { it in states } }
+            transitions.filter { state in it.from }.forEach { transition -> queue += transition.to.filter { it in states && !transition.leavesOut(state, it) } }
         }
         val unreachable = if (initial == null || initial !in states) emptyList() else states.filter { it !in reachable }
         unreachable.forEach { state ->

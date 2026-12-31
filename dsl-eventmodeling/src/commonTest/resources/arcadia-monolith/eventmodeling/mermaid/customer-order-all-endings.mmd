@@ -1,0 +1,18 @@
+eventmodeling
+
+tf 01 evt CatalogProducts.ProductPublished
+tf 02 rmo CatalogProducts.listProductsOnSale
+tf 03 ui Customer.Checkout
+tf 04 cmd OrdersCheckout.startOrderCheckout
+
+%% it goes well
+tf 05 evt PaymentsProcessing.PaymentCaptured ->> 04
+tf 06 rmo OrdersCheckout.getOrder
+
+%% sold out
+tf 07 evt OrdersCheckout.StockUnavailable ->> 04
+tf 08 rmo CatalogProducts.listProductsOnSale
+
+%% cancelled
+tf 09 evt OrdersCheckout.OrderCancelled ->> 04
+tf 10 rmo OrdersCheckout.getOrder

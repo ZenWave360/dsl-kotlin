@@ -13,7 +13,7 @@ import io.zenwave360.language.zdl.statemachine.ZdlStateMachines
  * The aggregate must declare `@lifecycle(field, initial)` on its root entity (or aggregate) and at
  * least one method with `@transition(from?, to)` in the services `for` it, or in its aggregate
  * block. Rules:
- * - `from` and `to` may each be one value or a list: one edge per (from, to) pair.
+ * - `from` and `to` may each be one value or a list: one edge per (from, to) pair, but for the ones that the outcomes leave out.
  * - No `from` is a creation: `[*] --> to`. If no creation targets the `initial` state, `[*] --> initial` is added.
  * - The same (from, to) pair from several methods is one edge, labels joined with `, `. Self-loops are kept.
  * - A state with no outgoing edge is terminal: `state --> [*]`.
@@ -54,6 +54,7 @@ class ZdlLifecycleToMermaidStateDiagramTransformer {
         for ((method, t) in transitions) {
             for (from in t.from.ifEmpty { listOf(null) }) {
                 for (to in t.to) {
+                    if (from != null && (from to to) in t.leftOut) continue
                     val labels = edges.getOrPut(from to to) { mutableListOf() }
                     if (method !in labels) labels += method
                 }
@@ -125,9 +126,10 @@ class ZdlLifecycleToMermaidStateDiagramTransformer {
         val faultyEdges = mutableSetOf<Pair<String?, String>>()
         for (t in machine.transitions) {
             for (from in t.from.ifEmpty { listOf(null) }) for (to in t.to) {
+                if (t.leavesOut(from, to)) continue
                 val key = from to to
                 val labels = edges.getOrPut(key) { mutableListOf() }
-                // spec:dsl-kotlin/command-outcomes#co-r11: with outcomes, one label per outcome of this pair; a pair none covers is faulty
+                // spec:dsl-kotlin/command-outcomes#co-r11: with outcomes, one label per outcome of this pair; one with no outcome is faulty when its `to` or its `from` has none
                 val covering = t.outcomes.filter { it.to == to && it.from.let { f -> f == null || (from != null && from in f) } }
                 val named = if (t.outcomes.isEmpty()) listOf(t.method)
                 else covering.map { o -> if (o.success) "${t.method} ✓" else "${t.method} ✗" + (o.error?.let { " $it" } ?: "") }.distinct().ifEmpty { listOf(t.method) }

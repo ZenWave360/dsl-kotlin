@@ -5,7 +5,7 @@ import kotlinx.serialization.Serializable
 
 /**
  * One `@success` or `@failure` of a service method or aggregate command (spec:dsl-kotlin/command-outcomes#co-r4).
- * [from] null holds for every `from` of the method's `@transition` rows; [to] null leaves the state unchanged.
+ * [from] null holds where a `@transition` row of the method leads to its [to], everywhere without one; [to] null leaves the state unchanged.
  */
 @Serializable
 data class ZdlCommandOutcome(
@@ -18,6 +18,26 @@ data class ZdlCommandOutcome(
     /** Model path of the annotation, a key of the model's locations. */
     val path: String,
 )
+
+/**
+ * What the [outcomes] of a method say of its `@transition` row [from] (empty when it creates) to [to] (spec:dsl-kotlin/command-outcomes#co-r6):
+ * each `to` needs an outcome that leads to it from a state of the row, and each `from` one with a `to` of the row that holds there. A pair of
+ * a `from` and a `to` that have theirs, but not together, is left out on purpose.
+ */
+internal class ZdlOutcomeCoverage(private val from: List<String>, private val to: List<String>, private val outcomes: List<ZdlCommandOutcome>) {
+    private val starts: List<String?> = from.ifEmpty { listOf(null) }
+
+    private fun covers(start: String?, target: String) = outcomes.any { it.to == target && (it.from == null || (start != null && start in it.from)) }
+
+    /** The `to`s that no outcome leads to from this row. */
+    val targetsWithout: List<String> = to.filter { target -> starts.none { covers(it, target) } }
+
+    /** The `from`s where no outcome with a `to` of this row holds. */
+    val startsWithout: List<String> = if (to.isEmpty()) emptyList() else from.filter { start -> to.none { covers(start, it) } }
+
+    fun leavesOut(start: String?, target: String): Boolean =
+        outcomes.isNotEmpty() && start in starts && target in to && !covers(start, target) && target !in targetsWithout && start !in startsWithout
+}
 
 /** The warnings of spec:dsl-kotlin/command-outcomes#co-r6, and the outcomes of a method as typed values. */
 object ZdlCommandOutcomes {
@@ -70,7 +90,8 @@ object ZdlCommandOutcomes {
         else -> listOf(value.toString())
     }
 
-    private fun events(method: Map<*, *>): List<String> = (method["withEvents"] as? List<*>).orEmpty()
+    /** The events of `withEvents` of a method, each alternative included. */
+    fun withEventsOf(method: Map<*, *>): List<String> = (method["withEvents"] as? List<*>).orEmpty()
         .flatMap { if (it is List<*>) it.filterNotNull() else listOfNotNull(it) }.map { it.toString() }.distinct()
 
     private fun findings(command: Command): List<Pair<String, String>> {
@@ -78,7 +99,7 @@ object ZdlCommandOutcomes {
         if (outcomes.isEmpty()) return emptyList()
         val name = command.name
         val rows = rows(command.method)
-        val events = events(command.method)
+        val events = withEventsOf(command.method)
         val errors = (command.method["errors"] as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.get("name") as? String }
         val commitOn = (command.method["commitOn"] as? List<*>).orEmpty().map { it.toString() }
         val returnType = command.method["returnType"] as? String
@@ -108,23 +129,24 @@ object ZdlCommandOutcomes {
         // coverage, once a method has outcomes
         val methodPath = command.path
         rows.forEach { row ->
-            // a `to` another row of the method leaves is a step of a chain, not a result (spec:dsl-kotlin/flow-explorer#fx-g9)
-            row.to.filter { to -> rows.none { other -> other !== row && to in other.from } }.forEach { to ->
-                val starts = row.from.ifEmpty { listOf(null) }
-                starts.forEach { from ->
-                    val covered = outcomes.any { o -> o.to == to && (o.from == null || (from != null && from in o.from)) }
-                    if (!covered) found += methodPath to "$name: $to${from?.let { " from $it" }.orEmpty()} has no outcome."
-                }
+            val coverage = ZdlOutcomeCoverage(row.from, row.to, outcomes)
+            coverage.targetsWithout.forEach { to ->
+                // one that another row leads to has an outcome, but not from here
+                val from = if (outcomes.any { it.to == to } && rows.any { it !== row && to in it.to }) row.from else emptyList()
+                found += methodPath to "$name: $to${if (from.isEmpty()) "" else from.joinToString(prefix = " from ")} has no outcome."
             }
+            // when no `to` has an outcome, no `from` has one either: the same gap
+            if (coverage.targetsWithout.size < row.to.size) coverage.startsWithout.forEach { found += methodPath to "$name: no outcome from $it." }
         }
         events.filter { e -> outcomes.none { e in it.events } }.forEach { found += methodPath to "$name: event $it has no outcome." }
         errors.filter { e -> outcomes.none { !it.success && it.error == e } }.forEach { found += methodPath to "$name: error $it has no outcome." }
 
         outcomes.forEachIndexed { i, o ->
-            // overlapping `from` (an omitted one holds for every state), same `to` and events: two branches no run can tell apart;
+            // overlapping `from` (an omitted one is of the states whose row leads to the `to`, or of every state without it), same `to` and events: two branches no run can tell apart;
             // rejections (no `to`) are told apart by their error
             fun overlaps(a: List<String>?, b: List<String>?) = a == null || b == null || a.any { it in b }
-            val same = outcomes.subList(0, i).any { overlaps(it.from, o.from) && it.to == o.to && it.events.toSet() == o.events.toSet() && (o.to != null || it.error == o.error) }
+            fun statesOf(o: ZdlCommandOutcome) = o.from ?: o.to?.let { to -> rows.filter { to in it.to }.flatMap { it.from.ifEmpty { listOf("") } } }
+            val same = outcomes.subList(0, i).any { overlaps(statesOf(it), statesOf(o)) && it.to == o.to && it.events.toSet() == o.events.toSet() && (o.to != null || it.error == o.error) }
             if (same) found += o.path to "$name: two outcomes with the same from, to and events."
         }
         return found.distinct()

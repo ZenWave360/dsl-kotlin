@@ -29,7 +29,18 @@ commands, written from their javadoc: each `to` with its event, and the "no-op, 
 confirmation leaves the Order CREATED and emits OrderConfirmationRejected) and `cancelOrder`. The same edits are on
 arcadia-editions-modulith-api `feature/command-outcomes`.
 
+## arcadia/noop
+
+The flow migrated to `noop` and `call … returns` (spec:dsl-kotlin/flow-explorer#fx-ac7), for `ArcadiaNoopAcceptanceTest`:
+`place-order-flow.experimental.zfl` of arcadia-editions-architecture at aa20178, and the five ZDLs of
+arcadia-editions-modulith-api at 37fa3aa (`feature/command-outcomes`). No edits.
+
 ## pista-aberta
 
 The six flows of `pista-aberta/architecture/business-flows/*.zfl` and the six ZDLs of `architecture/models/` at 62bbc04. No edits.
 `book-slot-flow.zfl` has one semantic error of its own (line 46); the explorer runs on what resolved.
+
+## answers
+
+A command that returns a union, `Reserved | Unavailable`, for `ZflCallAnswersTest` and `ZflCallAnswersLintTest` (spec:dsl-kotlin/zfl-language#zfl-x8):
+called by its qualified name (`qualified.zfl`), declared in the flow (`declared.zfl`), and with an `on` it cannot answer (`typo.zfl`).

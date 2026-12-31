@@ -110,4 +110,34 @@ class ZdlEventToMermaidClassDiagramTransformerTest {
         assertTrue(diagram.contains("<<event>>"))
         assertTrue(diagram.contains("*-- \"*\""))
     }
+
+    /** spec:flows/dossier#dos-r21 */
+    @Test
+    fun oneEventIsDrawnWithItsNestedTypesAndEnumsOnly() {
+        val domain = ZdlDomain(
+            ZdlParser().parseModel(
+                """
+                enum Mode { QUANTITY, SERIALIZED }
+                event ProductPublished {
+                    mode Mode
+                    tags Tag[] {
+                        name String
+                        mode Mode
+                    }
+                }
+                event ProductRetired { id String }
+                """.trimIndent(),
+            ),
+        )
+
+        val diagram = ZdlEventToMermaidClassDiagramTransformer().transform(domain, "ProductPublished")!!
+
+        assertTrue(diagram.contains("    class Mode {\n        <<enumeration>>\n        QUANTITY\n        SERIALIZED\n    }\n"), diagram)
+        assertEquals(1, diagram.split("class Mode {").size - 1, diagram)
+        assertTrue(diagram.contains("    ProductPublished --> Mode : mode\n"), diagram)
+        assertTrue(diagram.contains("    ProductPublished *-- \"*\" Tag : tags\n"), diagram)
+        assertTrue(diagram.contains("    Tag --> Mode : mode\n"), diagram)
+        assertTrue("ProductRetired" !in diagram, diagram)
+        assertNull(ZdlEventToMermaidClassDiagramTransformer().transform(domain, "Other"))
+    }
 }
