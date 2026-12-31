@@ -36,7 +36,8 @@ internal class Modules(private val eventModelFile: String, files: List<ZdlFile>)
 
     private val files = files.distinctBy { Paths.key(it.path) }
     private val candidates: List<Candidate> = this.files.groupBy(::identity).filterKeys { it.isNotEmpty() }.map { (id, copies) ->
-        val closest = copies.maxOf { Paths.shared(it.path, eventModelFile) }.let { most -> copies.filter { Paths.shared(it.path, eventModelFile) == most } }
+        val own = copies.filter { it.isOfProject }.ifEmpty { copies }
+        val closest = own.maxOf { Paths.shared(it.path, eventModelFile) }.let { most -> own.filter { Paths.shared(it.path, eventModelFile) == most } }
         Candidate(id, closest, closest.size > 1)
     }
     private val byPath: Map<String, Module> by lazy {

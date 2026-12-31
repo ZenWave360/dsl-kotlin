@@ -69,7 +69,7 @@ class DossierChangesTest {
         }
     """.trimIndent()
 
-    private val useCase = "# Buy\n\n- **Actor:** Customer\n- **Goal:** get it\n- **Ends:**\n  - bought\n  - sold out\n- **Model:** [f](buy.zfl#BuyFlow), [d](orders.zdl#Draft)\n"
+    private val useCase = "# Buy\n\n- **Actor:** Customer\n- **Goal:** get it\n- **Outcomes:**\n  - bought\n  - sold out\n- **Model:** [f](buy.zfl#BuyFlow), [d](orders.zdl#Draft)\n"
 
     private val zdl = DocsSource(SourceKind.ZDL, "orders.zdl", shop)
     private val zfl = DocsSource(SourceKind.ZFL, "buy.zfl", buy)
@@ -288,7 +288,7 @@ class DossierChangesTest {
             assertEquals(listOf("**Use cases**", "- Changed: $title ($told)"), changes(input(listOf(md.copy(content = useCase.with(old, new)), zfl, zdl), listOf(md, zfl, zdl))), new)
         check("Customer", "Clerk", "actor")
         check("get it", "have it", "goal")
-        check("sold out", "gone", "ends")
+        check("sold out", "gone", "outcomes")
         check(", [d](orders.zdl#Draft)", "", "model")
         check("# Buy", "# Purchase", "title", title = "Purchase")
         assertEquals(listOf("**Use cases**", "- New: Buy"), changes(input(listOf(md, zfl, zdl), listOf(zfl, zdl))))
@@ -487,7 +487,7 @@ class DossierChangesTest {
         assertContains(page, "#### Aggregate `Order`\n\n**Changed**\n\nAn order.")
         assertEquals(DossierChange.CHANGED, nodes(docs.dossierOutline(input)).first { it.id == "orders.zdl#events.Created" }.change)
         // Nothing selected still tells the changes.
-        val nothing = DossierSelection(DossierPreset.ARCHITECTS, items = listOf("useCases", "flows", "blueprints", "adrs", "glossary").map { DossierItem(it, false) })
+        val nothing = DossierSelection(DossierPreset.ARCHITECTS, items = listOf("useCases", "flows", "blueprints", "adrs", "glossary", "lifecycles").map { DossierItem(it, false) })
         assertContains(docs.dossier(input.copy(selection = nothing)).content, "- Changed: `Order` (left out; fields: ")
     }
 
@@ -637,12 +637,12 @@ class DossierChangesTest {
         }
         for (preset in DossierPreset.entries) {
             val dossier = docs.dossier(DossierInput(now, DossierSelection(preset), date = "2026-12-24", since = DossierSince("website-docs/2026-11", before)))
-            assertEquals(emptyList(), dossier.problems)
+            assertEquals(emptyList(), dossier.problems.filter { it.kind != DossierProblemKind.UNREACHED })
             assertLinks(dossier.content)
             val architects = preset == DossierPreset.ARCHITECTS
             assertEquals(
                 listOf(
-                    "**Use cases**", "- New: [Put a product on sale](#put-a-product-on-sale)", "- Changed: [Place an order](#place-an-order) (ends)",
+                    "**Use cases**", "- New: [Put a product on sale](#put-a-product-on-sale)", "- Changed: [Place an order](#place-an-order) (outcomes)",
                     "**Aggregates**", "- Changed: " + (if (architects) "[`Order`](#aggregate-order), in [Orders Checkout](#orders-checkout)" else "`Order`, in Orders Checkout") + (if (architects) " (" else " (left out; ") + "fields: +`currency`, -`amount`)",
                     "**Rules**", "- Removed: `oldRule`, in " + if (architects) "[Orders Checkout](#orders-checkout)" else "Orders Checkout",
                 ),

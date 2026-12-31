@@ -160,7 +160,7 @@ class NavigationMapTest {
     @Test
     fun nothingGivesAnEmptyMap() {
         val empty = NavigationMaps().read(emptyList(), listOf(shop)).graph
-        assertEquals("""{"screens":[],"actions":[],"views":[],"commands":[],"events":[],"flows":[],"edges":[],"unused":[],"findings":[],"files":[]}""", empty.toJson())
+        assertEquals("""{"screens":[],"sequences":[],"actions":[],"views":[],"commands":[],"events":[],"flows":[],"edges":[],"unused":[],"findings":[],"files":[]}""", empty.toJson())
         assertEquals("flowchart LR\n", empty.toMermaid())
     }
 
@@ -698,10 +698,11 @@ class NavigationMapTest {
         val expected = """
             {"screens":[{"id":"Client.Order","actor":"Client","actorTitle":"Client","title":"Order","origin":"model","isEntry":true,"views":[],"actions":["Client.Order/Shop.S.close"],"journeys":["a"],
             "sources":[{"file":"a.mmd","line":3,"column":10,"endColumn":22}]}],
-            "actions":[{"id":"Client.Order/Shop.S.close","screen":"Client.Order","command":"Shop.S.close","module":"Shop","service":"S","aggregate":"Order","name":"close","title":"Close","description":null,"isInZdl":true,"fieldsFrom":"zdl","states":[],
+            "sequences":[{"name":"a","file":"a.mmd","actor":"Client","steps":["Client.Order","Client.Order/Shop.S.close"]}],
+            "actions":[{"id":"Client.Order/Shop.S.close","screen":"Client.Order","command":"Shop.S.close","module":"Shop","service":"S","aggregate":"Order","name":"close","label":"Shop.close","title":"Close","description":null,"isInZdl":true,"fieldsFrom":"zdl","states":[],
             "input":[{"name":"id","title":"Id","type":null,"isList":false,"required":true,"values":[],"description":null,"fields":[],"origin":"missing"}],
-            "results":[{"kind":"event","name":"Closed","title":"Closed","description":null,"to":null,"staysOnForm":false,"page":null,"arrival":null},
-            {"kind":"error","name":"Late","title":"Late","description":null,"to":null,"staysOnForm":true,"page":null,"arrival":null}],
+            "results":[{"kind":"event","name":"Closed","title":"Closed","description":null,"to":null,"staysOnForm":false,"page":null,"arrival":null,"isFailure":false},
+            {"kind":"error","name":"Late","title":"Late","description":null,"to":null,"staysOnForm":true,"page":null,"arrival":null,"isFailure":true}],
             "journeys":["a"],"sources":[{"file":"a.mmd","line":4,"column":11,"endColumn":21}],"zdl":{"file":"s.zdl","line":4,"column":3,"endColumn":8}}],
             "views":[],
             "commands":[{"id":"Shop.S.close","module":"Shop","service":"S","aggregate":"Order","name":"close","title":"Close","description":null,"isInZdl":true,"fieldsFrom":"zdl",
@@ -709,7 +710,7 @@ class NavigationMapTest {
             "sources":[{"file":"a.mmd","line":4,"column":11,"endColumn":21}],"zdl":{"file":"s.zdl","line":4,"column":3,"endColumn":8},"diagram":null}],
             "events":[{"id":"Shop.Closed","module":"Shop","name":"Closed","title":"Closed","description":null,"isInZdl":true,"fieldsFrom":"zdl",
             "fields":[{"name":"x","title":"X","type":"String","isList":false,"required":false,"values":[],"description":null,"fields":[]}],
-            "reactions":[],"sources":[{"file":"a.mmd","line":5,"column":11,"endColumn":22}],"zdl":{"file":"s.zdl","line":7,"column":7,"endColumn":13},"diagram":null}],
+            "isFailure":false,"reactions":[],"sources":[{"file":"a.mmd","line":5,"column":11,"endColumn":22}],"zdl":{"file":"s.zdl","line":7,"column":7,"endColumn":13},"diagram":null}],
             "flows":[{"from":"Shop.S.close","to":"Shop.Closed","kind":"publishes"}],
             "edges":[{"from":"Client.Order","to":"Client.Order/Shop.S.close","kind":"action","names":[]}],
             "unused":[],
@@ -743,6 +744,56 @@ class NavigationMapTest {
         val same = map("a.mmd" to mermaid("rmo Shop.listOrders", "ui WebClient.MyOrders", "cmd Shop.closeOrder", "evt Shop.OrderClosed", "rmo Shop.listOrders")).graph
         val emlang = "slices:\n  See:\n    - v: Shop/OrderService.listOrders\n  Close:\n    - t: Web client/My orders\n    - c: shop/OrderService.closeOrder\n    - e: Shop/OrderClosed\n    - v: Shop/OrderService.listOrders\n"
         assertEquals(same.withoutPlaces(), map("a.em.yaml" to emlang).graph.withoutPlaces())
+    }
+
+    // --- nav-r21, nav-r22
+
+    private fun NavigationGraph.told() = sequences.map { "${it.actor} ${it.name}: ${it.steps.joinToString(" ") { step -> step.substringAfterLast('.').substringAfterLast('/') }}" }
+
+    @Test
+    fun eachJourneyIsASequenceOfEachPerson() {
+        val book = "# Shop\n## Buy\n```mermaid\n${mermaid("rmo Shop.listOrders", "ui Client.Orders", "rmo Shop.searchStock", "ui Client.New", "cmd Order.placeOrder", "evt Shop.OrderPlaced", "rmo Shop.listOrders", "ui Client.Orders", "ui Clerk.Desk")}\n```\n" +
+            "## Close\n```mermaid\n${mermaid("ui Client.Orders", "cmd Shop.closeOrder", "evt Shop.OrderClosed", "rmo Shop.listOrders")}\n```\n"
+        val graph = map("a.md" to book).graph
+        assertEquals(listOf("Client Buy: Orders New placeOrder Orders", "Clerk Buy: Desk", "Client Close: Orders closeOrder Orders"), graph.told())
+        assertEquals(listOf("Order.placeOrder", "Shop.closeOrder"), graph.actions.map { it.label })
+        assertEquals("Shop.searchStock", graph.views.single { it.name == "searchStock" }.label)
+        // a view that no screen has is a step too, and one that goes on to its screen is not another
+        assertEquals(listOf("Client a: Cart placeOrder getOrder"), graph("ui Client.Cart", "cmd Shop.placeOrder", "evt Shop.OrderPlaced", "rmo Shop.getOrder").told())
+    }
+
+    @Test
+    fun aViewBetweenTwoScreensIsOnlyOfTheSecond() {
+        fun views(vararg frames: String) = graph(*frames, zdls = emptyList()).let { graph -> graph.screens.map { "${it.id} ${it.views.map { view -> view.substringAfterLast('.') }}" } to graph.edges.map { "${it.from} ${it.kind} ${it.to}" } }
+        assertEquals(
+            listOf("Client.Orders [listOrders]", "Client.New [searchStock]") to listOf("Client.Orders NEXT Client.New"),
+            views("rmo Shop.listOrders", "ui Client.Orders", "rmo Shop.searchStock", "ui Client.New"),
+        )
+        assertEquals(
+            listOf("Client.Orders [listOrders]", "Client.New [listCoupons, searchStock]"),
+            views("rmo Shop.listOrders", "ui Client.Orders", "rmo Shop.listCoupons", "rmo Shop.searchStock", "ui Client.New").first,
+        )
+        assertEquals(listOf("Client.Orders [listOrders]"), views("ui Client.Orders", "rmo Shop.listOrders").first)
+    }
+
+    @Test
+    fun theMapOfOneFileSaysWhereItLeads() {
+        val files = listOf(
+            "buy.mmd" to mermaid("ui Client.Cart", "cmd Shop.placeOrder", "evt Shop.OrderPlaced", "rmo Shop.listOrders"),
+            "orders.mmd" to mermaid("rmo Shop.listOrders", "ui Client.Orders", "cmd Shop.closeOrder", "evt Shop.OrderClosed"),
+        ).map { (path, text) -> EventModelFile("em/$path", text) }
+        val whole = NavigationMaps().read(files, listOf(shop)).graph
+        val one = NavigationMaps().read(files, listOf(shop), only = "EM\\buy.mmd").graph
+        assertEquals(listOf("em/buy.mmd"), one.files.map { it.file })
+        assertEquals(listOf("placeOrder"), one.actions.map { it.name })
+        assertEquals(listOf("Client.Cart", "Client.Orders"), one.screens.map { it.id }.take(2))
+        assertEquals(emptyList(), one.screen("Client.Orders").actions)
+        assertEquals(whole.action("placeOrder").results, one.action("placeOrder").results)
+        assertEquals(listOf("em/buy.mmd"), (one.findings.map { it.place.file } + "em/buy.mmd").distinct())
+        assertTrue(one.unused.isEmpty() && whole.unused.isNotEmpty())
+        val cards = one.screens.map { it.id } + one.actions.map { it.id }
+        assertTrue(one.edges.all { it.from in cards && it.to in cards } && one.sequences.all { it.steps.all(cards::contains) })
+        assertTrue(one.commands.map { it.name } == listOf("placeOrder") && one.events.map { it.name } == listOf("OrderPlaced"))
     }
 
     // --- nav-r15
@@ -852,8 +903,9 @@ class NavigationMapTest {
 /** The graph without what depends on the text that it was read from. */
 internal fun NavigationGraph.withoutPlaces(journeys: Boolean = true) = copy(
     screens = screens.map { it.copy(sources = emptyList(), journeys = if (journeys) it.journeys else emptyList()) },
-    actions = actions.map { it.copy(sources = emptyList(), journeys = if (journeys) it.journeys else emptyList()) },
-    views = views.map { it.copy(sources = emptyList()) },
+    actions = actions.map { it.copy(label = it.label.lowercase(), sources = emptyList(), journeys = if (journeys) it.journeys else emptyList()) },
+    sequences = if (journeys) sequences.map { it.copy(file = "") } else emptyList(),
+    views = views.map { it.copy(label = it.label.lowercase(), sources = emptyList()) },
     commands = commands.map { it.copy(sources = emptyList()) },
     events = events.map { it.copy(sources = emptyList()) },
     findings = findings.map { it.copy(place = NavigationPlace("", 0, 0, 0)) }.sortedBy { it.ruleId + it.message },

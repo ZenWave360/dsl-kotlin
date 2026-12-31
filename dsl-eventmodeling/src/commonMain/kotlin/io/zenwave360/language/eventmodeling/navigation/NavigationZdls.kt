@@ -13,6 +13,8 @@ import io.zenwave360.language.eventmodeling.model.EventModelBlock
 import io.zenwave360.language.source.SourceRef
 import io.zenwave360.language.zdl.ZdlLookup
 import io.zenwave360.language.zdl.ZdlMethod
+import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcome
+import io.zenwave360.language.zdl.statemachine.ZdlCommandOutcomes
 import io.zenwave360.language.zdl.view.ZdlCommandToMermaidClassDiagramTransformer
 import io.zenwave360.language.zdl.view.ZdlDomain
 import io.zenwave360.language.zdl.view.ZdlEventToMermaidClassDiagramTransformer
@@ -53,6 +55,14 @@ internal class Operation(val module: String?, val name: String, val method: ZdlM
     val isList: Boolean get() = response?.isList ?: (method?.definition?.get("returnTypeIsArray") == true)
     val takesId: Boolean get() = method != null && (method.definition["paramId"] != null || method.definition["naturalId"] == true)
     val errors: List<String> get() = (method?.definition?.get("errors") as? List<*>).orEmpty().mapNotNull { (it as? Map<*, *>)?.get("name")?.toString() }
+
+    /**
+     * Whether the ZDL says that [event] is published when the command does not end well: a `@failure` has it and no `@success`
+     * (spec:flows/navigation-map#nav-r25).
+     */
+    fun isFailure(event: String): Boolean = outcomes.filter { event in it.events }.let { all -> all.isNotEmpty() && all.none { it.success } }
+
+    private val outcomes: List<ZdlCommandOutcome> by lazy { method?.definition?.let { ZdlCommandOutcomes.outcomesOf(it, "") }.orEmpty() }
 
     private fun annotations(name: String): List<Any?> =
         (method?.definition?.get("optionsList") as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.filter { it["name"] == name }.map { it["value"] }

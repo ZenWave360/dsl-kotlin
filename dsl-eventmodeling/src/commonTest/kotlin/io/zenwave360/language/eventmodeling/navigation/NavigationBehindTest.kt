@@ -11,9 +11,7 @@ import kotlin.test.assertTrue
 /** What is behind the screens: spec:flows/navigation-map#nav-r20. */
 class NavigationBehindTest {
 
-    private val shop = ZdlFile(
-        "models/shop.zdl",
-        """
+    private val shopText = """
         config { id "urn:acme:shop" }
         apis { zdl client StockZdl "./stock.zdl" }
         @aggregate entity Order { total Long, status OrderStatus }
@@ -27,8 +25,8 @@ class NavigationBehindTest {
         /** It is bought. */
         event OrderPlaced { orderId String, status OrderStatus }
         event OrderPrepared { orderId String }
-        """.trimIndent(),
-    )
+        """.trimIndent()
+    private val shop = ZdlFile("models/shop.zdl", shopText)
     private val stock = ZdlFile(
         "models/stock.zdl",
         """
@@ -81,6 +79,27 @@ class NavigationBehindTest {
         assertTrue(graph.flows.all { it.from in ids && it.to in ids }, "$ids")
         assertEquals(graph.commands.single().id, graph.actions.single().command)
         assertEquals(listOf(graph.actions.single().id), graph.commands.single().actions)
+    }
+
+    /** spec:flows/navigation-map#nav-r25 */
+    @Test
+    fun theEventOfAFailureIsToldApart() {
+        val soldText = shopText.replace("placeOrder(Order) Order withEvents OrderPlaced", "@success(events: OrderPlaced) @failure(events: SoldOut) placeOrder(Order) Order withEvents [OrderPlaced | SoldOut]") + "\nevent SoldOut { orderId String }"
+        val sold = ZdlFile("models/shop.zdl", soldText)
+        fun of(vararg after: String, zdl: ZdlFile = sold) = graph("ui Client.Cart", "cmd Shop.placeOrder", "evt Shop.OrderPlaced ->> 02", "evt Shop.SoldOut ->> 02", "rmo Shop.listOrders ->> 02", "ui Client.Orders", *after, zdls = listOf(zdl, stock))
+        fun NavigationGraph.results() = actions.first().results.map { "${it.kind} ${it.name} ${it.to} ${it.staysOnForm} ${it.isFailure}" }
+
+        // Nothing says where it goes: nothing came back, so the person is still on the form.
+        val alone = of()
+        assertEquals(listOf(false, true), alone.events.map { it.isFailure })
+        assertEquals(listOf("VIEW listOrders Client.Orders false false", "EVENT SoldOut null true true"), alone.results())
+        // With a screen of its own, as an error.
+        val shown = graph("ui Client.Cart", "cmd Shop.placeOrder", "evt Shop.OrderPlaced ->> 02", "rmo Shop.listOrders ->> 02", "ui Client.Orders", "evt Shop.SoldOut ->> 02", "ui Client.SoldOut ->> 06", zdls = listOf(sold, stock))
+        assertEquals(listOf("VIEW listOrders Client.Orders false false", "EVENT SoldOut Client.SoldOut false true"), shown.results())
+        assertEquals(listOf("SUCCESS Client.Orders", "FAILURE Client.SoldOut"), shown.edges.filter { it.kind != NavigationEdgeKind.ACTION }.map { "${it.kind} ${it.to}" })
+        // One that also ends well is not a failure, and without the annotation nobody knows.
+        assertEquals(listOf(false, false), of(zdl = ZdlFile("models/shop.zdl", soldText.replace("events: OrderPlaced)", "events: [OrderPlaced, SoldOut])"))).events.map { it.isFailure })
+        assertEquals(listOf(false, false), of(zdl = ZdlFile("models/shop.zdl", soldText.replace("@failure(events: SoldOut)", ""))).events.map { it.isFailure })
     }
 
     @Test

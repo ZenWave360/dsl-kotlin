@@ -30,6 +30,9 @@ internal class MarkdownReader(private val readers: List<EventModelReader>) : Eve
         return MarkdownFences(text).read().mapNotNull { fence -> readers.firstOrNull { it.fence == fence.language && it.recognises(fence.text) }?.let { it to fence } }
     }
 
+    /** Each diagram apart, with its fence: its ids and its places are the ones of its own text. */
+    fun readEach(fileName: String, text: String): List<Pair<MarkdownFence, EventModelReading>> = parts(text).map { (reader, fence) -> fence to reader.read(fileName, fence.text) }
+
     override fun read(fileName: String, text: String): EventModelReading {
         val slices = mutableListOf<EventModelSlice>()
         val references = mutableMapOf<String, ZdlReference>()

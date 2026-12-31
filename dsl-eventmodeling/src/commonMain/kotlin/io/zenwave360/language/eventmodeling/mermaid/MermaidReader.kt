@@ -114,6 +114,7 @@ private class DiagramModel(private val format: String, private val file: String,
         // the screens that show each view: the ones it is drawn after, by itself or after another view of theirs
         val screens = mutableMapOf<Int, Set<Int>>()
         val responses = responses(arrows)
+        val goingOn = goingOn(arrows)
         // the screens that ask for each command, whose person sees what comes back
         val asking = mutableMapOf<Int, Set<Int>>()
         return (arrows.filter { it.to !in responses || it.stated != null } + responses.map { (view, command) -> Arrow(command, view, null) }).sortedBy { it.to }.flatMap { arrow ->
@@ -127,7 +128,7 @@ private class DiagramModel(private val format: String, private val file: String,
                 }
                 to == FrameKind.VIEW && from != FrameKind.EVENT -> {
                     screens[arrow.to] = screens[arrow.to].orEmpty() + shownIn
-                    shownIn.map { Arrow(arrow.to, it, arrow.stated) }
+                    if (arrow.to in goingOn) emptyList() else shownIn.map { Arrow(arrow.to, it, arrow.stated) }
                 }
                 to == FrameKind.COMMAND && (from == FrameKind.VIEW || from == FrameKind.UI) -> {
                     asking[arrow.to] = asking[arrow.to].orEmpty() + shownIn
@@ -136,6 +137,20 @@ private class DiagramModel(private val format: String, private val file: String,
                 else -> listOf(arrow).filter { to in FLOWS.getValue(from) }
             }
         }.distinctBy { it.from to it.to }
+    }
+
+    /**
+     * The views that go to a screen after them, and the ones before in a row with them: the screen that they are drawn after asks for them,
+     * and does not show them (spec:flows/event-modeling#em-r17).
+     */
+    private fun goingOn(arrows: List<Arrow>): Set<Int> {
+        val frames = diagram.frames
+        val going = arrows.filter { frames[it.from].kind == FrameKind.VIEW && frames[it.to].kind == FrameKind.UI }.map { it.from }.toMutableSet()
+        for (at in frames.indices.reversed()) {
+            val next = frames.getOrNull(at + 1) ?: continue
+            if (at + 1 in going && next.kind == FrameKind.VIEW && !next.isReset && next.sources.isEmpty() && frames[at].kind == FrameKind.VIEW) going += at
+        }
+        return going
     }
 
     /**

@@ -44,6 +44,12 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
     private val written: Map<Operation, WrittenFields> = stretches.flatMap { stretch -> stretch.blocks.mapNotNull { block -> operation(stretch.model, block)?.let { it to block.fields } } }
         .filter { (operation, fields) -> !operation.isInZdl && fields != null }.groupBy({ it.first }, { it.second!! }).mapValues { WrittenFields(it.value) }
     private val seenBefore = models.associateWith { model -> model.seenBefore { view -> operation(model, view)?.let(::shownBy) } }
+    /** The commands and the views as an event model writes them, the first time. */
+    private val labels: Map<Operation, String> = buildMap {
+        stretches.forEach { stretch ->
+            stretch.blocks.forEach { block -> operation(stretch.model, block)?.let { getOrPut(it) { stretch.model.references[block.id]?.let { written -> "${written.module}.${written.name}" } ?: block.name } } }
+        }
+    }
     private val screens = linkedMapOf<String, Screen>()
     private val actions = linkedMapOf<String, Action>()
 
@@ -52,6 +58,9 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
 
     /** The screens of each view of an event model, by the block. */
     private val screensOf = mutableMapOf<EventModelBlock, LinkedHashSet<Screen>>()
+
+    /** The views of a screen that the event model names beside them. */
+    private val named = mutableSetOf<View>()
     private val edges = linkedMapOf<Triple<String, String, NavigationEdgeKind>, LinkedHashSet<String>>()
     private val findings = mutableListOf<NavigationFinding>()
 
@@ -74,6 +83,7 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         val behind = NavigationBehind(models, zdls)
         return NavigationGraph(
             screens = inOrder().map(::built),
+            sequences = sequences(),
             actions = built,
             views = views.map { (view, sources) -> built(view, sources) },
             commands = behind.commands.map { (command, sources) -> command(command, sources) },
@@ -120,6 +130,7 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
             screen.journeys += at.stretch.journey
             screen.sources += place(block.place)
             val shown = shownIn(block, at.stretch.model)
+            named += shown
             shown.forEach { screensOf.getOrPut(it) { linkedSetOf() } += screen }
             screen.views += shown.map { at.stretch.view(it) }
             if (shown.isEmpty() && at.position == 0) at.stretch.previous?.let { starting += screen to it }
@@ -246,7 +257,8 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
 
     /**
      * The events of an action, each with the screen it leads to (spec:flows/navigation-map#nav-r4), and what comes back from it. When
-     * something comes back, an event with nothing after it is what the ZDL publishes, and no result for the person (spec:flows/navigation-map#nav-r18).
+     * something comes back, an event with nothing after it is what the ZDL publishes, and no result for the person (spec:flows/navigation-map#nav-r18),
+     * unless it says that the command did not end well: then nothing came back (spec:flows/navigation-map#nav-r25).
      */
     private fun outcomes(action: Action): List<Outcome> {
         val times = linkedMapOf<String, MutableList<Triple<Stretch, Event, After>>>()
@@ -261,7 +273,7 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
             }
         }
         val answers = answers(action)
-        return times.filterNot { (_, all) -> answers.isNotEmpty() && all.all { it.third.isNothing } }.map { (id, all) ->
+        return times.filterNot { (_, all) -> answers.isNotEmpty() && all.all { it.third.isNothing } && !action.command.isFailure(all.first().second.name) }.map { (id, all) ->
             val event = all.first().second
             val toFrom = screensFrom[id].orEmpty()
             val arrival = all.firstNotNullOfOrNull { (stretch, _, after) -> arrival(stretch.model, after.views) }
@@ -333,8 +345,11 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
 
     private fun built(action: Action, events: List<Outcome>): NavigationAction {
         val command = action.command
-        events.forEach { event -> event.to?.let { join(action.id, it.id, NavigationEdgeKind.SUCCESS, event.name) } }
-        val results = events.map { NavigationResult(it.kind, it.name, if (it.kind == NavigationResultKind.VIEW) Names.titleOfQuery(it.name) else Names.title(it.name), null, it.to?.id, staysOnForm = false, page = null, it.arrival) } +
+        val (failures, successes) = events.partition { it.kind == NavigationResultKind.EVENT && command.isFailure(it.name) }
+        successes.forEach { event -> event.to?.let { join(action.id, it.id, NavigationEdgeKind.SUCCESS, event.name) } }
+        failures.forEach { event -> event.to?.let { join(action.id, it.id, NavigationEdgeKind.FAILURE, event.name) } }
+        val results = successes.map { NavigationResult(it.kind, it.name, if (it.kind == NavigationResultKind.VIEW) Names.titleOfQuery(it.name) else Names.title(it.name), null, it.to?.id, staysOnForm = false, page = null, it.arrival) } +
+            failures.map { NavigationResult(it.kind, it.name, Names.title(it.name), null, it.to?.id, staysOnForm = it.to == null, page = null, it.arrival, isFailure = true) } +
             command.errors.map { error ->
                 val page = UiPage.afterFailure(command, error)
                 val to = page?.let { screensOf(it, action.screen) }?.let { found -> found.firstOrNull { it.journeys.any(action.journeys::contains) } ?: found.firstOrNull() }
@@ -350,7 +365,7 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
             find("nav.input-missing", Severity.WARNING, "'${command.name}' needs ${missing.joinToString(", ")}, which no screen shows before and nobody knows by heart.", missingAt(action, missing), action.screen, action)
         }
         return NavigationAction(
-            action.id, action.screen.id, command.id, command.module, command.service, command.aggregate, command.name, Names.title(command.name), command.description, command.method != null, fieldsFrom(command), command.states,
+            action.id, action.screen.id, command.id, command.module, command.service, command.aggregate, command.name, labels[command] ?: command.name, Names.title(command.name), command.description, command.method != null, fieldsFrom(command), command.states,
             input, results, action.journeys.names(), action.sources.toList(), zdls.placeOf(command),
         )
     }
@@ -453,11 +468,32 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
         val last = mutableMapOf<Pair<Journey, String?>, Screen>()
         stretches.forEach { stretch ->
             if (stretch.startsAgain) last.clear()
-            stretch.blocks.filter { it.isPerson }.map { screen(it as Trigger) }.forEach { screen ->
+            stretch.blocks.filter { it.isPerson && !isAfterFailure(stretch.model, it) }.map { screen(it as Trigger) }.forEach { screen ->
                 val before = last.put(stretch.journey to screen.actor, screen) ?: return@forEach
                 if (before != screen && !leads(before, screen)) join(before.id, screen.id, NavigationEdgeKind.NEXT, stretch.journey.name)
             }
         }
+    }
+
+    /** An ending of its own, written after the one where all goes well: nobody goes on from that one to it (spec:flows/navigation-map#nav-r25). */
+    private fun isAfterFailure(model: NavigationModel, screen: EventModelBlock): Boolean =
+        model.before(screen).flatMap { if (it is View) model.before(it) else listOf(it) }.filterIsInstance<Event>()
+            .any { event -> model.before(event).filterIsInstance<Command>().any { zdls.operation(model, it, it.context).isFailure(event.name) } }
+
+    /** spec:flows/navigation-map#nav-r21 */
+    private fun sequences(): List<NavigationSequence> {
+        val steps = linkedMapOf<Pair<Journey, String?>, MutableList<String>>()
+        fun step(journey: Journey, actor: String?, id: String) = steps.getOrPut(journey to actor) { mutableListOf() }.let { if (it.lastOrNull() != id) it += id }
+        forEachBlock { at, block, _ ->
+            val (model, journey) = at.stretch.model to at.stretch.journey
+            when {
+                block.isPerson -> screen(block as Trigger).let { step(journey, it.actor, it.id) }
+                block is Command -> model.before(block).filter { it.isPerson }.map { screen(it as Trigger) }.distinct().forEach { step(journey, it.actor, "${it.id}/${zdls.operation(model, block, block.context).id}") }
+                // the one of a screen that is written there is on it, and a response stays where its command is
+                block is View && block !in named && !model.isForNobody(block) -> screensOf[block]?.let { own -> own.firstOrNull { journey in it.journeys } ?: own.first() }?.let { step(journey, it.actor, it.id) }
+            }
+        }
+        return steps.map { (key, ids) -> NavigationSequence(key.first.name, key.first.file, key.second, ids) }
     }
 
     private fun leads(from: Screen, to: Screen): Boolean {
@@ -484,7 +520,7 @@ internal class NavigationBuilder(private val models: List<NavigationModel>, priv
     private fun built(view: Operation, sources: Set<NavigationPlace>): NavigationView {
         val output = if (view.isInZdl) zdls.outputOf(view) else inputOf(view)
         return NavigationView(
-            view.id, view.module, view.service, view.name, Names.titleOfQuery(view.name), view.description, kindOf(view, output), fieldsFrom(view),
+            view.id, view.module, view.service, view.name, labels[view] ?: listOfNotNull(view.aggregate ?: view.module, view.name).joinToString("."), Names.titleOfQuery(view.name), view.description, kindOf(view, output), fieldsFrom(view),
             view.type, zdls.inputOf(view), output, sources.toList(), zdls.placeOf(view), zdls.diagramOf(view),
         )
     }

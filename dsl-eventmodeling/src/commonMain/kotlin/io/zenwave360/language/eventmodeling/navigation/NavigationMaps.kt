@@ -27,9 +27,14 @@ class NavigationMaps(private val modeling: EventModeling = EventModeling()) {
      */
     fun isInMap(path: String, eventModelFile: String): Boolean = folder(path) == folder(eventModelFile) && modeling.isEventModel(Paths.name(path))
 
-    /** The map of some event models of one folder. The paths of all the files are of the same kind, as in [EventModeling.check]. */
+    /**
+     * The map of some event models, those of one folder or of a project. The paths of all the files are of the same kind, as in
+     * [EventModeling.check]. With [only], the path of one of them, it has what that one says, and the others only tell where it leads
+     * (spec:flows/navigation-map#nav-r22).
+     */
     @JvmOverloads
-    fun read(eventModels: List<EventModelFile>, zdls: List<ZdlFile>, zfls: List<ZflFile> = emptyList()): NavigationReading = map(eventModels, zdls, zfls).first
+    fun read(eventModels: List<EventModelFile>, zdls: List<ZdlFile>, zfls: List<ZflFile> = emptyList(), only: String? = null): NavigationReading =
+        map(eventModels, zdls, zfls).first.let { reading -> if (only == null) reading else NavigationReading(reading.graph.only(Paths.key(only)), reading.problems) }
 
     /** The map, and its conflicts with the ZDLs. */
     private fun map(eventModels: List<EventModelFile>, zdls: List<ZdlFile>, zfls: List<ZflFile>): Pair<NavigationReading, List<DestinationConflict>> {

@@ -13,7 +13,7 @@ internal class UseCase(val source: DocsSource, paths: Paths, known: (String) -> 
     val title: String
     val actor: String?
     val goal: String?
-    val ends: List<String>
+    val outcomes: List<String>
     val links: List<ModelLink>
     val problems: List<String>
 
@@ -38,7 +38,7 @@ internal class UseCase(val source: DocsSource, paths: Paths, known: (String) -> 
         title = heading.orEmpty().ifEmpty { source.path.substringAfterLast('/').removeSuffix(".md") }
         actor = fields["actor"]?.joined()
         goal = fields["goal"]?.joined()
-        ends = fields["ends"].orEmpty().filter { it.isNotEmpty() }
+        outcomes = fields["outcomes"].orEmpty().filter { it.isNotEmpty() }
         links = fields["model"].orEmpty().flatMap { text -> LINK.findAll(text).map { it.groupValues[1] to it.groupValues[2] } }
             .filter { (_, href) -> "://" !in href || known(paths.resolve(source.path, href.substringBefore('#'))) }
             .map { (label, href) -> ModelLink(label.trim('`'), paths.resolve(source.path, href.substringBefore('#')), href.substringAfter('#', "").ifEmpty { null }) }
@@ -46,19 +46,18 @@ internal class UseCase(val source: DocsSource, paths: Paths, known: (String) -> 
             if (heading == null) "it has no title" else null,
             if (actor == null) "it has no actor" else null,
             if (goal == null) "it has no goal" else null,
-            if (ends.isEmpty()) "it has no ends" else null,
+            if (outcomes.isEmpty()) "it has no outcomes" else null,
             if (links.isEmpty()) "it has no link to a model" else null,
-            if (other || fields.keys.any { it !in FIELDS }) "it has text outside title, actor, goal, ends and model, which is not shown" else null,
+            if (other || fields.keys.any { it !in FIELDS }) "it has text outside title, actor, goal, outcomes and model, which is not shown" else null,
         )
     }
 
     private fun List<String>.joined(): String? = filter { it.isNotEmpty() }.joinToString(", ").ifEmpty { null }
 
     private companion object {
-        val FIELDS = setOf("actor", "goal", "ends", "model")
+        val FIELDS = setOf("actor", "goal", "outcomes", "model")
         val FIELD = Regex("^[-*] \\*\\*([A-Za-z]+):?\\*\\*:?(.*)$")
         val NESTED = Regex("^\\s+(?:[-*+]|\\d+[.)]) (.*)$")
-        val LINK = Regex("\\[([^\\]]*)\\]\\(([^)\\s]*)\\)")
     }
 }
 

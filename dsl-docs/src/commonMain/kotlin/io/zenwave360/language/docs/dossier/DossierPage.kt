@@ -19,9 +19,9 @@ import io.zenwave360.language.docs.pages.FlowContent
 import io.zenwave360.language.zdl.view.CommandAdapter
 import io.zenwave360.language.zdl.view.ZdlAggregate
 import io.zenwave360.language.zdl.view.ZdlCommand
+import io.zenwave360.language.zdl.view.ZdlCommandToMermaidClassDiagramTransformer
 import io.zenwave360.language.zdl.view.ZdlDomain
 import io.zenwave360.language.zdl.view.ZdlEventToMermaidClassDiagramTransformer
-import io.zenwave360.language.zdl.view.ZdlLifecycleToMermaidStateDiagramTransformer
 import io.zenwave360.language.zdl.view.ZdlType
 import io.zenwave360.language.zdl.view.ZdlTypeKind
 import io.zenwave360.language.zfl.semantic.ZflEndVariant
@@ -30,15 +30,19 @@ import io.zenwave360.language.zfl.semantic.ZflEndVariant
  * The document of what an outline has checked: `#` the dossier, `##` a part or a flow, `###` a use case, a block or a context,
  * `####` an aggregate or a group and `#####` a command or an event. Anchors are keyed by the ids of the outline.
  */
-internal class DossierPage(private val input: DossierInput, private val outlines: DossierOutlines = DossierOutlines(input)) {
+internal class DossierPage(private val input: DossierInput, private val outlines: DossierOutlines = DossierOutlines.of(input)) {
     private val model = outlines.model
     private val parts = shown(outlines.outline.parts)
+    private val chosen = parts.flatMap(::ids).toSet()
     private val architects = input.selection.preset == DossierPreset.ARCHITECTS
     private val page = PageText.DOSSIER
     private val problems = mutableListOf<DossierProblem>()
 
     /** Per context, the entities whose fields the document already has, with the entry where they are: each thing is written once. */
     private val opened = mutableMapOf<String, String>()
+
+    /** The parts of the event models that the document already has: each is drawn in the first use case that shows it. */
+    private val drawn = mutableSetOf<String>()
 
     /** The diagrams of the aggregates and events, by their id: both passes have the same. */
     private val diagrams = mutableMapOf<String, String>()
@@ -49,12 +53,15 @@ internal class DossierPage(private val input: DossierInput, private val outlines
         build(first)
         val found = problems.toList()
         opened.clear()
+        drawn.clear()
         return Dossier(build(first.resolve()), outlines.outline.problems + found)
     }
 
     /** What is checked under checked elements, without the groups that lose all their elements. */
     private fun shown(nodes: List<DossierNode>): List<DossierNode> = nodes.filter { it.checked && it.kind != DossierNodeKind.MISSING }.map { it.copy(children = shown(it.children)) }
         .filter { it.children.isNotEmpty() || it.kind != DossierNodeKind.PART && it.kind != DossierNodeKind.GROUP }
+
+    private fun ids(node: DossierNode): List<String> = listOf(node.id) + node.children.flatMap(::ids)
 
     private fun build(anchors: Anchors): String = buildString {
         append(anchors.heading(1, page.heading(input.title).ifEmpty { page.heading(model.system ?: model.contexts.singleOrNull()?.document?.title) }.ifEmpty { TITLE }))
@@ -65,10 +72,13 @@ internal class DossierPage(private val input: DossierInput, private val outlines
         for (part in parts) {
             append(
                 when (part.id) {
+                    Ids.ITERATION -> iteration(part, anchors)
                     Ids.USE_CASES -> useCases(part, anchors)
+                    Ids.GUARANTEES -> guarantees(part, anchors)
                     Ids.FLOWS -> part.children.joinToString("") { flow(it, anchors) }
                     Ids.BLUEPRINTS -> anchors.heading(2, "Blueprints") + part.children.joinToString("") { blueprint(it, anchors) }
                     Ids.ADRS -> adrs(part, anchors)
+                    Ids.LIFECYCLES -> lifecycles(part, anchors)
                     else -> glossary(part, anchors)
                 },
             )
@@ -103,7 +113,7 @@ internal class DossierPage(private val input: DossierInput, private val outlines
     private fun changes(anchors: Anchors): String {
         val changes = model.changes ?: return ""
         val shown = mutableSetOf<String>()
-        fun visit(node: DossierNode) { shown += node.id; node.children.forEach(::visit) }
+        fun visit(node: DossierNode) { shown += if (node.kind == DossierNodeKind.EVENT_MODEL) Ids.eventModelPart(node.id) else node.id; node.children.forEach(::visit) }
         parts.forEach(::visit)
         val contexts = (model.contexts.map { it.id } + changes.all.filter { it.element.context != null }.map { it.element.source }).distinct()
 
@@ -118,6 +128,7 @@ internal class DossierPage(private val input: DossierInput, private val outlines
             val key = when (element.kind) {
                 DossierNodeKind.USE_CASE -> USE_CASE + element.id
                 DossierNodeKind.BLUEPRINT -> CONTEXT + element.id
+                DossierNodeKind.EVENT_MODEL -> EVENT_MODEL + element.id
                 DossierNodeKind.RULE -> element.source + "#rules"
                 else -> element.id
             }
@@ -167,6 +178,67 @@ internal class DossierPage(private val input: DossierInput, private val outlines
     /** [mark] as a paragraph under the heading of the element. */
     private fun marked(id: String): String = mark(id).let { if (it.isEmpty()) "" else it + "\n\n" }
 
+    /** A link to a file of the sources, at a [line] or a [heading] of it (spec:flows/dossier#dos-r28). */
+    private fun source(path: String, line: Int? = null, heading: String? = null, label: String? = null): String {
+        val at = line?.let { "#L$it" } ?: heading?.ifEmpty { null }?.let { "#$it" }.orEmpty()
+        val name = page.code(model.paths.shown(path) + line?.let { ":$it" }.orEmpty())
+        return "[${label ?: name}](${if ("://" in path) path else Markdown.path(path)}$at)"
+    }
+
+    /** The source of an element of a model. */
+    private fun source(context: Context, elementId: String, label: String? = null): String = source(context.id, context.lineOf(elementId), label = label)
+
+    // ---- the iteration -----------------------------------------------------------------------
+
+    /** What the iteration is for and what it leaves out (spec:flows/dossier#dos-r30). */
+    private fun iteration(part: DossierNode, anchors: Anchors): String = buildString {
+        val iteration = model.iteration!!
+        append(anchors.heading(2, "Iteration " + page.heading(iteration.title), Ids.ITERATION))
+        for (block in part.children) {
+            if (block.id.endsWith(Ids.GOAL)) append("**Goal:** ").append(page.paragraph(iteration.goal!!)).append("\n\n")
+            else append("**Left out**\n\n").append(iteration.leftOut.joinToString("") { "- ${page.paragraph(it)}\n" }).append('\n')
+        }
+        append("Source: ").append(source(iteration.source.path)).append(".\n\n")
+    }
+
+    /** What must be demonstrated before release: for stakeholders what and why, for architects also how. */
+    private fun guarantees(part: DossierNode, anchors: Anchors): String = buildString {
+        val contract = model.contract!!
+        append(anchors.heading(2, "Guarantees"))
+        append(if (contract.approved == null) "Not approved yet." else "Approved: ${page.text(contract.approved)}.").append(" Source: ").append(source(contract.source.path)).append(".\n\n")
+        for (node in part.children) {
+            val guarantee = contract.guarantees.first { it.id == node.id }
+            append(anchors.heading(3, page.heading(guarantee.title), guarantee.id))
+            if (guarantee.text.isNotEmpty()) append(page.paragraph(guarantee.text)).append("\n\n")
+            for ((name, text) in guarantee.fields) {
+                val why = name.equals(WHY, ignoreCase = true)
+                if (!architects && !why) continue
+                if (name.equals("Source", ignoreCase = true)) append("- **Comes from:** ").append(linked(contract.source.path, text, anchors)) else append("- **").append(page.text(name)).append(":** ").append(page.paragraph(text))
+                append('\n')
+            }
+            append("- **Source:** ").append(source(contract.source.path, heading = guarantee.slug)).append("\n\n")
+        }
+    }
+
+    /** The [text] of the file [from], with the links to what the dossier knows. */
+    private fun linked(from: String, text: String, anchors: Anchors): String = buildString {
+        var end = 0
+        for (match in LINK.findAll(text)) {
+            append(page.paragraph(text.substring(end, match.range.first)).let { if (end > 0 && text[end] == ' ') " " + it.trimStart() else it })
+            val (label, href) = match.destructured
+            val link = ModelLink(label.trim('`'), model.paths.resolve(from, href.substringBefore('#')), href.substringAfter('#', "").ifEmpty { null })
+            if (isNotEmpty() && !last().isWhitespace() && text.getOrNull(match.range.first - 1) == ' ') append(' ')
+            append(when {
+                "://" in href -> page.paragraph(match.value)
+                anchors.has(USE_CASE + link.path) -> anchors.link(USE_CASE + link.path, page.heading(label))
+                model.knows(link.path) -> modelLink(link, anchors)
+                else -> source(link.path, heading = link.element, label = page.heading(label))
+            })
+            end = match.range.last + 1
+        }
+        append(page.paragraph(text.substring(end)).let { if (text.getOrNull(end) == ' ') " " + it.trimStart() else it })
+    }
+
     // ---- use cases ---------------------------------------------------------------------------
 
     private fun useCases(part: DossierNode, anchors: Anchors): String = buildString {
@@ -176,27 +248,48 @@ internal class DossierPage(private val input: DossierInput, private val outlines
             append(anchors.heading(3, page.heading(useCase.title), USE_CASE + node.id)).append(marked(node.id))
             useCase.actor?.let { append("- **Actor:** ").append(page.paragraph(it)).append('\n') }
             useCase.goal?.let { append("- **Goal:** ").append(page.paragraph(it)).append('\n') }
-            if (useCase.ends.isNotEmpty()) append("- **Ends:**\n").append(useCase.ends.joinToString("") { "  - ${page.paragraph(it)}\n" })
+            val taken = model.iteration?.useCases?.firstOrNull { it.path == node.id }?.outcomes.orEmpty()
+            if (useCase.outcomes.isNotEmpty()) append("- **Outcomes:**\n").append(useCase.outcomes.mapIndexed { i, text -> "  ${if (taken.isEmpty()) "-" else "${i + 1}."} ${page.paragraph(text)}\n" }.joinToString(""))
+            if (taken.isNotEmpty()) append("- **In this iteration:** ").append(if (taken.size == 1) "outcome " else "outcomes ").append(taken.joinToString(", ")).append('\n')
             if (useCase.links.isNotEmpty()) {
                 append("- **Model:** ").append(useCase.links.joinToString(", ") { modelLink(it, anchors) })
-                val contexts = useCase.links.flatMap(model::flows)
-                    .flatMap { flow -> flow.commands.mapNotNull { it.context } }.distinct()
+                val contexts = useCase.links.flatMap { link ->
+                    model.flows(link).flatMap { flow -> flow.commands.mapNotNull { it.context } } + model.eventModelParts(link).flatMap(model::reach).mapNotNull(model::contextOf)
+                }.distinct()
                 if (architects && contexts.isNotEmpty()) append(". Contexts: ").append(contexts.joinToString(", ") { contextLink(it, anchors) })
                 append('\n')
             }
-            append('\n')
+            append("- **Source:** ").append(source(node.id)).append("\n\n")
+            node.children.forEach { append(eventModel(useCase, it, anchors)) }
         }
+    }
+
+    /** The diagrams of an event model that [useCase] links to, as their author wrote them, the first time only (spec:flows/dossier#dos-r26). */
+    private fun eventModel(useCase: UseCase, node: DossierNode, anchors: Anchors): String {
+        val id = Ids.eventModelPart(node.id)
+        if (!drawn.add(id)) return ""
+        val (link, part) = useCase.links.firstNotNullOf { link -> model.eventModelParts(link).firstOrNull { it.id == id }?.let { link to it } }
+        val title = if (model.eventModelParts(link).size == 1) link.label else part.title.orEmpty()
+        return anchors.heading(4, page.heading(title).ifEmpty { page.heading(node.title) }, EVENT_MODEL + id) + marked(id) + "Source: ${source(id.substringBefore('#'), heading = part.slug)}.\n\n" + part.diagrams.joinToString("") { Markdown.fence(it.language, it.text) + "\n" }
     }
 
     /** The exact name of what a use case links to, and its context, linked when they are in the document. */
     private fun modelLink(link: ModelLink, anchors: Anchors): String {
-        model.flows(link).let { flows -> if (flows.isNotEmpty()) return flows.joinToString(", ") { anchors.link(it.id, page.heading(it.title)) } }
+        model.flows(link).let { flows -> if (flows.isNotEmpty()) return flows.joinToString(", ") { flow ->
+            page.heading(flow.title).let { if (anchors.has(flow.id)) anchors.link(flow.id, it) else source(flow.source.path, flow.flow?.sourceRef?.line, label = it) }
+        } }
+        model.eventModelParts(link).let { parts ->
+            if (parts.isNotEmpty()) return parts.joinToString(", ") { part ->
+                val label = page.heading(if (parts.size == 1) link.label else part.title ?: link.label)
+                if (anchors.has(EVENT_MODEL + part.id)) anchors.link(EVENT_MODEL + part.id, label) else source(link.path, heading = part.slug, label = label)
+            }
+        }
         val target = model.target(link) ?: return page.heading(link.label)
         val context = model.contextOf(target)!!
         if (context.id == target) return contextLink(context, anchors)
         if (context.domain.services.any { it.name == link.element }) return page.code(link.element!!) + ", in " + contextLink(context, anchors)
         val name = context.commands.firstOrNull { context.commandId(it) == target && link.element!!.endsWith("." + it.name) }?.let(context::name) ?: link.element!!
-        return anchors.link(target, page.code(name)) + ", in " + contextLink(context, anchors)
+        return (if (anchors.has(target)) anchors.link(target, page.code(name)) else source(context, target, page.code(name))) + ", in " + contextLink(context, anchors)
     }
 
     private fun contextLink(context: Context, anchors: Anchors) = anchors.link(CONTEXT + context.id, page.heading(model.title(context)))
@@ -209,7 +302,7 @@ internal class DossierPage(private val input: DossierInput, private val outlines
         return buildString {
             append(anchors.heading(2, page.heading(flow.title), flow.id)).append(marked(flow.id))
             append(FlowContent.description(flow.flow, flow.flow?.name.orEmpty(), page))
-            if (architects) append("Source: ").append(page.code(model.fileName(flow.source.path))).append(".\n\n")
+            append("Source: ").append(source(flow.source.path, flow.flow?.sourceRef?.line)).append(".\n\n")
             if (content == null || flow.flow == null) return@buildString
             val both = node.children.map { it.id }.containsAll(listOf("${flow.id}#steps", "${flow.id}#happyPath"))
             for (block in node.children) {
@@ -339,9 +432,8 @@ internal class DossierPage(private val input: DossierInput, private val outlines
             append(anchors.heading(3, page.heading(model.title(context)), CONTEXT + context.id)).append(marked(context.id))
             context.document.model.string("javadoc")?.let { append(page.javadoc(it)).append("\n\n") }
             val users = node.usedBy.filter { anchors.has(USE_CASE + it) }.map { id -> anchors.link(USE_CASE + id, page.heading(model.useCases.first { it.source.path == id }.title)) }
-            val source = if (architects) "Source: ${page.code(model.fileName(context.id))}." else ""
-            val about = listOf(if (users.isEmpty()) "" else "Used by ${users.joinToString(", ")}.", source).filter { it.isNotEmpty() }
-            if (about.isNotEmpty()) append(about.joinToString(" ")).append("\n\n")
+            if (users.isNotEmpty()) append("Used by ${users.joinToString(", ")}. ")
+            append("Source: ").append(source(context.id)).append(".\n\n")
             if (architects) append(leftOut(context, shown))
             for (group in node.children) {
                 val ids = group.children.map { it.id }
@@ -389,12 +481,13 @@ internal class DossierPage(private val input: DossierInput, private val outlines
         return if (rows.isEmpty()) "" else anchors.heading(4, "APIs") + table(listOf("Operation", "Command"), rows)
     }
 
-    /** Its lifecycle in view and its fields folded (spec:flows/dossier#dos-r20). */
+    /** Its class diagram, its lifecycle and its fields folded (spec:flows/dossier#dos-r20). */
     private fun aggregate(context: Context, aggregate: ZdlAggregate, id: String, anchors: Anchors): String = buildString {
-        val domain = context.domain
         append(anchors.heading(4, "Aggregate " + page.code(aggregate.name), id)).append(marked(id))
         aggregate.javadoc?.let { append(page.javadoc(it)).append("\n\n") }
-        append(diagram(id) { ZdlLifecycleToMermaidStateDiagramTransformer().transform(domain, aggregate)?.mermaid })
+        append("Source: ").append(source(context, id)).append(".\n\n")
+        if (id + Ids.CLASSES in chosen) append(diagram(id + Ids.CLASSES) { context.classDiagrams[aggregate.name] })
+        if (id + Ids.STATES in chosen) append(diagram(id + Ids.STATES) { context.lifecycles[aggregate.name]?.mermaid })
         append(fields(context, "Fields of", aggregate.root, id, anchors))
     }
 
@@ -403,6 +496,7 @@ internal class DossierPage(private val input: DossierInput, private val outlines
     private fun entity(context: Context, entity: ZdlType, id: String, anchors: Anchors): String = buildString {
         append(anchors.heading(4, "Entity " + page.code(entity.name), id)).append(marked(id))
         entity.javadoc?.let { append(page.javadoc(it)).append("\n\n") }
+        append("Source: ").append(source(context, id)).append(".\n\n")
         append(fields(context, "Fields of", entity.name, id, anchors))
     }
 
@@ -433,8 +527,15 @@ internal class DossierPage(private val input: DossierInput, private val outlines
             "Input" to input,
             "Output" to output,
             "Errors" to errors,
+            "Source" to listOf(source(context, id)),
         )
         append(lines(lines, command.javadoc))
+        if (id + Ids.CLASSES in chosen) {
+            val diagram = diagram(id + Ids.CLASSES) {
+                ZdlCommandToMermaidClassDiagramTransformer { client(context, it)?.domain }.transform(context.domain, command.owner, command.name)?.mermaid
+            }
+            if (diagram.isNotEmpty()) append(details("Diagram of ${context.name(command)}", diagram))
+        }
         append(folded)
     }
 
@@ -486,6 +587,7 @@ internal class DossierPage(private val input: DossierInput, private val outlines
                     "Channel" to listOfNotNull(event.channel?.let(page::code)),
                     "Topic" to listOfNotNull(event.topic?.let(page::code)),
                     "Key" to listOfNotNull(event.key?.let(page::code)),
+                    "Source" to listOf(source(context, id)),
                 ),
                 event.javadoc,
             ),
@@ -541,18 +643,19 @@ internal class DossierPage(private val input: DossierInput, private val outlines
         if (own.isEmpty()) return ""
         val (elsewhere, inside) = typesInside(context, type, anchors).partition { "${context.id}#$it" in opened }
         (inside + type).filter { domain.kindOf(it) == ZdlTypeKind.ENTITY }.forEach { opened["${context.id}#$it"] = entry }
-        return buildString {
-            val count = if (domain.kindOf(type) == ZdlTypeKind.ENUM) domain.enumValues(type).size else fieldsOf(domain, type).size
-            // The summary is one line of plain text, as the preview needs (MP-R21).
-            append("<details>\n<summary>").append(Markdown.inline((listOf("$label $type") + marks).joinToString(", ") + " ($count)").replace(Regex("[<>&]"), "")).append("</summary>\n\n")
+        val count = if (domain.kindOf(type) == ZdlTypeKind.ENUM) domain.enumValues(type).size else fieldsOf(domain, type).size
+        return details((listOf("$label $type") + marks).joinToString(", ") + " ($count)", buildString {
             append(own)
             for (nested in inside) fieldTable(context, nested, anchors).let { if (it.isNotEmpty()) append(page.code(nested)).append("\n\n").append(it) }
             for ((where, types) in elsewhere.groupBy { opened.getValue("${context.id}#$it") }) {
                 append(types.joinToString(", ") { page.code(it) }).append(if (types.size == 1) " is" else " are").append(" in ").append(anchors.link(where, page.code(where.substringAfterLast('.')))).append(".\n\n")
             }
-            append("</details>\n\n")
-        }
+        })
     }
+
+    /** A folded block with [body], which ends with an empty line. The summary is one line of plain text, as the preview needs (MP-R21). */
+    private fun details(summary: String, body: String): String =
+        "<details>\n<summary>${Markdown.inline(summary).replace(Regex("[<>&]"), "")}</summary>\n\n$body</details>\n\n"
 
     private fun fieldTable(context: Context, type: String, anchors: Anchors): String {
         val domain = context.domain
@@ -572,10 +675,23 @@ internal class DossierPage(private val input: DossierInput, private val outlines
     private fun typeName(type: String, array: Boolean): String =
         if (array && type.matches(Regex("[A-Za-z0-9_.]+"))) Markdown.code("$type[]") else page.code(type) + if (array) "\\[\\]" else ""
 
+    /** The states of the aggregates apart from the design, for the ones who do not read the blueprints (spec:flows/dossier#dos-r29). */
+    private fun lifecycles(part: DossierNode, anchors: Anchors): String = anchors.heading(2, "Lifecycles") + part.children.joinToString("") { node ->
+        val id = Ids.lifecycleAggregate(node.id)
+        val context = model.contextOf(id)!!
+        val aggregate = context.aggregates.first { context.aggregateId(it) == id }
+        buildString {
+            append(anchors.heading(3, page.code(aggregate.name), node.id))
+            aggregate.javadoc?.let { append(page.javadoc(it)).append("\n\n") }
+            append(if (model.contexts.size > 1) "In ${contextLink(context, anchors)}. " else "").append("Source: ").append(source(context, id)).append(".\n\n")
+            append(diagram(id + Ids.STATES) { context.lifecycles[aggregate.name]?.mermaid })
+        }
+    }
+
     // ---- ADRs and glossary -------------------------------------------------------------------
 
     private fun adrs(part: DossierNode, anchors: Anchors): String =
-        anchors.heading(2, "Architecture decisions") + part.children.joinToString("") { "- ${page.heading(it.title)}: ${page.code(model.fileName(it.id))}\n" } + "\n"
+        anchors.heading(2, "Architecture decisions") + part.children.joinToString("") { "- ${page.heading(it.title)}: ${source(it.id)}\n" } + "\n"
 
     private fun glossary(part: DossierNode, anchors: Anchors): String {
         val rows = part.children.map { node ->
@@ -596,12 +712,13 @@ internal class DossierPage(private val input: DossierInput, private val outlines
     }
 
     private companion object {
+        const val WHY = "Why it matters"
         const val TITLE = "Dossier"
 
         /** The names that a line of the changes tells, of each thing. */
         const val MAX_NAMES = 8
         val CHANGED_KINDS = listOf(
-            DossierNodeKind.USE_CASE to "Use cases", DossierNodeKind.FLOW to "Flows", DossierNodeKind.BLUEPRINT to "Bounded contexts", DossierNodeKind.COMMAND to "Commands", DossierNodeKind.AGGREGATE to "Aggregates",
+            DossierNodeKind.USE_CASE to "Use cases", DossierNodeKind.EVENT_MODEL to "Event models", DossierNodeKind.FLOW to "Flows", DossierNodeKind.BLUEPRINT to "Bounded contexts", DossierNodeKind.COMMAND to "Commands", DossierNodeKind.AGGREGATE to "Aggregates",
             DossierNodeKind.ENTITY to "Entities", DossierNodeKind.EVENT to "Events", DossierNodeKind.RULE to "Rules",
         )
         val LIST_ITEM = Regex("^(?:[-*+]|\\d+[.)])[ \\t]")
@@ -609,5 +726,8 @@ internal class DossierPage(private val input: DossierInput, private val outlines
         /** The key prefixes of the headings of a context and of a use case, whose ids are the paths of their files. */
         const val CONTEXT = "context:"
         const val USE_CASE = "useCase:"
+
+        /** The one of a part of an event model. */
+        const val EVENT_MODEL = "eventModel:"
     }
 }

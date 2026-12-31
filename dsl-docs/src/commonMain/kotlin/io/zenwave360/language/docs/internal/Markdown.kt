@@ -16,6 +16,21 @@ internal object Markdown {
         append('\n')
     }
 
+    /** A path as the target of a link: `/` and `.` stay, and nothing in it can close the link. */
+    fun path(path: String): String = buildString {
+        for (byte in path.encodeToByteArray()) {
+            val c = (byte.toInt() and 0xff).toChar()
+            if (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in "/._~-") append(c)
+            else append('%').append((byte.toInt() and 0xff).toString(16).uppercase().padStart(2, '0'))
+        }
+    }
+
+    /** A block of code that nothing in [text] can close. */
+    fun fence(language: String, text: String): String {
+        val marks = "`".repeat(maxOf(3, (Regex("`{3,}").findAll(text).maxOfOrNull { it.value.length } ?: 0) + 1))
+        return "$marks$language\n${text.trimEnd()}\n$marks\n"
+    }
+
     fun mermaid(diagram: String): String = "```mermaid\n${diagram.trimEnd()}\n```\n"
 
     /** A table, or nothing when there are no rows. Cells are kept on one line and `|` is escaped. */

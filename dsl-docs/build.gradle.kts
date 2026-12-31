@@ -30,6 +30,8 @@ kotlin {
             dependencies {
                 // Diagrams and model views come from dsl-views (and dsl-kotlin through it).
                 api(project(":dsl-views"))
+                // The event models that the use cases of a dossier link to.
+                implementation(project(":dsl-eventmodeling"))
                 implementation("it.krzeminski:snakeyaml-engine-kmp:4.0.1")
                 // Needed on the compile classpath to name MermaidSequenceRenderMode, a serializable enum of dsl-views.
                 implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")

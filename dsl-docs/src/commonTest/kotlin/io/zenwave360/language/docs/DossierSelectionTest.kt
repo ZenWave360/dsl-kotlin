@@ -11,7 +11,7 @@ class DossierSelectionTest {
 
     private val docs = DslDocs()
 
-    private fun useCase(path: String, links: String) = DocsSource(SourceKind.USE_CASE, path, "# $path\n\n- **Actor:** Ann\n- **Goal:** g\n- **Ends:**\n  - e\n- **Model:** $links\n")
+    private fun useCase(path: String, links: String) = DocsSource(SourceKind.USE_CASE, path, "# $path\n\n- **Actor:** Ann\n- **Goal:** g\n- **Outcomes:**\n  - e\n- **Model:** $links\n")
 
     private val alpha = DocsSource(
         SourceKind.ZDL, "a.zdl",
@@ -126,7 +126,7 @@ class DossierSelectionTest {
     @Test
     fun anOrderMadeByHandSurvivesAnotherPresetAndBack() {
         fun DossierInput.order(change: (List<DossierItem>) -> List<DossierItem>) = with(selection.copy(items = change(selection.items!!)))
-        assertEquals(listOf("useCases", "glossary", "flows", "blueprints", "adrs"), parts(all.stakeholders()))
+        assertEquals(listOf("useCases", "glossary", "flows", "lifecycles", "blueprints", "adrs"), parts(all.stakeholders()))
         assertEquals(parts(all), parts(all.stakeholders().backToArchitects()))
         // Also when it is the order of the other preset.
         val same = all.order { items -> parts(all.stakeholders()).map { id -> items.first { it.id == id } } }

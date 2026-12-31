@@ -25,7 +25,7 @@ class NavigationExamplesTest {
         assertEquals(mermaid.withoutPlaces(), graph("emlang/customer-order.em.yaml").withoutPlaces())
         assertEquals(listOf("Customer gets the piece", "Customer is too late", "Customer gets the order cancelled"), mermaid.screens.first().journeys)
         val order = "Customer.?OrdersCheckout.OrdersCheckoutService.getOrder"
-        assertEquals(listOf("startOrderCheckout SUCCESS $order [PaymentCaptured, OrderCancelled]", "startOrderCheckout SUCCESS Customer.Checkout [StockUnavailable]"), mermaid.arrows())
+        assertEquals(listOf("startOrderCheckout SUCCESS $order [PaymentCaptured, OrderCancelled]", "startOrderCheckout FAILURE Customer.Checkout [StockUnavailable]"), mermaid.arrows())
         // all the endings in one diagram are one journey, with the name of the file
         assertEquals(mermaid.withoutPlaces(journeys = false).arrows(), graph("mermaid/customer-order-all-endings.mmd").arrows())
     }

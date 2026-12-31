@@ -42,13 +42,14 @@ data class DossierSince(val label: String, val sources: List<DocsSource>, val mi
 /**
  * Everything a dossier needs: nothing is read from the filesystem or git.
  *
- * [sources] are the use cases, flows, models, ADRs and `GLOSSARY.md`, in the order to offer them. Their paths are relative to one
+ * [sources] are the use cases, event models, flows, models, ADRs and `GLOSSARY.md`, in the order to offer them. Their paths are relative to one
  * folder, also the ones of other repositories, because the links between them are resolved from these paths. They are also the ids of
  * the elements in a saved selection, so that folder must be the same every time a dossier file is opened: fix one per file, such as
  * its own folder, whatever the workspace is. They are as on disk, not encoded, or the address of a file that is not there, such as
  * `https://…`. [base] is where that folder is, as a path from the root of the disk or of the workspace: with it a link that leaves the
  * folder and comes back, `../flows/buy.zfl` inside `flows`, finds `buy.zfl`. [title] defaults to what the titles of the models share. [date] is printed only when given, so the output never depends on the clock. With [since] the document says what changed.
- * It is not part of the selection, and has nothing to do with [base].
+ * It is not part of the selection, and has nothing to do with [base]. [root] is where the repository is, a path as [base]: with both, the
+ * document names each file by its path from there (spec:flows/dossier#dos-r32). Without them, by its path from the folder of the dossier.
  */
 @Serializable
 data class DossierInput(
@@ -59,6 +60,7 @@ data class DossierInput(
     val versions: List<DossierVersion> = emptyList(),
     val base: String? = null,
     val since: DossierSince? = null,
+    val root: String? = null,
 )
 
 /** One change of a selection, what [DslDocs.dossierCheck], [DslDocs.dossierFull] and [DslDocs.dossierPreset] do. */
@@ -92,7 +94,8 @@ data class DossierResult(
  * The [items] are the tree of [DossierOutline.parts], each node with only its `id`, `checked`, `full`, `new`, `byHand`, `stale` and, as
  * `items`, its `children`: a client that has the outline as JSON can write them, in another order too. Without `new` they are the items
  * to save in the file, where nothing is new any more, see [saved]. [ordered] says that the parts are in an order made by hand, which
- * another preset keeps; a client only passes it on.
+ * another preset keeps; a client only passes it on. [from] is the file the dossier was made from: an iteration gives the use cases, in
+ * its order; a project, that every source is of it; and any other file only says it (spec:flows/dossier#dos-r30).
  */
 @Serializable
 @OptIn(ExperimentalSerializationApi::class)
@@ -102,6 +105,7 @@ data class DossierSelection(
     val items: List<DossierItem>? = null,
     @EncodeDefault val version: Int = VERSION,
     val ordered: Boolean = false,
+    val from: String? = null,
 ) {
     /** The selection to save in the file: the user has seen what is new. */
     fun saved(): DossierSelection {
@@ -151,6 +155,12 @@ enum class DossierNodeKind {
 
     /** An entity that no aggregate has. */
     ENTITY,
+
+    /** A diagram of an event model, inside each use case that links to it. */
+    EVENT_MODEL,
+
+    /** What the verification contract of an iteration asks to demonstrate. */
+    GUARANTEE,
 
     /** A saved element that the sources do not have now. It keeps its place and its check, for when its source is back. */
     MISSING,
@@ -206,6 +216,9 @@ enum class DossierProblemKind {
 
     /** A checked element that no longer exists. */
     VANISHED,
+
+    /** Commands of the API that no use case reaches, in a service where one does. */
+    UNREACHED,
 }
 
 /** Something wrong in the file [source], or in the element [item] of the selection. The [message] is for a person and has neither. */

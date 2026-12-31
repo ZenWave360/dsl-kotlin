@@ -13,6 +13,7 @@ import io.zenwave360.language.zfl.semantic.Severity
  */
 data class NavigationGraph(
     val screens: List<NavigationScreen>,
+    val sequences: List<NavigationSequence>,
     val actions: List<NavigationAction>,
     val views: List<NavigationView>,
     val commands: List<NavigationCommand>,
@@ -58,8 +59,14 @@ data class NavigationScreen(
 )
 
 /**
+ * What one person does in a journey, step by step as the author wrote it (spec:flows/navigation-map#nav-r21). [steps] are the ids of its
+ * screens and actions, and the same one may be there again later. [name] is the heading of the journey, or the name of its [file].
+ */
+data class NavigationSequence(val name: String, val file: String, val actor: String?, val steps: List<String>)
+
+/**
  * A command on a screen (spec:flows/navigation-map#nav-r3), the one of [NavigationGraph.commands] with the id [command]. [isInZdl] is false when it is in no ZDL, and then nobody knows its errors,
- * and its input is what the event model writes, as [fieldsFrom] says: null when nothing does. [aggregate] is the one it changes, null when no ZDL says it. [states] are the ones where it can be used, none when it is in any. [zdl] is where the ZDL has it.
+ * and its input is what the event model writes, as [fieldsFrom] says: null when nothing does. [label] is the command as the event model writes it, `Booking.bookSlot`. [aggregate] is the one it changes, null when no ZDL says it. [states] are the ones where it can be used, none when it is in any. [zdl] is where the ZDL has it.
  */
 data class NavigationAction(
     val id: String,
@@ -69,6 +76,7 @@ data class NavigationAction(
     val service: String?,
     val aggregate: String?,
     val name: String,
+    val label: String,
     val title: String,
     val description: String?,
     val isInZdl: Boolean,
@@ -125,7 +133,8 @@ enum class NavigationArrival {
 /**
  * An event or an error of a command, or a view that comes back from it (spec:flows/navigation-map#nav-r4, nav-r18). [to] is the screen it leads to, null when it leads to none. An
  * error [staysOnForm] when its `@ui` does not say a page; [page] is the one it says, which may be on no screen.
- * [arrival] is null for an error, and when nothing says it.
+ * [arrival] is null for an error, and when nothing says it. An event that [isFailure] is what the ZDL publishes when the command does not end
+ * well (spec:flows/navigation-map#nav-r25); it [staysOnForm] when it leads to no screen.
  */
 data class NavigationResult(
     val kind: NavigationResultKind,
@@ -136,6 +145,7 @@ data class NavigationResult(
     val staysOnForm: Boolean,
     val page: String?,
     val arrival: NavigationArrival? = null,
+    val isFailure: Boolean = kind == NavigationResultKind.ERROR,
 )
 
 enum class NavigationViewKind { LIST, DETAIL }
@@ -150,6 +160,8 @@ data class NavigationView(
     val module: String?,
     val service: String?,
     val name: String,
+    /** As the event model writes it, `Booking.listMyBookings`. */
+    val label: String,
     val title: String,
     val description: String?,
     val kind: NavigationViewKind?,
@@ -185,7 +197,7 @@ data class NavigationCommand(
 
 /**
  * An event of the event models (spec:flows/navigation-map#nav-r20). [fields] are taken as those of a view, and [reactions] are what the
- * ZDLs and the ZFLs do with it. [diagram] is the one of spec:dsl-kotlin/zdl-diagrams#zd-r2 in Mermaid, null when it is in no ZDL.
+ * ZDLs and the ZFLs do with it. It [isFailure] when every command that publishes it does so without ending well. [diagram] is the one of spec:dsl-kotlin/zdl-diagrams#zd-r2 in Mermaid, null when it is in no ZDL.
  */
 data class NavigationEvent(
     val id: String,
@@ -200,6 +212,7 @@ data class NavigationEvent(
     val sources: List<NavigationPlace>,
     val zdl: NavigationPlace?,
     val diagram: String?,
+    val isFailure: Boolean = false,
 )
 
 enum class NavigationReactionKind {

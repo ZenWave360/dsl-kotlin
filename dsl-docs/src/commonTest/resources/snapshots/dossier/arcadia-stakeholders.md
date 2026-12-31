@@ -12,6 +12,7 @@ Stakeholders · 2026-12-24
 - [Use cases](#use-cases)
 - [Glossary](#glossary)
 - [Place order flow](#place-order-flow)
+- [Lifecycles](#lifecycles)
 
 ## Use cases
 
@@ -19,21 +20,23 @@ Stakeholders · 2026-12-24
 
 - **Actor:** Customer
 - **Goal:** get a piece of a limited edition before it sells out, and pay only if the order goes ahead
-- **Ends:**
+- **Outcomes:**
   - the order is confirmed, paid and scheduled for shipping, and the customer is told
   - the edition is sold out: no order is created and nothing is charged
   - the order is cancelled, because the payment, the shipping or the time to pay failed: nothing is charged
   - the order ends in one of these ways, but the message to the customer cannot be delivered
 - **Model:** [Place order flow](#place-order-flow)
+- **Source:** [`arcadia-editions-architecture/use-cases/place-an-order.md`](arcadia-editions-architecture/use-cases/place-an-order.md)
 
 ### Put a product on sale
 
 - **Actor:** Catalog manager
 - **Goal:** let customers buy a limited edition from its launch date
-- **Ends:**
+- **Outcomes:**
   - the product is published, and is on sale from its launch date
   - it is refused, because the product is already published or is retired
-- **Model:** `publishProduct`, in Product Catalog
+- **Model:** [`publishProduct`](arcadia-editions-modulith-api/catalog-products-domain-model.zdl#L90), in Product Catalog
+- **Source:** [`arcadia-editions-architecture/use-cases/put-a-product-on-sale.md`](arcadia-editions-architecture/use-cases/put-a-product-on-sale.md)
 
 ## Glossary
 
@@ -72,6 +75,8 @@ payment has started, payment owns the end: at most 3 attempts of at most
 
 Redelivery: every policy is a no-op, with no event, when the aggregate is
 already in a target state of that command.
+
+Source: [`arcadia-editions-architecture/business-flows/place-order-flow.zfl:70`](arcadia-editions-architecture/business-flows/place-order-flow.zfl#L70).
 
 ### Happy path
 
@@ -121,3 +126,154 @@ Always true:
 - `noOrderWithoutStock`: When stock is unavailable there is neither an Order nor a Payment
 - `amountsMatch`: Payment.amount and currency equal Order.totalAmount and currency
 - `contentsMatch`: Fulfillment.items and shippingAddress equal those of the Order
+
+## Lifecycles
+
+### `Order`
+
+In Orders Checkout. Source: [`arcadia-editions-modulith-api/orders-checkout-domain-model.zdl:27`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L27).
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> CREATED : startOrderCheckout
+    CREATED --> CONFIRMED : confirmOrder
+    CREATED --> CANCELLED : cancelOrder
+    CONFIRMED --> CANCELLED : cancelOrder
+    CANCELLED --> [*]
+```
+
+### `StockReservation`
+
+In Catalog Inventory. Source: [`arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl:25`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L25).
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> RESERVED : reserveStock
+    RESERVED --> RELEASED : releaseStock, expireReservation
+    CONFIRMED --> RELEASED : releaseStock
+    RESERVED --> CONFIRMED : confirmStockReservation
+    RELEASED --> [*]
+```
+
+### `Payment`
+
+In Payments Processing. Source: [`arcadia-editions-modulith-api/payments-processing-domain-model.zdl:26`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L26).
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> AUTHORIZATION_REQUESTED
+    AUTHORIZATION_REQUESTED --> AUTHORIZED : authorizePayment, reauthorizePayment
+    AUTHORIZATION_REQUESTED --> DECLINED : authorizePayment, reauthorizePayment
+    AUTHORIZATION_REQUESTED --> FAILED : authorizePayment, reauthorizePayment
+    FAILED --> FAILED : retryPayment
+    FAILED --> RETRY_EXHAUSTED : retryPayment
+    AUTHORIZED --> CAPTURED : capturePayment
+    AUTHORIZED --> CAPTURE_FAILED : capturePayment
+    AUTHORIZED --> VOIDED : voidPayment
+    AUTHORIZED --> VOID_FAILED : voidPayment
+    CAPTURE_FAILED --> VOIDED : voidPayment
+    CAPTURE_FAILED --> VOID_FAILED : voidPayment
+    DECLINED --> [*]
+    RETRY_EXHAUSTED --> [*]
+    CAPTURED --> [*]
+    VOIDED --> [*]
+    VOID_FAILED --> [*]
+```
+
+### `Fulfillment`
+
+In Fulfillment Shipping. Source: [`arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl:26`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L26).
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> SCHEDULED : scheduleFulfillment
+    [*] --> FAILED : scheduleFulfillment
+    SCHEDULED --> READY_TO_SHIP : markReadyToShip
+    SCHEDULED --> CANCELLED : cancelFulfillment
+    READY_TO_SHIP --> CANCELLED : cancelFulfillment
+    FAILED --> [*]
+    CANCELLED --> [*]
+```
+
+### `Notification`
+
+In Notifications Consumer. Source: [`arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl:26`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L26).
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> PENDING
+    [*] --> SENT : sendOrderConfirmation, sendStockUnavailableNotification, sendOrderCancelledNotification
+    [*] --> FAILED : sendOrderConfirmation, sendStockUnavailableNotification, sendOrderCancelledNotification
+    SENT --> [*]
+    FAILED --> [*]
+    PENDING --> [*]
+```
+
+### `Product`
+
+In Product Catalog. Source: [`arcadia-editions-modulith-api/catalog-products-domain-model.zdl:21`](arcadia-editions-modulith-api/catalog-products-domain-model.zdl#L21).
+
+```mermaid
+---
+config:
+  theme: default
+  themeVariables:
+    lineColor: "#888888"
+    edgeLabelBackground: "#ffffff"
+    transitionColor: "#888888"
+    transitionLabelColor: "#111111"
+---
+stateDiagram-v2
+    [*] --> DRAFT : createProduct
+    DRAFT --> DRAFT : updateProduct
+    PUBLISHED --> DRAFT : updateProduct
+    DRAFT --> PUBLISHED : publishProduct
+    DRAFT --> RETIRED : retireProduct
+    PUBLISHED --> RETIRED : retireProduct
+    RETIRED --> [*]
+```
