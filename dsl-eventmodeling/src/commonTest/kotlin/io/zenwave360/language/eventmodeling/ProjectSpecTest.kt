@@ -52,7 +52,7 @@ class ProjectSpecTest {
     fun whatIsWrongIsAtItsLineAndTheRestStays() {
         assertEquals(listOf("3: models/*.zdl has a *, and an address does not list its files"), problems("spec:", "  - {from: https://e.org/a, zdl: [models/*.zdl, b.zdl]}"))
         val unknown = read("spec:", "  - zdl: a.zdl", "    models: b.zdl")
-        assertEquals("4: Unknown key models: an entry of spec has from, useCases, eventModels, zdl, zfl, openapi, asyncapi", unknown.problems.single().let { "${it.line}: ${it.message}" })
+        assertEquals("4: Unknown key models: an entry of spec has from, useCases, eventModels, zdl, zfl, openapi, asyncapi, iterations, glossary, adrs", unknown.problems.single().let { "${it.line}: ${it.message}" })
         assertEquals("a.zdl", unknown.entries.single().files.single().path)
         assertEquals(
             listOf(
@@ -82,6 +82,47 @@ class ProjectSpecTest {
         assertEquals(listOf(paths[1], paths[5]), named(one, *paths))
         assertEquals(listOf("a/b.md", "x/a/y/a/z/b.md"), named(two, "a/b.md", "x/a/y/a/z/b.md", "b.md", "a/c.md"))
         assertTrue(nested.isPattern && nested.isAnyFolders(2) && !nested.isAnyFolders(3) && nested.matches(2, "citizen") && !nested.matches(2, ".git"))
+    }
+
+    /** spec:flows/project-spec#ps-r13, ps-r14, ps-r16. */
+    @Test
+    fun iterationsGlossaryAndAdrsHaveAConvention() {
+        fun SpecFile.text() = "${kind.key} $path $isDefault" + names?.let { " ${it.contract} ${it.report} ${it.board}" }.orEmpty()
+        val usual = "verification-contract.md assurance-report.md docs/tasks.md"
+        val iterations = "iterations docs/iterations/*/iteration.md true $usual"
+        val none = read("spec:", "  - zdl: a.zdl")
+        assertEquals(listOf(iterations, "glossary GLOSSARY.md true", "adrs docs/adr/*.md true"), none.defaults.files.map { it.text() })
+        assertEquals(1, none.entries.single().files.size)
+
+        // With the key, only what it says counts, also in another repository.
+        val own = read("spec:", "  - iterations: [plan/*.md, old/v1.md]", "  - from: ../models", "    glossary: words.md", "    adrs: adr/*.md")
+        assertEquals(emptyList(), own.problems.map { it.message } + own.defaults.files.map { it.path })
+        assertEquals(listOf("iterations plan/*.md false $usual", "iterations old/v1.md false $usual", "glossary words.md false", "adrs adr/*.md false"), own.entries.flatMap { it.files }.map { it.text() })
+    }
+
+    @Test
+    fun aGroupOfIterationsNamesWhatGoesWithThem() {
+        val spec = read("spec:", "  - from: ../plans", "    iterations:", "      files: [it/*/it.md, it/last.md]", "      contract: evc.md", "      board: https://example.com/board/7")
+        assertEquals(emptyList(), spec.problems.map { it.message })
+        val files = spec.entries.single().files
+        assertEquals(listOf("it/*/it.md 5", "it/last.md 5"), files.map { "${it.path} ${it.line}" })
+        for (names in files.map { it.names!! }) assertEquals(listOf("evc.md", "assurance-report.md", "https://example.com/board/7", "true"), listOf(names.contract, names.report, names.board, "${names.isBoardAddress}"))
+
+        // Only the board: the files are where the convention says.
+        val board = read("spec:", "  - iterations: {board: plan/board.md}").entries.single().files.single()
+        assertTrue(board.isDefault && board.path == "docs/iterations/*/iteration.md" && board.names!!.board == "plan/board.md" && !board.names!!.isBoardAddress)
+
+        val wrong = read("spec:", "  - iterations:", "      files: it/*.md", "      contract: a/evc.md", "      report:", "      board: ../tasks.md", "      archive: x")
+        assertEquals(
+            listOf(
+                "8: Unknown key archive: iterations has files, contract, report, board", "5: a/evc.md is not a name: it is a file in the folder of each iteration", "6: report has no value",
+                "7: ../tasks.md is neither a path from the root of the repository nor an address of the web",
+            ),
+            wrong.problems.map { "${it.line}: ${it.message}" },
+        )
+        assertEquals("verification-contract.md", wrong.entries.single().files.single().names!!.contract)
+        assertEquals(listOf("3: docs/iterations/*/iteration.md has a *, and an address does not list its files"), problems("spec:", "  - {from: https://e.org/a, iterations: {board: b.md}, zdl: a.zdl}"))
+        assertEquals(listOf("3: b/*.md has a *, and there is one board"), problems("spec:", "  - iterations: {board: b/*.md}"))
     }
 
     @Test

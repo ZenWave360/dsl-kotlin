@@ -65,7 +65,7 @@ internal val LINK = Regex("\\[([^\\]]*)\\]\\(([^)\\s]*)\\)")
 private fun withoutBullet(line: String): String = line.replace(BULLET, "")
 
 /** A Markdown file by its `##` headings. Each line is a whole paragraph or item of a list. */
-private class MarkdownSections(text: String) {
+internal class MarkdownSections(text: String) {
     class Section(val heading: String, val slug: String, val lines: List<String>)
 
     val title: String?

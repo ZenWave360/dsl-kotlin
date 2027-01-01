@@ -17,10 +17,30 @@ enum class SpecFileKind(val key: String) {
     ZFL("zfl"),
     OPENAPI("openapi"),
     ASYNCAPI("asyncapi"),
+    ITERATIONS("iterations"),
+    GLOSSARY("glossary"),
+    ADRS("adrs"),
 }
 
-/** One path of the block, as it is written, with its [line] from 1. A `*` stands for any text of one name, and a `**` for any number of folders, none included. */
-class SpecFile(val kind: SpecFileKind, val path: String, val line: Int) {
+/**
+ * What goes with the files of `iterations` (spec:flows/project-spec#ps-r14). [contract] and [report] are names of files in the folder of
+ * an iteration. [board] is a path from the root of the repository of the `project.md`, whatever the `from` of the entry, or an address.
+ */
+class IterationNames(val contract: String, val report: String, val board: String) {
+    val isBoardAddress: Boolean get() = ProjectSpec.isAddress(board)
+
+    companion object {
+        val DEFAULT = IterationNames("verification-contract.md", "assurance-report.md", "docs/tasks.md")
+    }
+}
+
+/**
+ * One path of the block, as it is written, with its [line] from 1. A `*` stands for any text of one name, and a `**` for any number of
+ * folders, none included. One that the block does not write [isDefault], and it is no error that no place has it. [names] are only of `iterations`.
+ */
+class SpecFile(val kind: SpecFileKind, val path: String, val line: Int, val isDefault: Boolean, val names: IterationNames?) {
+    constructor(kind: SpecFileKind, path: String, line: Int) : this(kind, path, line, false, null)
+
     /** The names of the path, from its place. */
     val segments: List<String> = path.split('/').filter { it.isNotEmpty() && it != "." }
     val isPattern: Boolean get() = '*' in path
@@ -61,8 +81,9 @@ class ProjectSpecProblem(val message: String, val line: Int)
 /**
  * The `spec` block of `docs/project.md` (spec:flows/project-spec#ps-r2): the files that a project uses. It only says what is written;
  * the host finds the files, place by place (spec:flows/project-spec#ps-r3). What is wrong is a problem and is left out of [entries].
+ * [defaults] are the files of the repository to look for, of the kinds that the block does not name and have a place by convention.
  */
-class ProjectSpec private constructor(val entries: List<SpecEntry>, val problems: List<ProjectSpecProblem>) {
+class ProjectSpec private constructor(val entries: List<SpecEntry>, val problems: List<ProjectSpecProblem>, val defaults: SpecEntry) {
     companion object {
         /** The block of a `project.md`, or null when it has none. */
         @JvmStatic
@@ -73,7 +94,7 @@ class ProjectSpec private constructor(val entries: List<SpecEntry>, val problems
             val root = try {
                 yamlDocuments(lines.subList(1, end).joinToString("\n")).firstOrNull()
             } catch (e: YamlEngineException) {
-                return ProjectSpec(emptyList(), listOf(e.problem().let { ProjectSpecProblem(it.message, it.line + 2) }))
+                return ProjectSpec(emptyList(), listOf(e.problem().let { ProjectSpecProblem(it.message, it.line + 2) }), SpecEntry(emptyList(), emptyList()))
             }
             val spec = (root as? MappingNode)?.value?.firstOrNull { (it.keyNode as? ScalarNode)?.value == "spec" } ?: return null
             return Reader().read(spec.keyNode, spec.valueNode)
@@ -83,16 +104,24 @@ class ProjectSpec private constructor(val entries: List<SpecEntry>, val problems
         private val ADDRESS = Regex("^[A-Za-z][A-Za-z0-9+.-]+:")
         private val DRIVE = Regex("^[A-Za-z]:")
         private const val FROM = "from"
+        private const val FILES = "files"
+        private val GROUP = listOf(FILES, "contract", "report", "board")
+        private val WEB = Regex("^https?://[^/]", RegexOption.IGNORE_CASE)
+        private val DEFAULTS = mapOf(SpecFileKind.ITERATIONS to "docs/iterations/*/iteration.md", SpecFileKind.GLOSSARY to "GLOSSARY.md", SpecFileKind.ADRS to "docs/adr/*.md")
         private val KINDS = SpecFileKind.entries.associateBy { it.key }
     }
 
     private class Reader {
         private val problems = mutableListOf<ProjectSpecProblem>()
+        /** The kinds that the block names, also in a wrong way: the convention does not count for them. */
+        private val named = mutableSetOf<SpecFileKind>()
 
         fun read(key: Node, value: Node): ProjectSpec {
             val entries = (value as? SequenceNode)?.value
             if (entries.isNullOrEmpty()) problem(key, "spec is a list of places with their files")
-            return ProjectSpec(entries.orEmpty().mapNotNull(::entry), problems)
+            val read = entries.orEmpty().mapNotNull(::entry)
+            val defaults = DEFAULTS.filterKeys { it !in named }.map { (kind, path) -> SpecFile(kind, path, key.line(), true, namesOf(kind)) }
+            return ProjectSpec(read, problems, SpecEntry(emptyList(), defaults))
         }
 
         private fun entry(node: Node): SpecEntry? {
@@ -112,13 +141,49 @@ class ProjectSpec private constructor(val entries: List<SpecEntry>, val problems
                     continue
                 }
                 known = true
+                named += kind
+                val group = field.valueNode
+                if (kind == SpecFileKind.ITERATIONS && group is MappingNode) {
+                    files += iterations(field.keyNode, group, from)
+                    continue
+                }
                 for ((path, at) in texts(name, field.keyNode, field.valueNode)) file(kind, path, at, from)?.let { files += it }
             }
             if (!known) problem(node, "This entry of spec has no files")
             return SpecEntry(from, files).takeIf { files.isNotEmpty() }
         }
 
-        private fun file(kind: SpecFileKind, written: String, node: Node, from: List<String>): SpecFile? {
+        /** The files of a group of `iterations`, with the names of what goes with them. */
+        private fun iterations(key: Node, group: MappingNode, from: List<String>): List<SpecFile> {
+            val fields = group.value.associateBy { ((it.keyNode as? ScalarNode)?.value).orEmpty() }
+            for ((name, field) in fields) if (name !in GROUP) problem(field.keyNode, "Unknown key $name: iterations has ${GROUP.joinToString(", ")}")
+            fun one(name: String, default: String, wrong: (String) -> String?): String {
+                val field = fields[name] ?: return default
+                val text = (field.valueNode as? ScalarNode)?.value?.trim()?.replace('\\', '/').orEmpty()
+                val problem = if (text.isEmpty()) "$name has no value" else wrong(text)?.let { "$text $it" } ?: return text
+                problem(if (text.isEmpty()) field.keyNode else field.valueNode, problem)
+                return default
+            }
+            fun nameOnly(text: String) = if ('/' in text || '*' in text || text == "..") "is not a name: it is a file in the folder of each iteration" else null
+            val names = IterationNames(
+                one("contract", IterationNames.DEFAULT.contract, ::nameOnly),
+                one("report", IterationNames.DEFAULT.report, ::nameOnly),
+                one("board", IterationNames.DEFAULT.board) { text ->
+                    when {
+                        WEB.containsMatchIn(text) -> null
+                        isAddress(text) || DRIVE.containsMatchIn(text) || text.startsWith('/') || text.split('/').any { it == ".." } -> "is neither a path from the root of the repository nor an address of the web"
+                        '*' in text -> "has a *, and there is one board"
+                        else -> null
+                    }
+                },
+            )
+            val files = fields[FILES] ?: return listOfNotNull(file(SpecFileKind.ITERATIONS, DEFAULTS.getValue(SpecFileKind.ITERATIONS), key, from, true, names))
+            return texts(FILES, files.keyNode, files.valueNode).mapNotNull { (path, at) -> file(SpecFileKind.ITERATIONS, path, at, from, false, names) }
+        }
+
+        private fun namesOf(kind: SpecFileKind) = if (kind == SpecFileKind.ITERATIONS) IterationNames.DEFAULT else null
+
+        private fun file(kind: SpecFileKind, written: String, node: Node, from: List<String>, isDefault: Boolean = false, names: IterationNames? = namesOf(kind)): SpecFile? {
             val path = written.replace('\\', '/')
             val wrong = when {
                 isAddress(path) || path.startsWith('/') || DRIVE.containsMatchIn(path) -> "is not a relative path: its place goes in from"
@@ -127,7 +192,7 @@ class ProjectSpec private constructor(val entries: List<SpecEntry>, val problems
                 path.split('/').any { SpecFile.ANY_FOLDERS in it && it != SpecFile.ANY_FOLDERS } -> "has ** in a name: ** is a whole name of the path, any number of folders"
                 path.split('/').last() == SpecFile.ANY_FOLDERS -> "is every folder: the name of its files is missing"
                 '*' in path && from.any(::isAddress) -> "has a *, and an address does not list its files"
-                else -> return SpecFile(kind, path, node.line())
+                else -> return SpecFile(kind, path, node.line(), isDefault, names)
             }
             problem(node, "$written $wrong")
             return null
