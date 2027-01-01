@@ -262,13 +262,13 @@ class DossierTest {
         val stakeholders = shop("[f](../flows/buy.zfl)", preset = DossierPreset.STAKEHOLDERS, extra = listOf(adr))
         val architects = shop("[f](../flows/buy.zfl)", extra = listOf(adr))
         assertEquals(listOf("useCases" to true, "glossary" to true, "flows" to true, "lifecycles" to true, "blueprints" to true, "adrs" to false), parts(stakeholders))
-        assertEquals(listOf("useCases" to true, "flows" to true, "blueprints" to true, "adrs" to true, "glossary" to true, "lifecycles" to false), parts(architects))
+        assertEquals(listOf("useCases" to true, "flows" to true, "blueprints" to true, "adrs" to true, "glossary" to true), parts(architects))
         assertEquals(listOf("steps", "ends", "rules"), blocks(stakeholders))
         assertEquals(listOf("happyPath", "alternativePaths", "ends", "systems", "rules"), blocks(architects))
         assertEquals(emptyList(), checked(stakeholders, DossierNodeKind.BLUEPRINT))
         assertEquals(listOf("Shop - Orders", "Shop - Billing"), checked(architects, DossierNodeKind.BLUEPRINT))
-        // It hides nothing: the same elements in both.
-        assertEquals(nodes(architects).map { it.id }.toSet(), nodes(stakeholders).map { it.id }.toSet())
+        // It hides nothing: the same elements in both. For architects the lifecycles are in their aggregates.
+        assertEquals(nodes(architects).map { it.id }.toSet(), nodes(stakeholders).map { it.id }.filterNot { it.startsWith("lifecycle") }.toSet())
         assertContains(docs.dossier(architects).content, "## Architecture decisions\n\n- Use one database: [`adr/1.md`](adr/1.md)")
         assertFalse("Architecture decisions" in docs.dossier(stakeholders).content)
     }

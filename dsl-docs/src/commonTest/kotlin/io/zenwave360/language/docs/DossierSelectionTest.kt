@@ -129,15 +129,25 @@ class DossierSelectionTest {
         assertEquals(listOf("useCases", "glossary", "flows", "lifecycles", "blueprints", "adrs"), parts(all.stakeholders()))
         assertEquals(parts(all), parts(all.stakeholders().backToArchitects()))
         // Also when it is the order of the other preset.
-        val same = all.order { items -> parts(all.stakeholders()).map { id -> items.first { it.id == id } } }
+        val same = all.order { items -> parts(all.stakeholders()).mapNotNull { id -> items.firstOrNull { it.id == id } } }
         for (byHand in listOf(same, all.order { it.reversed() })) {
-            assertEquals(parts(byHand), parts(byHand.stakeholders()))
+            assertEquals(parts(byHand), parts(byHand.stakeholders()) - "lifecycles")
+            assertTrue(node(byHand.stakeholders(), "lifecycles").checked)
             assertEquals(parts(byHand), parts(byHand.stakeholders().backToArchitects()))
         }
         val inside = all.order { items -> items.map { part -> if (part.id == "blueprints") part.copy(items = part.items.reversed().map { it.copy(items = it.items.reversed()) }) else part } }
         fun order(input: DossierInput) = docs.dossierOutline(input).parts.first { it.id == "blueprints" }.children.map { b -> b.id to b.children.map { it.id } }
         assertEquals(order(inside), order(inside.stakeholders().backToArchitects()))
         assertEquals("b.zdl", order(inside.stakeholders()).first().first)
+    }
+
+    /** spec:flows/dossier#dos-r33 */
+    @Test
+    fun theLifecyclesThatArchitectsHadInTheirFileAreLeftOutInSilence() {
+        val old = all.with(all.selection.copy(items = all.selection.items!! + DossierItem("lifecycles", true, items = listOf(DossierItem("lifecycle:a.zdl#A", true)))))
+        assertEquals(parts(all), parts(old))
+        assertEquals(docs.dossierOutline(all).problems, docs.dossierOutline(old).problems)
+        assertEquals(parts(all.stakeholders()), parts(old.stakeholders()))
     }
 
     @Test

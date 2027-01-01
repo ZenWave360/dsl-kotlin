@@ -169,4 +169,24 @@ class DossierIterationTest {
         val other = part(docs.dossierOutline(input(place, cancel, change, selection = saved.copy(from = place.path))), "useCases").children
         assertFalse(other.first { it.id == change.path }.checked)
     }
+
+    /** spec:flows/dossier#dos-r33 */
+    @Test
+    fun aDossierFromAProjectHasEverythingAndTheOneOfAnythingElseWhatItReaches() {
+        val project = "docs/project.md"
+        val (place, cancel) = listOf(useCase("place", "placeOrder"), useCase("cancel", "cancelOrder"))
+        fun input(from: String?, preset: DossierPreset = DossierPreset.ARCHITECTS) = DossierInput(
+            listOf(place, cancel, DocsSource(SourceKind.ZDL, "models/shop.zdl", shop), DocsSource(SourceKind.PROJECT, project, "# Shop\n")), DossierSelection(preset, from = from),
+        )
+        fun commands(input: DossierInput): Map<String, Boolean> {
+            fun all(node: DossierNode): List<DossierNode> = listOf(node) + node.children.flatMap(::all)
+            return docs.dossierOutline(input).parts.flatMap(::all).filter { it.kind == DossierNodeKind.COMMAND }.associate { it.title.substringAfter('.') to it.checked }
+        }
+        assertEquals(setOf(true), commands(input(project)).values.toSet())
+        assertEquals(setOf(true), commands(input(project, DossierPreset.STAKEHOLDERS)).values.toSet())
+        assertEquals(false, commands(input(place.path))["changeOrder"])
+        // Without a use case, what only it has goes out, and what no use case has stays.
+        val without = commands(input(project).let { it.copy(selection = docs.dossierCheck(it, cancel.path, false)) })
+        assertEquals(listOf(true, false, true), listOf("placeOrder", "cancelOrder", "changeOrder").map { without[it] })
+    }
 }

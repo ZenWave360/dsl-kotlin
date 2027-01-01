@@ -85,7 +85,7 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
     init {
         val preset = preset(null)
         val parts = selection.items?.let { items ->
-            val merged = merge(preset, items.map { if (it.id == Ids.GLOSSARY) it.copy(items = nowInTheModels(it.items)) else it }, full = false, shown = true)
+            val merged = merge(preset, items.filter { it.id != Ids.LIFECYCLES || selection.preset == DossierPreset.STAKEHOLDERS }.map { if (it.id == Ids.GLOSSARY) it.copy(items = nowInTheModels(it.items)) else it }, full = false, shown = true)
             val settled = if (back) merged.asPreset() else merged
             settled.follow(settled.elements { !it.new })
         } ?: preset
@@ -163,7 +163,13 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
         val known = before.filter { !it.new && it.kind != MISSING }.map { it.id }
         val ordered = selection.ordered || known != now.map { it.id }.filter { it in known }
         val order = next.map { it.id }
-        val sorted = if (ordered) parts else parts.sortedBy { part -> order.indexOf(part.id).let { if (it < 0) order.size else it } }
+        // The lifecycles are in one of the presets only: they go after the part that is before them there.
+        val own = parts.filter { it.id != Ids.LIFECYCLES || it.id in order }.toMutableList()
+        next.firstOrNull { part -> part.id == Ids.LIFECYCLES && own.none { it.id == part.id } }?.let { part ->
+            val above = order.take(order.indexOf(part.id))
+            own.add(own.indexOfLast { it.id == above.last() } + 1, part)
+        }
+        val sorted = if (ordered) own else own.sortedBy { part -> order.indexOf(part.id).let { if (it < 0) order.size else it } }
         return selected(sorted.follow(before.elements(), preset)).copy(preset = preset, ordered = ordered)
     }
 
@@ -188,6 +194,11 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
     private fun preset(chosen: Set<String>?, preset: DossierPreset = selection.preset): List<DossierNode> {
         val architects = preset == DossierPreset.ARCHITECTS
         val reached: Set<String> = when {
+            // The dossier of a project is the whole spec: only what belongs to an unchecked use case, and to no other, is left out.
+            model.ofProject -> {
+                val (shown, hidden) = model.reach.entries.partition { chosen == null || it.key in chosen }
+                story.toSet() + model.contexts.flatMap { it.allIds } - (hidden.flatMap { it.value }.toSet() - shown.flatMap { it.value }.toSet())
+            }
             model.useCases.isNotEmpty() -> model.reach.filterKeys { chosen == null || it in chosen }.values.flatten().toSet()
             model.flows.isNotEmpty() -> story.toSet()
             else -> model.contexts.flatMap { it.allIds }.toSet()
@@ -245,14 +256,15 @@ internal class DossierOutlines(private val input: DossierInput, val model: Dossi
         }
         val contexts = story.mapNotNull { model.contextOf(it) }.distinct().let { it + (model.contexts - it.toSet()) }
         val blueprints = part(Ids.BLUEPRINTS, "Blueprints", true, contexts.map(::blueprint))
-        val lifecycles = part(Ids.LIFECYCLES, "Lifecycles", !architects, contexts.flatMap { context ->
+        val lifecycles = part(Ids.LIFECYCLES, "Lifecycles", true, contexts.flatMap { context ->
             val aggregates = context.aggregates.filter { it.name in context.lifecycles }.associateBy(context::aggregateId)
             inStory(aggregates.keys).map { id -> DossierNode(Ids.lifecycle(id), AGGREGATE, aggregates.getValue(id).name, id in reached, usedBy = usedBy[id].orEmpty()) }
         })
         val adrs = part(Ids.ADRS, "Architecture decisions", architects, model.adrs.map { DossierNode(it.path, DossierNodeKind.ADR, heading(it.content) ?: it.path, true) })
         val elements = listOf(blueprints).elements(preset)
         val glossary = part(Ids.GLOSSARY, "Glossary", true, terms.values.map { t -> DossierNode(t.id, TERM, t.title, t.isIn(elements), usedBy = t.elements.flatMap { usedBy[it].orEmpty() }.distinct()) })
-        return listOfNotNull(iteration, useCases, guarantees) + if (architects) listOf(flows, blueprints, adrs, glossary, lifecycles) else listOf(glossary, flows, lifecycles, blueprints, adrs)
+        // For architects each lifecycle is with its aggregate (spec:flows/dossier#dos-r33).
+        return listOfNotNull(iteration, useCases, guarantees) + if (architects) listOf(flows, blueprints, adrs, glossary) else listOf(glossary, flows, lifecycles, blueprints, adrs)
     }
 
     // ---- the glossary ------------------------------------------------------------------------
