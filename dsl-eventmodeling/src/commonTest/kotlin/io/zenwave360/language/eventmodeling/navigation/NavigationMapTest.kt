@@ -147,7 +147,7 @@ class NavigationMapTest {
         val broken = SHOP.replace("service OrderService", "service {{")
         fun other(path: String) = ZdlFile(path, broken.replace("urn:acme:shop", "urn:acme:${path.substringAfter('/')}"))
         val files = listOf(EventModelFile("em/a.mmd", frames), EventModelFile("em/b.mmd", frames))
-        val zfls = listOf(ZflFile("flows/bad.zfl", "flow {{"), ZflFile("flows/good.zfl", "flow F {\n}"))
+        val zfls = listOf(ZflFile("flows/bad.zfl", "flow {{ closeOrder"), ZflFile("flows/good.zfl", "flow F {\n}"), ZflFile("flows/of-others.zfl", "flow {{ bakeBread"))
         val reading = NavigationMaps().read(files, listOf(ZdlFile("models/shop.zdl", broken), other("models/bank.zdl"), other("elsewhere/bakery.zdl")), zfls)
         assertEquals(listOf("models/bank.zdl", "models/shop.zdl", "flows/bad.zfl"), reading.problems.map { it.file })
         val line = broken.lines().indexOfFirst { "service {{" in it } + 1
