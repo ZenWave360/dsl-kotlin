@@ -1,6 +1,7 @@
 package io.zenwave360.language.eventmodeling
 
 import io.zenwave360.language.eventmodeling.project.ProjectSpec
+import io.zenwave360.language.eventmodeling.project.SpecFile
 import io.zenwave360.language.eventmodeling.project.SpecFileKind
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -56,14 +57,31 @@ class ProjectSpecTest {
         assertEquals(
             listOf(
                 "3: ../b/a.zdl leaves its place: another folder goes in from", "4: https://e.org/a.zfl is not a relative path: its place goes in from",
-                "5: use-cases/ is a folder", "6: em/**/a.md has **: a * is any text of one name", "7: C:/a.yml is not a relative path: its place goes in from",
+                "5: use-cases/ is a folder", "6: em/**a.md has ** in a name: ** is a whole name of the path, any number of folders", "7: C:/a.yml is not a relative path: its place goes in from",
             ),
-            problems("spec:", "  - zdl: ../b/a.zdl", "    zfl: https://e.org/a.zfl", "    useCases: use-cases/", "    eventModels: em/**/a.md", "    openapi: C:/a.yml"),
+            problems("spec:", "  - zdl: ../b/a.zdl", "    zfl: https://e.org/a.zfl", "    useCases: use-cases/", "    eventModels: em/**a.md", "    openapi: C:/a.yml"),
         )
+        assertEquals(listOf("3: docs/** is every folder: the name of its files is missing"), problems("spec:", "  - useCases: docs/**"))
         assertEquals(listOf("3: This entry of spec has no files"), problems("spec:", "  - from: ../a"))
         assertEquals(listOf("3: zdl is a path or a list of paths"), problems("spec:", "  - zdl:"))
         assertEquals(listOf("2: spec is a list of places with their files"), problems("spec:", "  zdl: a.zdl"))
         assertEquals(1, problems("spec: [").size)
+    }
+
+    @Test
+    fun twoStarsAreAnyNumberOfFolders() {
+        val spec = read("spec:", "  - useCases: [docs/use-cases/**/*-*.md, docs/use-cases/*/*-*.md, \"**/a/**/b.md\"]")
+        assertEquals(emptyList(), spec.problems.map { it.message })
+        val (nested, one, two) = spec.entries.single().files
+        fun named(file: SpecFile, vararg paths: String) = paths.filter { file.matches(it.split('/')) }
+        val paths = arrayOf(
+            "docs/use-cases/01-buy.md", "docs/use-cases/citizen/01-buy.md", "docs/use-cases/citizen/vip/01-buy.md",
+            "docs/use-cases/citizen/README.md", "docs/use-cases/.old/01-buy.md", "docs/use-cases/target/01-buy.md", "docs/other/01-buy.md",
+        )
+        assertEquals(paths.take(3), named(nested, *paths))
+        assertEquals(listOf(paths[1], paths[5]), named(one, *paths))
+        assertEquals(listOf("a/b.md", "x/a/y/a/z/b.md"), named(two, "a/b.md", "x/a/y/a/z/b.md", "b.md", "a/c.md"))
+        assertTrue(nested.isPattern && nested.isAnyFolders(2) && !nested.isAnyFolders(3) && nested.matches(2, "citizen") && !nested.matches(2, ".git"))
     }
 
     @Test

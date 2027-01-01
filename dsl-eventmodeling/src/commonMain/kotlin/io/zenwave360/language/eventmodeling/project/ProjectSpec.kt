@@ -19,20 +19,36 @@ enum class SpecFileKind(val key: String) {
     ASYNCAPI("asyncapi"),
 }
 
-/** One path of the block, as it is written, with its [line] from 1. A `*` stands for any text of one name. */
+/** One path of the block, as it is written, with its [line] from 1. A `*` stands for any text of one name, and a `**` for any number of folders, none included. */
 class SpecFile(val kind: SpecFileKind, val path: String, val line: Int) {
     /** The names of the path, from its place. */
     val segments: List<String> = path.split('/').filter { it.isNotEmpty() && it != "." }
     val isPattern: Boolean get() = '*' in path
 
     /** Whether the file with these names from the same place is one of them. */
-    fun matches(names: List<String>): Boolean = names.size == segments.size && names.indices.all { matches(it, names[it]) }
+    fun matches(names: List<String>): Boolean = matches(0, names, 0)
 
-    /** Whether [name] may be the one at [index] of the path. A hidden one is only itself. */
+    private fun matches(index: Int, names: List<String>, at: Int): Boolean = when {
+        index == segments.size -> at == names.size
+        isAnyFolders(index) -> matches(index + 1, names, at) || at < names.size && matches(index, names[at]) && matches(index, names, at + 1)
+        else -> at < names.size && matches(index, names[at]) && matches(index + 1, names, at + 1)
+    }
+
+    /** Whether the name at [index] of the path is a `**`. */
+    fun isAnyFolders(index: Int): Boolean = segments[index] == ANY_FOLDERS
+
+    /** Whether [name] may be the one at [index] of the path, or one of the folders of its `**`. A hidden one is only itself. */
     fun matches(index: Int, name: String): Boolean {
         val segment = segments[index]
+        if (isAnyFolders(index)) return !name.startsWith('.') && name !in NOT_LOOKED_INTO
         if ('*' !in segment) return segment == name
         return (!name.startsWith('.') || segment.startsWith('.')) && Regex(segment.split('*').joinToString("[^/]*") { Regex.escape(it) }).matches(name)
+    }
+
+    internal companion object {
+        const val ANY_FOLDERS = "**"
+        /** Folders with copies of the files of a project. */
+        private val NOT_LOOKED_INTO = setOf("node_modules", "target", "build", "dist")
     }
 }
 
@@ -108,7 +124,8 @@ class ProjectSpec private constructor(val entries: List<SpecEntry>, val problems
                 isAddress(path) || path.startsWith('/') || DRIVE.containsMatchIn(path) -> "is not a relative path: its place goes in from"
                 path.split('/').any { it == ".." } -> "leaves its place: another folder goes in from"
                 path.endsWith('/') -> "is a folder"
-                "**" in path -> "has **: a * is any text of one name"
+                path.split('/').any { SpecFile.ANY_FOLDERS in it && it != SpecFile.ANY_FOLDERS } -> "has ** in a name: ** is a whole name of the path, any number of folders"
+                path.split('/').last() == SpecFile.ANY_FOLDERS -> "is every folder: the name of its files is missing"
                 '*' in path && from.any(::isAddress) -> "has a *, and an address does not list its files"
                 else -> return SpecFile(kind, path, node.line())
             }
