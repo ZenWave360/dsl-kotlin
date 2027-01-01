@@ -76,15 +76,15 @@ internal class FlowDocument(val source: DocsSource, index: Int = 0, later: Boole
 }
 
 /**
- * The sections of the page of a flow, shared by `flows/<slug>.md` and the dossier. [context] is null when there are no ZDL
- * files, so no module links. [page] says how the text the user wrote is written.
+ * The sections of the page of a flow. [context] is null when there are no ZDL
+ * files, so no module links.
  */
 internal class FlowContent(
     private val document: FlowDocument.Rendered,
     private val anchors: Anchors,
     private val context: ArchitectureContext? = null,
-    private val page: PageText = PageText.GENERATED,
 ) {
+    private val page = PageText.GENERATED
     private val flow = document.flow
     private val happy = document.first.sequences.firstOrNull()
     private val others by lazy { document.view.sequences.filter { !it.happy } }
@@ -106,9 +106,8 @@ internal class FlowContent(
         }
     }
 
-    /** `## Flowchart`. The page of a flow always has it; a dossier leaves out one without nodes. */
+    /** `## Flowchart`. */
     fun flowchart(): String {
-        if (page == PageText.DOSSIER && document.first.flowchart.lines().count { it.isNotBlank() } <= 1) return ""
         return buildString {
             append(anchors.heading(2, "Flowchart"))
             append("Every command and event of the flow, whichever path they belong to.\n\n")

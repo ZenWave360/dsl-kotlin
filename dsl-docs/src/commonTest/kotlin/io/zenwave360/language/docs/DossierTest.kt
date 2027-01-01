@@ -3,13 +3,12 @@ package io.zenwave360.language.docs
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlinx.serialization.json.Json
 
-/** The dossier, spec:flows/dossier. The two presets are also compared with src/commonTest/resources/snapshots/dossier. */
+/** The dossier, spec:flows/dossier. The one of Arcadia is also compared with src/commonTest/resources/snapshots/dossier. */
 class DossierTest {
     private val docs = DslDocs()
 
@@ -20,36 +19,32 @@ class DossierTest {
     private val placeOrder = "$architecture/use-cases/place-an-order.md"
     private val putOnSale = "$architecture/use-cases/put-a-product-on-sale.md"
     private val flow = "$architecture/business-flows/place-order-flow.zfl"
-    private val products = "$api/catalog-products-domain-model.zdl"
 
-    private fun arcadia(preset: DossierPreset) = DossierInput(
+    private val arcadia = DossierInput(
         listOf(SourceKind.USE_CASE to placeOrder, SourceKind.USE_CASE to putOnSale, SourceKind.ZFL to flow)
             .plus(arcadiaModulithFiles.map { SourceKind.ZDL to "$api/$it" })
             .map { (kind, path) -> DocsSource(kind, path, readTestFile("arcadia-dossier/$path")) },
-        DossierSelection(preset),
         date = "2026-12-24",
         versions = listOf(DossierVersion(architecture, "website-docs/2026-12", "28b8c6d"), DossierVersion(api, "website-docs/2026-12", "e9ed953")),
     )
 
     @Test
-    fun presetsMatchTheSnapshots() {
-        for (preset in DossierPreset.entries) {
-            val dossier = docs.dossier(arcadia(preset))
-            assertEquals(emptyList(), dossier.messages)
-            assertLinks(dossier.content)
-            val snapshot = "snapshots/dossier/arcadia-${preset.title.lowercase()}.md"
-            if (updateSnapshot(snapshot, dossier.content)) continue
-            val expected = try {
-                readTestFile(snapshot)
-            } catch (e: Throwable) {
-                fail("Missing snapshot $snapshot. Run the JVM tests with DSL_DOCS_UPDATE_SNAPSHOTS=true to create it.")
-            }
-            assertEquals(expected, dossier.content, "the dossier differs from $snapshot")
+    fun theDocumentMatchesTheSnapshot() {
+        val dossier = docs.dossier(arcadia)
+        assertEquals(emptyList(), dossier.messages)
+        assertLinks(dossier.content)
+        val snapshot = "snapshots/dossier/arcadia-project.md"
+        if (updateSnapshot(snapshot, dossier.content)) return
+        val expected = try {
+            readTestFile(snapshot)
+        } catch (e: Throwable) {
+            fail("Missing snapshot $snapshot. Run the JVM tests with DSL_DOCS_UPDATE_SNAPSHOTS=true to create it.")
         }
+        assertEquals(expected, dossier.content, "the dossier differs from $snapshot")
     }
 
     /** Without the commands that no use case reaches, which are in DossierEventModelsTest. */
-    private val Dossier.messages: List<String> get() = problems.filter { it.kind != DossierProblemKind.UNREACHED }.map { "${it.item ?: it.source}: ${it.message}" }
+    private val Dossier.messages: List<String> get() = problems.filter { it.kind != DossierProblemKind.UNREACHED }.map { "${it.source}: ${it.message}" }
 
     // ---- a small shop ------------------------------------------------------------------------
 
@@ -125,75 +120,54 @@ class DossierTest {
     private val zdls = listOf(DocsSource(SourceKind.ZDL, ordersPath, orders), DocsSource(SourceKind.ZDL, billingPath, billing))
     private val zfl = DocsSource(SourceKind.ZFL, "flows/buy.zfl", shopFlow)
 
-    private fun shop(vararg links: String, preset: DossierPreset = DossierPreset.ARCHITECTS, extra: List<DocsSource> = emptyList()) =
-        DossierInput(links.mapIndexed { i, l -> DocsSource(SourceKind.USE_CASE, "use-cases/u$i.md", useCase(l, "Use $i")) } + zfl + zdls + extra, DossierSelection(preset))
+    private fun shop(vararg links: String, extra: List<DocsSource> = emptyList()) =
+        DossierInput(links.mapIndexed { i, l -> DocsSource(SourceKind.USE_CASE, "use-cases/u$i.md", useCase(l, "Use $i")) } + zfl + zdls + extra)
 
-    private fun architects(vararg sources: DocsSource) = DossierInput(sources.toList(), DossierSelection(DossierPreset.ARCHITECTS))
-
-    private fun nodes(input: DossierInput): List<DossierNode> {
-        fun all(node: DossierNode): List<DossierNode> = listOf(node) + node.children.flatMap(::all)
-        return docs.dossierOutline(input).parts.flatMap(::all)
-    }
-
-    private fun checked(input: DossierInput, vararg kinds: DossierNodeKind) = nodes(input).filter { it.kind in kinds && it.checked && !it.id.startsWith("lifecycle:") }.map { it.title }
-
-    private val elements = arrayOf(DossierNodeKind.COMMAND, DossierNodeKind.AGGREGATE, DossierNodeKind.EVENT, DossierNodeKind.RULE)
-
-    // ---- the links of the document -----------------------------------------------------------
-
-    private fun prose(page: String): List<String> {
-        var fenced = false
-        return page.lines().filter { line -> if (line.startsWith("```")) { fenced = !fenced; false } else !fenced }
-    }
-
-    /** Every link to a heading lands on one, by the rule of `anchorSlugs` in the VS Code client; written again here on purpose. */
-    private fun assertLinks(page: String) {
-        val used = mutableSetOf<String>()
-        val counts = mutableMapOf<String, Int>()
-        for (line in prose(page)) {
-            val text = Regex("^#{1,6} (.+)$").find(line)?.groupValues?.get(1) ?: continue
-            val base = text.lowercase().replace(Regex("[^a-z0-9 _-]"), "").replace(" ", "-")
-            var slug = base
-            while (slug in used) { counts[base] = (counts[base] ?: 0) + 1; slug = "$base-${counts[base]}" }
-            used += slug
-        }
-        for (link in Regex("\\]\\(#([^)]*)\\)").findAll(prose(page).joinToString("\n"))) assertContains(used, link.groupValues[1], "no heading for the link")
-    }
-
-    /** The part of [page] under the heading [title], up to the next heading of its level or above. */
-    private fun section(page: String, title: String): String {
-        val lines = page.lines()
-        val start = lines.indexOf(title)
-        assertTrue(start >= 0, "no heading $title in:\n$page")
-        val level = title.takeWhile { it == '#' }.length
-        val rest = lines.drop(start + 1)
-        val end = rest.indexOfFirst { l -> l.startsWith("#") && l.takeWhile { it == '#' }.length <= level }
-        return (if (end < 0) rest else rest.take(end)).joinToString("\n")
-    }
+    private fun input(vararg sources: DocsSource) = DossierInput(sources.toList())
 
     // ---- use cases, dos-r2, dos-r3 -----------------------------------------------------------
 
+    /** spec:flows/dossier#dos-r35 */
     @Test
-    fun aUseCaseLinksToWhatImplementsItAndBack() {
-        val dossier = docs.dossier(shop("[BuyFlow](../flows/buy.zfl#BuyFlow)", "[pay](../models/orders.zdl#OrdersService.payOrder)"))
+    fun thePartsAreAlwaysTheSameAndInTheSameOrder() {
+        val extra = listOf(DocsSource(SourceKind.ADR, "adr/1.md", "# Use one database\n"), DocsSource(SourceKind.GLOSSARY, "GLOSSARY.md", "| Identifier | Term | Definition |\n|--|--|--|\n| (not modeled) | Cart | c |\n"))
+        val dossier = docs.dossier(shop("[f](../flows/buy.zfl)", extra = extra))
         assertEquals(emptyList(), dossier.messages)
         assertLinks(dossier.content)
-        assertContains(section(dossier.content, "### Use 0"), "- **Model:** [Buy flow](#buy-flow). Contexts: [Orders](#orders), [Billing](#billing)")
-        assertContains(section(dossier.content, "### Use 1"), "- **Model:** [`payOrder`](#payorder), in [Orders](#orders)")
-        assertContains(section(dossier.content, "### Orders"), "Used by [Use 0](#use-0), [Use 1](#use-1).")
-        assertContains(section(dossier.content, "### Billing"), "Used by [Use 0](#use-0).")
+        fun parts(content: String) = prose(content).filter { it.startsWith("## ") }
+        assertEquals(listOf("## Contents", "## Use cases", "## Flows", "## Lifecycles", "## Glossary", "## Architecture decisions"), parts(dossier.content))
+        assertContains(dossier.content, "## Architecture decisions\n\n- Use one database: [`adr/1.md`](adr/1.md)")
+        assertEquals(listOf("## Contents", "## Flows", "## Lifecycles", "## Glossary"), parts(docs.dossier(shop()).content))
+        for (text in listOf("classDiagram", "sequenceDiagram", "flowchart", "| Field |")) assertFalse(text in dossier.content, text)
+        assertEquals("# Dossier\n\nThere is nothing to show.\n", docs.dossier(DossierInput(emptyList())).content)
+    }
+
+    /** spec:flows/dossier#dos-r36 */
+    @Test
+    fun aUseCaseLinksToTheDesignItReaches() {
+        val content = docs.dossier(shop("[BuyFlow](../flows/buy.zfl#BuyFlow)", "[pay](../models/orders.zdl#OrdersService.payOrder)")).content
+        assertContains(
+            section(content, "### Use 1"),
+            "  - it is bought\n- **Design:** [`payOrder`](models/orders.zdl#L23 \"Command OrdersService.payOrder\") · [`Order`](models/orders.zdl#L6 \"Aggregate Order\") · [`OrderPaid`](models/orders.zdl#L36 \"Event OrderPaid\")\n- **Source:** ",
+        )
+        // Two elements that read the same say their context.
+        val both = section(content, "### Use 0")
+        assertContains(both, "- **Model:** [Buy flow](#buy-flow)\n- **Design:** ")
+        assertContains(both, "[`Order`](models/orders.zdl#L6 \"Aggregate Order\") (Orders) · [`Order`](models/billing.zdl#L2 \"Aggregate Order\") (Billing) · ")
+        // No other link has a title.
+        assertEquals(1 + 3 + 6, Regex("\\]\\([^)\\s]* \"").findAll(content).count())
     }
 
     @Test
     fun shortNamesFindTheirElements() {
-        fun reached(name: String) = checked(shop("[x](../models/orders.zdl#$name)"), *elements)
-        assertEquals(listOf("OrderCreated"), reached("OrderCreated"))
-        assertEquals(listOf("Order", "Order.paidOnce"), reached("Order"))
-        assertEquals(listOf("Order", "Order.paidOnce"), reached("Order.status"))
+        fun reached(name: String) = design(docs.dossier(shop("[x](../models/orders.zdl#$name)")).content, "Use 0")
+        assertEquals(listOf("Event OrderCreated"), reached("OrderCreated"))
+        assertEquals(listOf("Aggregate Order"), reached("Order"))
+        assertEquals(listOf("Aggregate Order"), reached("Order.status"))
         // An entity inside an aggregate is shown with it.
-        assertEquals(listOf("Order", "Order.paidOnce"), reached("Line"))
-        assertEquals(listOf("Order", "OrdersService.payOrder", "OrderPaid", "Order.paidOnce", "limit"), reached("OrdersService.payOrder"))
-        assertEquals(listOf("Draft", "DraftService.saveDraft", "DraftSaved", "limit"), reached("DraftService"))
+        assertEquals(listOf("Aggregate Order"), reached("Line"))
+        assertEquals(listOf("Command OrdersService.payOrder", "Aggregate Order", "Event OrderPaid"), reached("OrdersService.payOrder"))
+        assertEquals(listOf("Command DraftService.saveDraft", "Aggregate Draft", "Event DraftSaved"), reached("DraftService"))
     }
 
     @Test
@@ -221,7 +195,7 @@ class DossierTest {
 
     @Test
     fun aUseCaseWithoutItsFormIsAWarningAndIsShown() {
-        val dossier = docs.dossier(architects(DocsSource(SourceKind.USE_CASE, "use-cases/half.md", "Some text\n\n- **Actor:** Ann\n")))
+        val dossier = docs.dossier(input(DocsSource(SourceKind.USE_CASE, "use-cases/half.md", "Some text\n\n- **Actor:** Ann\n")))
         assertEquals(
             listOf("title", "goal", "outcomes", "link to a model").map { "use-cases/half.md: it has no $it" } +
                 "use-cases/half.md: it has text outside title, actor, goal, outcomes and model, which is not shown",
@@ -234,263 +208,97 @@ class DossierTest {
     @Test
     fun aLinkCanGoToAnotherRepository() {
         val dossier = docs.dossier(
-            architects(
+            input(
                 DocsSource(SourceKind.USE_CASE, "architecture/use-cases/buy.md", useCase("[pay](../../orders-api/orders.zdl#OrdersService.payOrder)")),
                 DocsSource(SourceKind.ZDL, "orders-api/orders.zdl", orders),
             ),
         )
         assertEquals(emptyList(), dossier.messages)
-        assertContains(dossier.content, "[`payOrder`](#payorder)")
+        assertContains(dossier.content, "- **Design:** [`payOrder`](orders-api/orders.zdl#L23 \"Command OrdersService.payOrder\")")
+    }
+
+    // ---- flows, dos-r9 -----------------------------------------------------------------------
+
+    @Test
+    fun aFlowHasItsStepsAndItsEnds() {
+        val flow = section(docs.dossier(shop()).content, "### Buy flow")
+        // An editor opens the sequence diagrams from its link.
+        assertContains(flow, "From the cart to the money.\n\n**Design:** [`BuyFlow`](flows/buy.zfl#L6 \"Flow BuyFlow\")\n\nSource: [`flows/buy.zfl:6`](flows/buy.zfl#L6).\n\n#### Happy path\n")
+        assertContains(section(flow, "#### Happy path"), "1. **Customer**: `createOrder`. The customer buys.\n2. `charge`. Takes the money.\n\nEnds with `completed`.")
+        assertContains(section(flow, "#### Ends"), "| `completed` | `OrderPaid` |")
+        assertEquals(listOf("#### Happy path", "#### Ends"), flow.lines().filter { it.startsWith("#") })
     }
 
     @Test
-    fun withoutUseCasesTheDossierStartsAtTheFlows() {
-        val input = shop()
-        val content = docs.dossier(input).content
-        assertFalse("## Use cases" in content)
-        assertContains(content, "## Buy flow")
-        assertEquals(listOf("OrdersService.createOrder", "BillingService.charge"), checked(input, DossierNodeKind.COMMAND))
-    }
-
-    // ---- presets and order, dos-r6 to dos-r9 -------------------------------------------------
-
-    @Test
-    fun eachPresetHasItsOrderAndItsFirstChecks() {
-        fun parts(input: DossierInput) = docs.dossierOutline(input).parts.map { it.id to it.checked }
-        fun blocks(input: DossierInput) = nodes(input).filter { it.kind == DossierNodeKind.BLOCK && it.checked && it.id.startsWith("flows/") }.map { it.id.substringAfterLast('#') }
-        val adr = DocsSource(SourceKind.ADR, "adr/1.md", "# Use one database\n")
-        val stakeholders = shop("[f](../flows/buy.zfl)", preset = DossierPreset.STAKEHOLDERS, extra = listOf(adr))
-        val architects = shop("[f](../flows/buy.zfl)", extra = listOf(adr))
-        assertEquals(listOf("useCases" to true, "glossary" to true, "flows" to true, "lifecycles" to true, "blueprints" to true, "adrs" to false), parts(stakeholders))
-        assertEquals(listOf("useCases" to true, "flows" to true, "blueprints" to true, "adrs" to true, "glossary" to true), parts(architects))
-        assertEquals(listOf("steps", "ends", "rules"), blocks(stakeholders))
-        assertEquals(listOf("happyPath", "alternativePaths", "ends", "systems", "rules"), blocks(architects))
-        assertEquals(emptyList(), checked(stakeholders, DossierNodeKind.BLUEPRINT))
-        assertEquals(listOf("Shop - Orders", "Shop - Billing"), checked(architects, DossierNodeKind.BLUEPRINT))
-        // It hides nothing: the same elements in both. For architects the lifecycles are in their aggregates.
-        assertEquals(nodes(architects).map { it.id }.toSet(), nodes(stakeholders).map { it.id }.filterNot { it.startsWith("lifecycle") }.toSet())
-        assertContains(docs.dossier(architects).content, "## Architecture decisions\n\n- Use one database: [`adr/1.md`](adr/1.md)")
-        assertFalse("Architecture decisions" in docs.dossier(stakeholders).content)
-    }
-
-    @Test
-    fun theOrderIsTheOneOfTheStory() {
-        val outline = nodes(arcadia(DossierPreset.ARCHITECTS))
-        assertEquals(
-            listOf("Orders Checkout", "Catalog Inventory", "Payments Processing", "Fulfillment Shipping", "Notifications Consumer", "Product Catalog"),
-            outline.filter { it.kind == DossierNodeKind.BLUEPRINT }.map { it.title.substringAfter(" - ") },
-        )
-        val orders = "$api/orders-checkout-domain-model.zdl"
-        val commands = outline.filter { it.kind == DossierNodeKind.COMMAND && it.id.startsWith(orders) }.map { it.title.substringAfter('.') }
-        assertEquals(listOf("startOrderCheckout", "confirmOrder", "cancelOrder"), commands.take(3))
-    }
-
-    @Test
-    fun theHappyPathIsShownAsSteps() {
-        val content = docs.dossier(shop(preset = DossierPreset.STAKEHOLDERS)).content
-        assertContains(
-            section(content, "### Happy path"),
-            "1. **Customer**: `createOrder`. The customer buys.\n2. `charge`. Takes the money.\n\nEnds with `completed`.",
-        )
-    }
-
-    @Test
-    fun everyAlternativeOfTheFlowIsToldOnce() {
-        val rows = section(docs.dossier(arcadia(DossierPreset.ARCHITECTS)).content, "### Alternative paths").lines().filter { it.startsWith("| [") }
-        assertEquals(rows.distinct(), rows)
-        assertEquals(14, rows.size)
-        assertContains(rows, "| [`authorizePayment`](#authorizepayment) | `PaymentFailed` → `retryPayment` → `PaymentRetried` → `reauthorizePayment` → `PaymentAuthorized` | back to `confirmOrder` |")
-        assertTrue(rows.any { it.startsWith("| [`expireReservation`](#expirereservation), 10 minutes after `OrderCreated` | `StockReleased` → ") })
-    }
-
-    // ---- choosing, dos-r7 --------------------------------------------------------------------
-
-    @Test
-    fun aUseCaseBringsAndTakesOnlyWhatItReaches() {
-        val both = shop("[p](../models/orders.zdl#OrdersService.payOrder)", "[d](../models/orders.zdl#DraftService)")
-        val one = both.copy(selection = docs.dossierCheck(both, "use-cases/u1.md", false))
-        assertEquals(listOf("Order", "OrdersService.payOrder", "OrderPaid", "Order.paidOnce", "limit"), checked(one, *elements))
-        assertEquals(checked(both, *elements), checked(one.copy(selection = docs.dossierCheck(one, "use-cases/u1.md", true)), *elements))
-    }
-
-    @Test
-    fun whatWasCheckedByHandSurvivesAUseCase() {
-        val input = shop("[p](../models/orders.zdl#OrdersService.payOrder)", "[d](../models/orders.zdl#DraftService)")
-        val byHand = input.copy(selection = docs.dossierCheck(input, "$ordersPath#events.OrderCreated", true))
-        val after = byHand.copy(selection = docs.dossierCheck(byHand, "use-cases/u1.md", false))
-        assertContains(checked(after, DossierNodeKind.EVENT), "OrderCreated")
-    }
-
-    @Test
-    fun checkingAnElementChecksWhatIsAboveIt() {
-        val input = shop("[p](../models/orders.zdl#OrdersService.payOrder)")
-        val after = input.copy(selection = docs.dossierCheck(input, "$billingPath#commands.BillingService.charge", true))
-        assertContains(checked(after, DossierNodeKind.BLUEPRINT), "Shop - Billing")
-        assertContains(docs.dossier(after).content, "##### `charge`")
-    }
-
-    @Test
-    fun aFullBlueprintHasEverythingAndTheOthersSayWhatWasLeftOut() {
-        val input = shop("[p](../models/orders.zdl#OrdersService.payOrder)")
-        assertContains(section(docs.dossier(input).content, "### Orders"), "Left out: `createOrder`, `summary`, `saveDraft`, `Draft`, `OrderCreated`, `DraftSaved`.")
-
-        val full = input.copy(selection = docs.dossierFull(input, ordersPath, true))
-        val content = docs.dossier(full).content
-        assertFalse("Left out" in content)
-        assertLinks(content)
-        for (heading in listOf("#### Aggregate `Draft`", "##### `summary`", "##### `DraftSaved`")) assertContains(content, heading)
-
-        // Its elements can be unchecked, and its new ones are included.
-        val less = full.copy(selection = docs.dossierCheck(full, "$ordersPath#rules.limit", false))
-        assertContains(docs.dossier(less).content, "Left out: 1 rule.")
-        val more = less.copy(sources = less.sources.map { if (it.path == ordersPath) it.copy(content = it.content + "\nevent Later { a String }") else it })
-        assertContains(docs.dossier(more).content, "##### `Later`")
-    }
-
-    // ---- the saved selection, dos-r17, dos-r18 -----------------------------------------------
-
-    @Test
-    fun aSelectionGoesToJsonAndBack() {
-        val input = arcadia(DossierPreset.ARCHITECTS)
-        val saved = DossierSelection(DossierPreset.ARCHITECTS, listOf("../other/x.zdl"), docs.dossierOutline(input).items())
-        assertEquals(saved, DossierSelection.fromJson(saved.toJson()))
-        assertEquals(docs.dossier(input), docs.dossier(input.copy(selection = saved.copy(files = emptyList()))))
-        assertContains(DossierSelection().toJson(), "\"preset\": \"stakeholders\"")
-        assertFailsWith<IllegalArgumentException> { DossierSelection.fromJson("not json") }
-        assertFailsWith<IllegalArgumentException> { DossierSelection.fromJson("""{"version": 99}""") }
-    }
-
-    @Test
-    fun theInputAndTheResultsGoToJson() {
-        val input = shop("[f](../flows/buy.zfl)")
+    fun theInputAndTheResultGoToJson() {
+        val input = shop("[f](../flows/buy.zfl)").copy(design = DossierDesign(apis = true))
         assertEquals(input, Json.decodeFromString(DossierInput.serializer(), Json.encodeToString(DossierInput.serializer(), input)))
-        val outline = docs.dossierOutline(input)
-        assertEquals(outline, Json.decodeFromString(DossierOutline.serializer(), Json.encodeToString(DossierOutline.serializer(), outline)))
         val dossier = docs.dossier(input)
         assertEquals(dossier, Json.decodeFromString(Dossier.serializer(), Json.encodeToString(Dossier.serializer(), dossier)))
     }
 
+    // ---- lifecycles and the annex, dos-r37 ---------------------------------------------------
+
     @Test
-    fun theSavedOrderIsTheOneOfTheDocument() {
-        val input = shop("[f](../flows/buy.zfl)")
-        val items = docs.dossierOutline(input).items().reversed().map { if (it.id == "blueprints") it.copy(items = it.items.reversed()) else it }
-        val content = docs.dossier(input.copy(selection = input.selection.copy(items = items))).content
-        val headings = listOf("## Glossary", "## Blueprints", "### Billing", "### Orders", "## Buy flow", "## Use cases").map { content.indexOf("\n$it\n") }
-        assertEquals(headings.sorted(), headings)
-        assertTrue(headings.first() > 0)
-        assertLinks(content)
+    fun anAggregateWithALifecycleHasItsStates() {
+        val lifecycles = section(docs.dossier(shop()).content, "## Lifecycles")
+        assertEquals(listOf("### `Order`"), lifecycles.lines().filter { it.startsWith("#") })
+        assertContains(lifecycles, "An order \\| with a pipe.\n\nIn Orders. Source: [`models/orders.zdl:6`](models/orders.zdl#L6).\n\n```mermaid\n")
+        assertContains(lifecycles, "stateDiagram-v2")
+    }
+
+    private val pay = "[pay](../models/orders.zdl#OrdersService.payOrder)"
+    private val path = "iteration.md"
+    private fun iteration(vararg links: String) = shop(*links, extra = listOf(DocsSource(SourceKind.ITERATION, path, "# I\n\n## Use cases\n\n" + links.indices.joinToString("") { "- [u](use-cases/u$it.md)\n" }))).copy(from = path)
+
+    @Test
+    fun theAnnexHasWhatIsAskedForOfWhatIsReached() {
+        fun annex(design: DossierDesign, input: DossierInput = iteration(pay)) = docs.dossier(input.copy(design = design)).content.also(::assertLinks).let { section(it, "## Design") }
+        fun headings(text: String) = text.lines().filter { it.startsWith("#") }
+        val aggregates = annex(DossierDesign())
+        assertEquals(listOf("### Aggregates", "#### `Order`"), headings(aggregates))
+        assertContains(aggregates, "An order \\| with a pipe.\n\nIn Orders. Source: [`models/orders.zdl:6`](models/orders.zdl#L6).\n\n[Lifecycle](#order)\n\n```mermaid\n")
+        assertContains(aggregates, "classDiagram")
+        assertFalse("stateDiagram" in aggregates || "| Field |" in aggregates)
+
+        val all = annex(DossierDesign(commands = true, events = true, apis = true))
+        assertEquals(listOf("### Aggregates", "#### `Order`", "### Commands", "#### `payOrder`", "### Events", "#### `OrderPaid`", "### APIs"), headings(all))
+        assertEquals(3, Regex("classDiagram").findAll(all).count())
+
+        // The one of a project has all its models.
+        val project = annex(DossierDesign(commands = true, events = true), shop(pay))
+        for (heading in listOf("#### `Draft`", "#### `summary`", "#### `DraftSaved`", "#### `charge`")) assertContains(headings(project), heading)
+        assertEquals(project.lines().count { it.startsWith("#### ") }, Regex("classDiagram").findAll(project).count())
+    }
+
+    /** spec:flows/dossier#dos-q5 */
+    @Test
+    fun theApisAreATableOfTheAnnotations() {
+        val content = docs.dossier(iteration("[s](../models/orders.zdl#OrdersService)").copy(design = DossierDesign(aggregates = false, apis = true))).content
+        assertEquals(
+            listOf(
+                "| Method | URL | Command | Context |", "| --- | --- | --- | --- |",
+                "| `POST` | `/orders` | [`createOrder`](models/orders.zdl#L20 \"Command OrdersService.createOrder\") | Orders |",
+                "| `GET` | `/orders/summary` | [`summary`](models/orders.zdl#L25 \"Command OrdersService.summary\") | Orders |",
+                "| Event | Channel | Topic | Context |", "| --- | --- | --- | --- |",
+                "| [`OrderCreated`](models/orders.zdl#L34 \"Event OrderCreated\") | `orders` | `shop.orders` | Orders |",
+                "| [`OrderPaid`](models/orders.zdl#L36 \"Event OrderPaid\") | `paid` | `shop.paid` | Orders |",
+            ),
+            section(content, "### APIs").lines().filter { it.isNotBlank() },
+        )
     }
 
     @Test
-    fun newElementsAreUncheckedAndVanishedOnesAreWarnings() {
-        val input = shop("[f](../flows/buy.zfl)")
-        val saved = input.selection.copy(items = docs.dossierOutline(input).items())
-        val changed = orders.replace("event DraftSaved { text String }", "event Later { a String }").replace("withEvents DraftSaved", "")
-            .replace("OrderCreated", "OrderPlaced")
-        val now = input.copy(selection = saved, sources = input.sources.map { if (it.path == ordersPath) it.copy(content = changed) else it })
-        val new = nodes(now).filter { it.new }
-        assertEquals(listOf("OrderPlaced", "Later"), new.map { it.title })
-        assertTrue(new.none { it.checked })
-        val dossier = docs.dossier(now)
-        // DraftSaved was not in the dossier, so nobody misses it.
-        assertEquals(listOf("$ordersPath#events.OrderCreated: it was in the dossier and no longer exists"), dossier.messages.filter { "no longer" in it })
-        assertFalse("no longer" in dossier.content)
-        assertTrue(nodes(now.copy(selection = saved.copy(items = docs.dossierOutline(now).items()))).none { it.new })
-    }
-
-    // ---- blueprints, dos-r20 to dos-r22 ------------------------------------------------------
-
-    @Test
-    fun anEventShowsItsChannelTopicAndKeyWhenTheZdlHasThem() {
-        val input = shop().let { it.copy(selection = docs.dossierFull(it, ordersPath, true)) }
-        val content = docs.dossier(input).content
-        val created = section(content, "##### `OrderCreated`")
-        assertContains(created, "It was created.\n\n- Emitted by: [`createOrder`](#createorder)\n- Channel: `orders`\n- Topic: `shop.orders`\n- Key: `orderId`\n- Source: [`models/orders.zdl:34`](models/orders.zdl#L34)\n\n```mermaid\n")
-        assertContains(created, "<details>\n<summary>Fields of OrderCreated (1)</summary>\n\n")
-        val paid = section(content, "##### `OrderPaid`")
-        assertContains(paid, "- Topic: `shop.paid`\n- Source: ")
-        assertFalse("Key" in paid)
-        assertContains(paid, "`OrderStatus`\n\n| Value |")
-        val saved = section(content, "##### `DraftSaved`")
-        for (label in listOf("Channel", "Topic", "Key")) assertFalse("- $label:" in saved)
-    }
-
-    @Test
-    fun aCommandShowsWhatTriggersItAndItsFoldedInputAndOutput() {
-        val input = shop().let { it.copy(selection = docs.dossierFull(it, ordersPath, true)) }
-        val content = docs.dossier(input).content
-        val create = section(content, "##### `createOrder`")
-        assertContains(create, "Creates it.\n\n- Triggered by: `POST /orders`\n- Emits: [`OrderCreated`](#ordercreated)\n- Output: [`Order`](#aggregate-order)\n- Source: [`models/orders.zdl:20`](models/orders.zdl#L20)\n\n")
-        // A type that contains itself is opened once.
-        assertContains(create, "<summary>Input OrderInput (2)</summary>")
-        assertEquals(1, create.lines().count { it == "`Node`" })
-        val pay = section(content, "##### `payOrder`")
-        assertContains(pay, "- Calls: [`BillingService.charge`](#charge), in [Billing](#billing)\n")
-        assertContains(pay, "- Input: `id`\n")
-        assertContains(section(content, "##### `summary`"), "<summary>Output Summary (1)</summary>")
-    }
-
-    @Test
-    fun anAggregateShowsItsLifecycleAndItsFoldedFields() {
-        val order = section(docs.dossier(shop()).content, "#### Aggregate `Order`")
-        assertContains(order, "An order \\| with a pipe.\n\nSource: [`models/orders.zdl:6`](models/orders.zdl#L6).\n\n```mermaid\n")
-        assertContains(order, "stateDiagram-v2")
-        assertContains(order, "<details>\n<summary>Fields of Order (3)</summary>\n\n| Field | Type | Required | Description |\n")
-        assertTrue(order.indexOf("stateDiagram") < order.indexOf("<details>"))
-        assertEquals(1, order.lines().count { it == "`Line`" })
-    }
-
-    @Test
-    fun elementsWithTheSameNameInTwoContextsDoNotCollide() {
-        val input = shop().let { it.copy(selection = docs.dossierFull(it, ordersPath, true)) }
-        val content = docs.dossier(input).content
-        assertLinks(content)
-        assertContains(section(content, "### Billing"), "- Emits: [`OrderPaid`](#orderpaid-1)")
-        assertContains(section(content, "### Billing"), "- Output: [`Order`](#aggregate-order-1)")
-        assertContains(section(content, "### Orders"), "- Emits: [`OrderPaid`](#orderpaid)")
-    }
-
-    // ---- the diagrams, dos-r29 -----------------------------------------------------------------
-
-    @Test
-    fun eachPresetHasItsDiagrams() {
-        fun lifecycles(content: String) = content.lines().count { it == "stateDiagram-v2" }
-        val architects = docs.dossier(shop()).content
-        assertFalse("## Lifecycles" in architects)
-        assertContains(section(architects, "#### Aggregate `Order`"), "classDiagram")
-        val create = section(architects, "##### `createOrder`")
-        assertContains(create, "\n\n<details>\n<summary>Diagram of createOrder</summary>\n\n```mermaid\n")
-        assertTrue(create.indexOf("Diagram of createOrder") < create.indexOf("Input OrderInput"))
-
-        val stakeholders = docs.dossier(shop(preset = DossierPreset.STAKEHOLDERS)).content
-        assertFalse("classDiagram" in stakeholders)
-        val order = section(stakeholders, "### `Order`")
-        assertContains(order, "An order \\| with a pipe.\n\n")
-        assertContains(order, "Source: [`models/orders.zdl:6`](models/orders.zdl#L6).\n\n```mermaid\n")
-        assertEquals(1, lifecycles(stakeholders))
-        assertTrue(stakeholders.indexOf("## Glossary") < stakeholders.indexOf("## Lifecycles"))
-    }
-
-    @Test
-    fun aDiagramIsChosenApartFromItsElement() {
-        val input = shop()
-        val order = "$ordersPath#aggregates.Order"
-        fun DossierSelection.check(id: String, value: Boolean) = docs.dossierCheck(input.copy(selection = this), id, value)
-        fun content(selection: DossierSelection) = section(docs.dossier(input.copy(selection = selection)).content, "#### Aggregate `Order`")
-        val none = input.selection.check("$order#states", false).check("$order#classes", false)
-        assertFalse("```mermaid" in content(none))
-        // The element comes back as it was, without its diagrams.
-        assertFalse("```mermaid" in content(none.check(order, false).check(order, true)))
-        assertContains(content(none.check("$order#states", true)), "stateDiagram-v2")
-    }
-
-    /** A dossier saved before there were diagrams to choose has the ones of its preset. */
-    @Test
-    fun aDossierWithoutDiagramsInItsFileHasTheOnesOfThePreset() {
-        val input = shop()
-        fun without(items: List<DossierItem>): List<DossierItem> = items.map { item -> item.copy(items = without(item.items.filter { !it.id.endsWith("#states") && !it.id.endsWith("#classes") })) }
-        val saved = docs.dossierCheck(input, "adrs", true).let { it.copy(items = without(it.items!!)) }
-        assertEquals(docs.dossier(input).content, docs.dossier(input.copy(selection = saved)).content)
+    fun onlyTheNamesOfTheDesignLineChangeWithTheAnnex() {
+        val input = iteration(pay)
+        val plain = docs.dossier(input).content
+        val content = docs.dossier(input.copy(design = DossierDesign())).content
+        assertContains(content, "- **Design:** [`payOrder`](models/orders.zdl#L23 \"Command OrdersService.payOrder\") · [`Order`](#order-1) · [`OrderPaid`](models/orders.zdl#L36 ")
+        fun rest(text: String) = text.substringBefore("\n## Design\n").trimEnd().lines().filter { "**Design:**" !in it && it != "- [Design](#design)" }
+        assertEquals(rest(plain), rest(content))
+        // Nothing asked for, or nothing to show.
+        assertEquals(plain, docs.dossier(input.copy(design = DossierDesign(aggregates = false))).content)
+        assertFalse("## Design" in docs.dossier(iteration("[e](../models/orders.zdl#OrderPaid)").copy(design = DossierDesign())).content)
     }
 
     // ---- glossary and versions, dos-r12, dos-r13 ---------------------------------------------
@@ -499,18 +307,20 @@ class DossierTest {
     fun theGlossaryIsOneSortedWithEachContextAndTheWrittenDefinitionsFirst() {
         val glossary = DocsSource(SourceKind.GLOSSARY, "GLOSSARY.md", "# Words\n\n## Orders\n\n| Identifier | Term | Definition |\n| --- | --- | --- |\n| `Order` | Order | What someone buys |\n| (not modeled) | Cart | Before the order |\n| `Draft` | Draft | Not sent yet |\n")
         fun rows(extra: List<DocsSource>) = section(docs.dossier(shop(extra = extra)).content, "## Glossary").lines().filter { it.startsWith("|") }.drop(2)
-        assertEquals(listOf("| [`Order`](#aggregate-order-1) | Billing |  |", "| [`Order`](#aggregate-order) | Orders | An order \\| with a pipe. |"), rows(emptyList()))
-        // Draft is of an element that is not in the dossier.
-        assertEquals(listOf("| Cart | Orders | Before the order |", "| `Order` | Orders | What someone buys |", "| [`Order`](#aggregate-order-1) | Billing |  |"), rows(listOf(glossary)))
+        assertEquals(listOf("| `Draft` | Orders |  |", "| `Order` | Billing |  |", "| `Order` | Orders | An order \\| with a pipe. |"), rows(emptyList()))
+        assertEquals(listOf("| Cart | Orders | Before the order |", "| `Draft` | Orders | Not sent yet |", "| `Order` | Orders | What someone buys |", "| `Order` | Billing |  |"), rows(listOf(glossary)))
+        // In an iteration, Draft is of an element that it does not reach.
+        val some = iteration(pay).let { it.copy(sources = it.sources + glossary) }
+        assertEquals(listOf("| Cart | Orders | Before the order |", "| `Order` | Orders | What someone buys |"), section(docs.dossier(some).content, "## Glossary").lines().filter { it.startsWith("|") }.drop(2))
     }
 
     @Test
     fun theDocumentSaysWhatItCameFromAndIsADraftWithUncommittedChanges() {
         val clean = shop().copy(versions = listOf(DossierVersion("api", "v1", "abc"), DossierVersion("docs", commit = "def")), date = "2026-12-24")
-        assertTrue(docs.dossier(clean).content.startsWith("# Shop\n\nArchitects · 2026-12-24\n\n| Source | Tag | Commit |\n| --- | --- | --- |\n| `api` | `v1` | `abc` |\n| `docs` |  | `def` |\n\n"))
+        assertTrue(docs.dossier(clean).content.startsWith("# Shop\n\n2026-12-24\n\n| Source | Tag | Commit |\n| --- | --- | --- |\n| `api` | `v1` | `abc` |\n| `docs` |  | `def` |\n\n"))
         val draft = clean.copy(versions = clean.versions.map { it.copy(uncommitted = it.repository == "docs") })
         val content = docs.dossier(draft).content
-        assertContains(content, "**Draft** · Architects · 2026-12-24\n")
+        assertContains(content, "**Draft** · 2026-12-24\n")
         assertContains(content, "| `docs` |  | `def` | uncommitted changes |\n")
         assertContains(content, "| `api` | `v1` | `abc` |  |\n")
     }
@@ -542,12 +352,12 @@ class DossierTest {
             event Done { /** $evil */ a String }
         """.trimIndent()
         val dossier = docs.dossier(
-            architects(
+            input(
                 DocsSource(SourceKind.USE_CASE, "u.md", "# U $evil\n- **Actor:** $evil\n- **Goal:** $evil\n- **Outcomes:**\n  - $evil\n- **Model:** [$evil](m.zdl)\n"),
                 DocsSource(SourceKind.ZDL, "m.zdl", zdl),
                 DocsSource(SourceKind.ADR, "a.md", "# A $evil\n"),
                 DocsSource(SourceKind.GLOSSARY, "GLOSSARY.md", "## G $evil\n| Identifier | Term | Definition |\n|---|---|---|\n| X | $evil | $evil |\n"),
-            ).copy(title = "T $evil", date = evil, versions = listOf(DossierVersion(evil, evil, evil, true))),
+            ).copy(title = "T $evil", date = evil, versions = listOf(DossierVersion(evil, evil, evil, true)), design = DossierDesign(commands = true, events = true, apis = true)),
         )
         val lines = prose(dossier.content)
         for (line in lines) {
@@ -556,7 +366,7 @@ class DossierTest {
             if (text == "<details>" || text == "</details>" || Regex("^<summary>[^<>]*</summary>$").matches(text)) continue
             assertFalse(Regex("(?<!\\\\)<(?!br>)[a-z/!]", RegexOption.IGNORE_CASE).containsMatchIn(text), "a tag in: $line")
             assertFalse(Regex("(?<!\\\\)!\\[").containsMatchIn(text), "an image in: $line")
-            assertFalse(Regex("(?<!\\\\)\\]\\((?!#|(u\\.md|a\\.md|m\\.zdl(#L\\d+)?)\\))").containsMatchIn(text), "a link in: $line")
+            assertFalse(Regex("(?<!\\\\)\\]\\((?!#|(u\\.md|a\\.md|m\\.zdl(#L\\d+( \"[A-Za-z. ]+\")?)?)\\))").containsMatchIn(text), "a link in: $line")
         }
         assertEquals(lines.count { it == "<details>" }, lines.count { it == "</details>" })
         assertTrue(lines.none { it.startsWith("# Heading") })
@@ -575,10 +385,9 @@ class DossierTest {
                 assertLinks(dossier.content)
             }
         }
-        val cut = docs.dossier(architects(DocsSource(SourceKind.ZDL, "a.zdl", "@aggregate entity Order { id"), DocsSource(SourceKind.ZDL, "b.zdl", billing)))
+        val cut = docs.dossier(input(DocsSource(SourceKind.ZDL, "a.zdl", "@aggregate entity Order { id"), DocsSource(SourceKind.ZDL, "b.zdl", billing)))
         assertTrue(cut.messages.any { it.startsWith("a.zdl: ") })
-        assertContains(cut.content, "##### `charge`")
-        assertEquals("# Dossier\n\nStakeholders\n\nNothing is selected.\n", docs.dossier(DossierInput(emptyList())).content)
+        assertContains(cut.content, "| `Order` | Shop - Billing |")
     }
 
     @Test
@@ -590,14 +399,13 @@ class DossierTest {
     @Test
     fun accentsAndRepeatedHeadingsKeepTheirLinks() {
         val dossier = docs.dossier(
-            architects(
+            input(
                 DocsSource(SourceKind.USE_CASE, "a.md", useCase("[Order](m.zdl#Order)", "Reservación única")),
                 DocsSource(SourceKind.USE_CASE, "b.md", useCase("[Order](m.zdl#Order)", "Reservación única")),
                 DocsSource(SourceKind.ZDL, "m.zdl", "config { title \"Gestión\" }\n@aggregate entity Order { a String }"),
             ),
         )
         assertLinks(dossier.content)
-        assertContains(dossier.content, "Used by [Reservación única](#reservacin-nica), [Reservación única](#reservacin-nica-1).")
-        assertContains(dossier.content, "[Gestión](#gestin-1)")
+        assertContains(dossier.content, "### Reservación única\n")
     }
 }

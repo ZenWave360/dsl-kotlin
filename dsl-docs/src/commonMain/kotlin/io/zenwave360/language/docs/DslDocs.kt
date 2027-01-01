@@ -1,6 +1,5 @@
 package io.zenwave360.language.docs
 
-import io.zenwave360.language.docs.dossier.DossierOutlines
 import io.zenwave360.language.docs.dossier.DossierPage
 import io.zenwave360.language.docs.pages.ArchitectureContext
 import io.zenwave360.language.docs.pages.ArchitecturePage
@@ -116,60 +115,20 @@ class DslDocs {
     fun previewZw(text: String, catalogue: PluginCatalogue? = null): String = ZwPreviewPage.zw(normalize(text), catalogue)
 
     /**
-     * Experimental, as [dossierCheck], [dossierFull], [dossierPreset] and [dossier]: they may change without notice.
-     *
-     * The tree of what a dossier can show, for a person to check and order: the selection of [input] over the present sources
-     * (spec:flows/dossier#dos-r16). Without saved items it is the one of the preset.
-     */
-    fun dossierOutline(input: DossierInput): DossierOutline = DossierOutlines.of(normalize(input)).outline
-
-    /**
-     * Experimental. The selection after checking or unchecking the element [id]. A use case brings, or takes away, what only it
-     * reaches; any other element also checks what is above it, and one with nothing checked inside checks all of it. This, and the
-     * other operations, keep what is new as new, except [id] and what is inside it: [DossierSelection.saved] gives the one for the file.
-     */
-    fun dossierCheck(input: DossierInput, id: String, checked: Boolean): DossierSelection = DossierOutlines.of(normalize(input)).check(id, checked)
-
-    /**
-     * Experimental. The selection after turning *Full blueprint* on, which checks the whole model, or off, for the blueprint [id]
-     * (spec:flows/dossier#dos-r7).
-     */
-    fun dossierFull(input: DossierInput, id: String, full: Boolean): DossierSelection = DossierOutlines.of(normalize(input)).full(id, full)
-
-    /**
-     * Experimental. The selection with another [preset]: its order and its checks, with the same use cases, the same full blueprints
-     * and everything someone set or ordered by hand, so going back gives the same selection (spec:flows/dossier#dos-r8).
-     */
-    fun dossierPreset(input: DossierInput, preset: DossierPreset): DossierSelection = DossierOutlines.of(normalize(input)).withPreset(preset)
-
-    /**
-     * Experimental. The Markdown document of what is checked in [dossierOutline]: use cases, flows, blueprints, ADRs and glossary,
-     * each thing once and linked (spec:flows/dossier#dos-r5).
+     * Experimental: it may change without notice. The Markdown document to read a spec and approve it, of an iteration or of a whole
+     * project: use cases, guarantees, flows, lifecycles, glossary and ADRs, each thing once and linked (spec:flows/dossier#dos-r35).
      *
      * What the user wrote is escaped as in [previewZdl], and only its `http(s)` and `mailto` links stay. Each element has a link to its
-     * source, the only relative ones: a path from the folder of [DossierInput.sources], and `#L12` or a heading (spec:flows/dossier#dos-r28). It never throws on a bad source or a bad selection: [Dossier.problems] tells them and the rest is written.
-     * With [DossierInput.since] it starts with what changed since then, and marks it (spec:flows/dossier#dos-r14).
-     * Reads no file and gives the same text for the same input on every platform.
+     * source, the only relative ones: a path from the folder of [DossierInput.sources], and `#L12` or a heading (spec:flows/dossier#dos-r28).
+     * A link that an editor can open as a diagram also has a title, such as `"Command BookingService.bookSlot"`: the kind, which is
+     * `Command`, `Aggregate`, `Entity`, `Event` or `Flow`, and the name of the element in that file (spec:flows/dossier#dos-r42). No
+     * other link has one.
+     *
+     * With [DossierInput.design] it has an annex with the class diagrams, and with [DossierInput.since] it starts with what changed since
+     * then, and marks it (spec:flows/dossier#dos-r40). It never throws on a bad source: [Dossier.problems] tells them and the rest is
+     * written. Reads no file and gives the same text for the same input on every platform.
      */
     fun dossier(input: DossierInput): Dossier = DossierPage(normalize(input)).render()
-
-    /**
-     * Experimental. What a screen needs after one [action], or none: the selection, its outline and, unless [document] is false, the
-     * Markdown. The same as the operations above, one after the other, but it reads the models only once (spec:flows/dossier#dos-r24).
-     */
-    fun dossierRequest(input: DossierInput, action: DossierAction? = null, document: Boolean = true): DossierResult {
-        val given = normalize(input)
-        val before = DossierOutlines.of(given)
-        val selection = when (action) {
-            null -> given.selection
-            is DossierAction.Check -> before.check(action.id, action.checked)
-            is DossierAction.Full -> before.full(action.id, action.full)
-            is DossierAction.Preset -> before.withPreset(action.preset)
-        }
-        val now = given.copy(selection = selection)
-        val after = if (action == null) before else DossierOutlines.of(now, before.model)
-        return DossierResult(selection, after.outline, if (document) DossierPage(now, after).render() else null)
-    }
 
     private fun normalize(input: DossierInput): DossierInput = input.copy(
         sources = input.sources.map { normalize(it) },

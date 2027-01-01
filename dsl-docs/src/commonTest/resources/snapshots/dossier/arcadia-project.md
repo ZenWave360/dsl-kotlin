@@ -1,6 +1,6 @@
 # Arcadia Editions
 
-Stakeholders · 2026-12-24
+2026-12-24
 
 | Source | Tag | Commit |
 | --- | --- | --- |
@@ -10,9 +10,9 @@ Stakeholders · 2026-12-24
 ## Contents
 
 - [Use cases](#use-cases)
-- [Glossary](#glossary)
-- [Place order flow](#place-order-flow)
+- [Flows](#flows)
 - [Lifecycles](#lifecycles)
+- [Glossary](#glossary)
 
 ## Use cases
 
@@ -26,6 +26,7 @@ Stakeholders · 2026-12-24
   - the order is cancelled, because the payment, the shipping or the time to pay failed: nothing is charged
   - the order ends in one of these ways, but the message to the customer cannot be delivered
 - **Model:** [Place order flow](#place-order-flow)
+- **Design:** [`startOrderCheckout`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L111 "Command OrdersCheckoutService.startOrderCheckout") · [`reserveStock`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L152 "Command InventoryService.reserveStock") · [`authorizePayment`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L144 "Command PaymentsProcessingService.authorizePayment") · [`confirmOrder`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L120 "Command OrdersCheckoutService.confirmOrder") · [`confirmStockReservation`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L175 "Command InventoryService.confirmStockReservation") · [`scheduleFulfillment`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L114 "Command FulfillmentShippingService.scheduleFulfillment") · [`capturePayment`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L169 "Command PaymentsProcessingService.capturePayment") · [`sendOrderConfirmation`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L100 "Command NotificationsConsumerService.sendOrderConfirmation") · [`recordPaymentCaptured`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L121 "Command FulfillmentShippingService.recordPaymentCaptured") · [`retryPayment`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L164 "Command PaymentsProcessingService.retryPayment") · [`reauthorizePayment`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L154 "Command PaymentsProcessingService.reauthorizePayment") · [`sendStockUnavailableNotification`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L104 "Command NotificationsConsumerService.sendStockUnavailableNotification") · [`voidPayment`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L180 "Command PaymentsProcessingService.voidPayment") · [`releaseStock`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L160 "Command InventoryService.releaseStock") · [`expireReservation`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L170 "Command InventoryService.expireReservation") · [`getPaymentStatus`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L183 "Command PaymentsProcessingService.getPaymentStatus") · [`cancelOrder`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L125 "Command OrdersCheckoutService.cancelOrder") · [`cancelFulfillment`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L130 "Command FulfillmentShippingService.cancelFulfillment") · [`sendOrderCancelledNotification`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L108 "Command NotificationsConsumerService.sendOrderCancelledNotification") · [`Order`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L27 "Aggregate Order") · [`StockReservation`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L25 "Aggregate StockReservation") · [`Payment`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L26 "Aggregate Payment") · [`Fulfillment`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L26 "Aggregate Fulfillment") · [`Notification`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L26 "Aggregate Notification") · [`OrderCreated`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L141 "Event OrderCreated") · [`StockUnavailable`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L153 "Event StockUnavailable") · [`PaymentAuthorized`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L196 "Event PaymentAuthorized") · [`PaymentDeclined`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L206 "Event PaymentDeclined") · [`PaymentFailed`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L216 "Event PaymentFailed") · [`OrderConfirmed`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L165 "Event OrderConfirmed") · [`OrderConfirmationRejected`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L198 "Event OrderConfirmationRejected") · [`StockReservationConfirmed`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L201 "Event StockReservationConfirmed") · [`FulfillmentScheduled`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L141 "Event FulfillmentScheduled") · [`FulfillmentFailed`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L149 "Event FulfillmentFailed") · [`PaymentCaptured`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L242 "Event PaymentCaptured") · [`PaymentCaptureFailed`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L253 "Event PaymentCaptureFailed") · [`OrderConfirmationSent`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L120 "Event OrderConfirmationSent") · [`NotificationDeliveryFailed`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L153 "Event NotificationDeliveryFailed") · [`PaymentRetried`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L225 "Event PaymentRetried") · [`PaymentRetryExhausted`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L233 "Event PaymentRetryExhausted") · [`StockUnavailableNotificationSent`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L130 "Event StockUnavailableNotificationSent") · [`PaymentVoided`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L261 "Event PaymentVoided") · [`PaymentVoidFailed`](arcadia-editions-modulith-api/payments-processing-domain-model.zdl#L271 "Event PaymentVoidFailed") · [`StockReleased`](arcadia-editions-modulith-api/catalog-inventory-domain-model.zdl#L188 "Event StockReleased") · [`OrderCancelled`](arcadia-editions-modulith-api/orders-checkout-domain-model.zdl#L186 "Event OrderCancelled") · [`FulfillmentCancelled`](arcadia-editions-modulith-api/fulfillment-shipping-domain-model.zdl#L169 "Event FulfillmentCancelled") · [`OrderCancelledNotificationSent`](arcadia-editions-modulith-api/notifications-consumer-domain-model.zdl#L141 "Event OrderCancelledNotificationSent")
 - **Source:** [`arcadia-editions-architecture/use-cases/place-an-order.md`](arcadia-editions-architecture/use-cases/place-an-order.md)
 
 ### Put a product on sale
@@ -35,21 +36,12 @@ Stakeholders · 2026-12-24
 - **Outcomes:**
   - the product is published, and is on sale from its launch date
   - it is refused, because the product is already published or is retired
-- **Model:** [`publishProduct`](arcadia-editions-modulith-api/catalog-products-domain-model.zdl#L90), in Product Catalog
+- **Design:** [`publishProduct`](arcadia-editions-modulith-api/catalog-products-domain-model.zdl#L90 "Command ProductCatalogService.publishProduct") · [`Product`](arcadia-editions-modulith-api/catalog-products-domain-model.zdl#L21 "Aggregate Product") · [`ProductPublished`](arcadia-editions-modulith-api/catalog-products-domain-model.zdl#L103 "Event ProductPublished")
 - **Source:** [`arcadia-editions-architecture/use-cases/put-a-product-on-sale.md`](arcadia-editions-architecture/use-cases/put-a-product-on-sale.md)
 
-## Glossary
+## Flows
 
-| Term | Context | Description |
-| --- | --- | --- |
-| `Fulfillment` | Fulfillment Shipping |  |
-| `Notification` | Notifications Consumer |  |
-| `Order` | Orders Checkout |  |
-| `Payment` | Payments Processing |  |
-| `Product` | Product Catalog |  |
-| `StockReservation` | Catalog Inventory |  |
-
-## Place order flow
+### Place order flow
 
 Covers the full lifecycle of a customer order during a limited edition drop,
 from the moment the customer submits their intent through payment capture and
@@ -76,9 +68,11 @@ payment has started, payment owns the end: at most 3 attempts of at most
 Redelivery: every policy is a no-op, with no event, when the aggregate is
 already in a target state of that command.
 
+**Design:** [`PlaceOrderFlow`](arcadia-editions-architecture/business-flows/place-order-flow.zfl#L70 "Flow PlaceOrderFlow")
+
 Source: [`arcadia-editions-architecture/business-flows/place-order-flow.zfl:70`](arcadia-editions-architecture/business-flows/place-order-flow.zfl#L70).
 
-### Happy path
+#### Happy path
 
 1. **Customer**: `startOrderCheckout`. The customer submits their intent to purchase. This is the command that opens the flow. Stock is reserved first. The Order is persisted only when the stock is reserved (OrderCreated); otherwise the customer gets 409 (StockUnavailable) and no order record is created.
 2. `reserveStock`. Stock is reserved immediately on receipt of the customer's request. In a limited edition drop, inventory sells out in seconds. Holding the item now, before payment, is what guarantees the customer gets what they came for. If stock is gone, we tell the customer immediately and stop here.
@@ -92,7 +86,7 @@ Source: [`arcadia-editions-architecture/business-flows/place-order-flow.zfl:70`]
 
 Ends with `completed`.
 
-### Ends
+#### Ends
 
 | End | Event | State |
 | --- | --- | --- |
@@ -103,29 +97,6 @@ Ends with `completed`.
 
 notificationFailed hides the business outcome: NotificationDeliveryFailed.type
 says which one (ORDER_CONFIRMATION, STOCK_UNAVAILABLE, ORDER_CANCELLED).
-
-### Rules
-
-- `stockBeforePayment`: Stock is reserved before any payment is attempted: inventory is the binding constraint of a drop
-- `authorizeThenCapture`: Funds are held at checkout and captured only once fulfillment is scheduled
-- `voidNotRefund`: If the order fails after authorization and before capture, the hold is voided: no charge ever appears on the statement
-- `reservationExpiry`: Stock reserved for an order with no payment started after 10 minutes goes back to the pool and the order is cancelled
-- `paymentOwnsEnd`: Once payment has started, payment decides the end: at most 3 attempts of 30 seconds, 5 and 15 seconds apart
-- `singleOutcome`: Every order ends in exactly one outcome: completed, stockGone, orderCancelled or notificationFailed
-- `customerToldOnce`: The customer is told the outcome of the order exactly once, and the confirmation only after capture
-- `cancelOnce`: An order is cancelled at most once, however many paths lead to the release of its stock
-- `idempotentSteps`: Every step is a no-op, with no event, when its aggregate is already in a target state of that command
-
-Always true:
-
-- `neverChargedAndCancelled`: An order is never both CANCELLED and with a CAPTURED Payment
-- `confirmedHoldsStock`: A CONFIRMED Order has every StockReservation line CONFIRMED
-- `cancelledReleasesStock`: A CANCELLED Order has every StockReservation line RELEASED and no READY_TO_SHIP Fulfillment
-- `noShipWithoutCapture`: A Fulfillment is READY_TO_SHIP only if the Payment is CAPTURED
-- `noCaptureWithoutFulfillment`: A Payment is CAPTURED only if the Order is CONFIRMED and has a Fulfillment
-- `noOrderWithoutStock`: When stock is unavailable there is neither an Order nor a Payment
-- `amountsMatch`: Payment.amount and currency equal Order.totalAmount and currency
-- `contentsMatch`: Fulfillment.items and shippingAddress equal those of the Order
 
 ## Lifecycles
 
@@ -277,3 +248,15 @@ stateDiagram-v2
     PUBLISHED --> RETIRED : retireProduct
     RETIRED --> [*]
 ```
+
+## Glossary
+
+| Term | Context | Description |
+| --- | --- | --- |
+| `Fulfillment` | Fulfillment Shipping |  |
+| `InventoryPosition` | Catalog Inventory |  |
+| `Notification` | Notifications Consumer |  |
+| `Order` | Orders Checkout |  |
+| `Payment` | Payments Processing |  |
+| `Product` | Product Catalog |  |
+| `StockReservation` | Catalog Inventory |  |
