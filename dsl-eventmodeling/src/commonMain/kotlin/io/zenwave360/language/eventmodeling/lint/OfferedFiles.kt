@@ -65,7 +65,12 @@ class ZflFile private constructor(val path: String, private val text: (() -> Str
 
     constructor(path: String, model: ZflModel) : this(path, null, model)
 
-    private val source: ZflModel by lazy { parsed ?: ZflParser().parseModel(text?.invoke().orEmpty(), path) }
+    private val content: String? by lazy { text?.invoke() }
+
+    private val source: ZflModel by lazy { parsed ?: ZflParser().parseModel(content.orEmpty(), path) }
+
+    /** False when it surely names none of [names], whatever their case, without parsing it. */
+    internal fun mayNameAnyOf(names: Collection<String>): Boolean = content?.let { text -> names.any { text.contains(it, ignoreCase = true) } } ?: true
 
     /** The first one, with its line. */
     internal val syntaxError: String? get() = syntaxError(source.getProblems())

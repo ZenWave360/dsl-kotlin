@@ -76,44 +76,25 @@ class DossierChangesTest {
     private val md = DocsSource(SourceKind.USE_CASE, "buy.md", useCase)
 
     private fun input(now: List<DocsSource>, before: List<DocsSource>, label: String = "v1") =
-        DossierInput(now, DossierSelection(DossierPreset.ARCHITECTS), since = DossierSince(label, before))
+        DossierInput(now, since = DossierSince(label, before))
 
-    private fun nodes(outline: DossierOutline): List<DossierNode> {
-        fun all(node: DossierNode): List<DossierNode> = listOf(node) + node.children.flatMap(::all)
-        return outline.parts.flatMap(::all)
-    }
-
-    private fun section(content: String): List<String> {
+    private fun told(content: String): List<String> {
         val lines = content.lines()
         val start = lines.indexOfFirst { it.startsWith("## Changes") }
         assertTrue(start >= 0, content)
-        return lines.drop(start + 1).takeWhile { !it.startsWith("#") && it != "Nothing is selected." }.filter { it.isNotBlank() }
+        return lines.drop(start + 1).takeWhile { !it.startsWith("#") && it != "There is nothing to show." }.filter { it.isNotBlank() }
     }
 
     private fun slug(heading: String) = heading.lowercase().replace(Regex("[^a-z0-9 _-]"), "").replace(" ", "-")
 
-    private fun assertLinks(page: String) {
-        var fenced = false
-        val prose = page.lines().filter { line -> if (line.startsWith("```")) { fenced = !fenced; false } else !fenced }
-        val used = mutableSetOf<String>()
-        val counts = mutableMapOf<String, Int>()
-        for (line in prose) {
-            val base = slug(Regex("^#{1,6} (.+)$").find(line)?.groupValues?.get(1) ?: continue)
-            var slug = base
-            while (slug in used) { counts[base] = (counts[base] ?: 0) + 1; slug = "$base-${counts[base]}" }
-            used += slug
-        }
-        for (link in Regex("\\]\\(#([^)]*)\\)").findAll(prose.joinToString("\n"))) assertContains(used, link.groupValues[1], "no heading for the link")
-    }
-
-    private fun List<String>.withoutLinks() = map { it.replace(Regex("\\[([^\\]]*)\\]\\(#[^)]*\\)"), "$1") }
+    private fun List<String>.withoutLinks() = map { it.replace(Regex("\\[([^\\]]*)\\]\\([^)]*\\)"), "$1") }
 
     /** The lines of the section, without links, once the document has nothing wrong. */
     private fun changes(input: DossierInput): List<String> {
         val dossier = docs.dossier(input)
         assertEquals(emptyList(), dossier.problems.filter { it.severity == DossierSeverity.ERROR || it.kind == DossierProblemKind.UNREADABLE })
         assertLinks(dossier.content)
-        return section(dossier.content).withoutLinks()
+        return told(dossier.content).withoutLinks()
     }
 
     /** What a ZDL has changed, as lines of the section. */
@@ -129,24 +110,19 @@ class DossierChangesTest {
     fun withoutChangesTheSectionSaysSo() {
         val sources = listOf(md, zfl, zdl)
         assertEquals(none, changes(input(sources, sources)))
-        assertTrue(nodes(docs.dossierOutline(input(sources, sources))).all { it.change == null })
         assertEquals(none, changes(input(emptyList(), emptyList())))
     }
 
     @Test
     fun withoutABaseNothingIsDifferent() {
-        val plain = DossierInput(listOf(md, zfl, zdl), DossierSelection(DossierPreset.ARCHITECTS))
+        val plain = DossierInput(listOf(md, zfl, zdl))
         assertFalse("Changes" in docs.dossier(plain).content)
-        for (text in listOf(Json.encodeToString(DossierInput.serializer(), plain), Json.encodeToString(DossierResult.serializer(), docs.dossierRequest(plain)))) {
-            assertFalse("since" in text)
-            assertFalse("\"change\"" in text)
-        }
+        assertFalse("since" in Json.encodeToString(DossierInput.serializer(), plain))
         // With one, only the section, its line in the contents and the marks are more.
         val content = docs.dossier(plain.copy(since = DossierSince("v1", listOf(md, zfl, zdl.copy(content = shop.with("street String", "road String")))))).content
         val start = content.indexOf("## Changes since")
-        val rest = content.removeRange(start, content.indexOf("\n## ", start) + 1).replace("- [Changes since `v1`](#changes-since-v1)\n", "").replace("**Changed**\n\n", "")
+        val rest = content.removeRange(start, content.indexOf("\n## ", start) + 1).replace("- [Changes since `v1`](#changes-since-v1)\n", "").replace(" (**Changed**)", "")
         assertEquals(docs.dossier(plain).content, rest)
-        assertEquals(plain.selection.toJson(), docs.dossierRequest(plain.copy(since = DossierSince("v1", emptyList()))).selection.toJson())
     }
 
     @Test
@@ -234,7 +210,6 @@ class DossierChangesTest {
         val loose = "$shop\nentity Loose { a String }"
         assertEquals(listOf("**Entities**", "- New: `Loose`"), changed(loose))
         assertEquals(listOf("**Entities**", "- Changed: `Loose` (fields: `a`)"), changed(loose.with("{ a String }", "{ a Integer }"), loose))
-        assertContains(docs.dossier(input(listOf(zdl.copy(content = loose)), listOf(zdl))).content, "\n#### Entity `Loose`\n\n**New**\n\n")
         assertEquals(listOf("**Entities**", "- Removed: `Loose`"), changed(shop, loose))
     }
 
@@ -257,10 +232,9 @@ class DossierChangesTest {
         assertEquals(listOf("**Rules**", "- Removed: `limit`"), changed(shop.with("rules { limit \"At most ten orders\" }", "")))
         assertEquals(listOf("**Rules**", "- Changed: `limit` (text)"), changed(shop.with("At most ten", "At most five")))
         assertEquals(listOf("**Rules**", "- Changed: `paidOnce` (annotations: -`@invariant`)"), changed(shop.with("@invariant ", "")))
-        // It has no heading of its own: the link goes to the rules of its context, and the mark is in its line.
+        // It is not in the document: the link goes to its model.
         val page = docs.dossier(input(listOf(zdl.copy(content = shop.with("At most ten", "At most five"))), listOf(zdl))).content
-        assertContains(page, "- Changed: [`limit`](#rules) (text)")
-        assertContains(page, "- `limit` (**Changed**): At most five orders\n")
+        assertContains(page, "- Changed: [`limit`](orders.zdl) (text)")
     }
 
     @Test
@@ -293,19 +267,6 @@ class DossierChangesTest {
         check("# Buy", "# Purchase", "title", title = "Purchase")
         assertEquals(listOf("**Use cases**", "- New: Buy"), changes(input(listOf(md, zfl, zdl), listOf(zfl, zdl))))
         assertEquals(listOf("**Use cases**", "- Removed: `Buy`"), changes(input(listOf(zfl, zdl), listOf(md, zfl, zdl))))
-    }
-
-    @Test
-    fun aBoundedContextHasATitleAndADescription() {
-        val described = "/** The shop. */\n$shop"
-        assertEquals(listOf("**Bounded contexts**", "- Changed: Sales (title)"), changed(shop.with("Shop - Orders", "Sales")))
-        assertEquals(listOf("**Bounded contexts**", "- Changed: Shop - Orders (description)"), changed(described.with("The shop", "Our shop"), described))
-        val page = docs.dossier(input(listOf(zdl.copy(content = shop.with("Shop - Orders", "Sales"))), listOf(zdl))).content
-        assertContains(page, "- Changed: [Sales](#sales-1) (title)")
-        assertContains(page, "\n### Sales\n\n**Changed**\n\n")
-        val other = DocsSource(SourceKind.ZDL, "x.zdl", "config { title \"X\" }")
-        assertEquals(listOf("**Bounded contexts**", "- New: `X` (left out)"), changes(input(listOf(zdl, other), listOf(zdl))))
-        assertEquals(listOf("**Bounded contexts**", "- Removed: `X`"), changes(input(listOf(zdl), listOf(zdl, other))))
     }
 
     private fun flow(now: String, before: String) = changes(input(listOf(zfl.copy(content = now), zdl), listOf(zfl.copy(content = before), zdl)))
@@ -347,7 +308,7 @@ class DossierChangesTest {
     @Test
     fun theSystemsOfAFlowAreCompared() {
         val more = " @zdl(\"billing.zdl\") Billing { service BillingService { commands: charge } } }"
-        fun told(now: String, before: String) = docs.dossier(input(listOf(zfl.copy(content = now), zdl), listOf(zfl.copy(content = before), zdl))).content.let(::section).withoutLinks()
+        fun told(now: String, before: String) = docs.dossier(input(listOf(zfl.copy(content = now), zdl), listOf(zfl.copy(content = before), zdl))).content.let(::told).withoutLinks()
         assertEquals(listOf("**Flows**", "- Changed: Buy flow (systems: `Orders`)"), told(buy.with("orders.zdl", "sales.zdl"), buy))
         val added = buy.with("pay } } }", "pay } }$more")
         assertEquals(listOf("**Flows**", "- Changed: Buy flow (systems: +`Billing`)"), told(added, buy))
@@ -393,7 +354,7 @@ class DossierChangesTest {
     fun aCommandWithARepeatedNameIsToldWithItsService() {
         val two = shop.with("service Drafts for (Draft) {", "service Drafts for (Draft) { pay(id) Draft")
         val page = docs.dossier(input(listOf(zdl.copy(content = two.with("@rules(paidOnce)", ""))), listOf(zdl.copy(content = two)))).content
-        assertEquals(listOf("**Commands**", "- Changed: [`Orders.pay`](#orderspay) (rules: -`paidOnce`)"), section(page))
+        assertEquals(listOf("**Commands**", "- Changed: [`Orders.pay`](orders.zdl#L25 \"Command Orders.pay\") (rules: -`paidOnce`)"), told(page))
         val rules = shop.with("rules { limit", "rules { paidOnce \"p\"\nlimit")
         assertEquals(listOf("**Rules**", "- Changed: `Order.paidOnce` (text)"), changed(rules.with("An order is paid once", "Once"), rules))
     }
@@ -443,16 +404,19 @@ class DossierChangesTest {
         val billing = DocsSource(SourceKind.ZDL, "billing.zdl", "config { title \"Shop - Billing\" }\n@aggregate entity Order { a String }")
         val page = docs.dossier(input(listOf(zdl.copy(content = shop.with("code String required", "code Integer required")), billing), listOf(zdl))).content
         assertLinks(page)
-        assertEquals(listOf("**Bounded contexts**", "- New: [Billing](#billing)", "**Aggregates**", "- New: [`Order`](#aggregate-order-1), in [Billing](#billing)", "- Changed: [`Order`](#aggregate-order), in [Orders](#orders) (fields: `code`)"), section(page))
-        assertEquals(listOf("**Bounded contexts**", "- Removed: `Shop - Billing`", "**Aggregates**", "- Removed: `Order`, in Shop - Billing"), changes(input(listOf(zdl), listOf(zdl, billing))))
+        assertEquals(
+            listOf("**Aggregates**", "- New: [`Order`](billing.zdl#L2 \"Aggregate Order\"), in Billing", "- Changed: [`Order`](orders.zdl#L6 \"Aggregate Order\"), in Orders (fields: `code`)"),
+            told(page),
+        )
+        assertEquals(listOf("**Aggregates**", "- Removed: `Order`, in Shop - Billing"), changes(input(listOf(zdl), listOf(zdl, billing))))
     }
 
     @Test
     fun aRepositoryThatWasNotThereIsNew() {
         val other = listOf("../api/a.zdl", "../api/b.zdl").map { DocsSource(SourceKind.ZDL, it, "event E { a String }") }
-        val outline = docs.dossierOutline(input(listOf(zdl) + other, listOf(zdl)))
-        assertEquals(listOf("../api/a.zdl", "../api/a.zdl#events.E", "../api/b.zdl", "../api/b.zdl#events.E"), nodes(outline).filter { it.change == DossierChange.NEW }.map { it.id })
-        assertEquals(emptyList(), outline.problems.filter { it.kind == DossierProblemKind.UNREADABLE })
+        assertEquals(
+            listOf("**Events**", "- New: `E`, in ../api/a.zdl", "- New: `E`, in ../api/b.zdl"), changes(input(listOf(zdl) + other, listOf(zdl))),
+        )
     }
 
     @Test
@@ -460,7 +424,6 @@ class DossierChangesTest {
         val two = buy + "\n" + buy.substringAfter("*/\n").with("flow BuyFlow", "flow SellFlow")
         val input = input(listOf(zfl.copy(content = two.with("Only once", "Twice")), zdl), listOf(zfl.copy(content = two), zdl))
         assertEquals(listOf("**Flows**", "- Changed: Buy flow (rules: `once`)"), changes(input))
-        assertEquals(listOf("buy.zfl#BuyFlow"), nodes(docs.dossierOutline(input)).filter { it.change != null }.map { it.id })
         assertEquals(listOf("**Flows**", "- New: Sell flow"), changes(input(listOf(zfl.copy(content = two), zdl), listOf(zfl, zdl))))
     }
 
@@ -472,26 +435,6 @@ class DossierChangesTest {
     // ---- in the document ---------------------------------------------------------------------
 
     @Test
-    fun whatIsLeftOutIsToldWithoutALink() {
-        val start = input(listOf(zdl.copy(content = shop.with("street String", "road String"))), listOf(zdl))
-        val input = start.copy(selection = docs.dossierCheck(start, "orders.zdl#events.Created", false))
-        val page = docs.dossier(input).content
-        assertLinks(page)
-        assertEquals(
-            listOf(
-                "**Aggregates**", "- Changed: [`Order`](#aggregate-order) (fields: +`Address.road`, -`Address.street`)", "- Changed: [`Draft`](#aggregate-draft) (fields: +`Address.road`, -`Address.street`)",
-                "**Events**", "- Changed: `Created` (left out; fields: +`Address.road`, -`Address.street`)",
-            ),
-            section(page),
-        )
-        assertContains(page, "#### Aggregate `Order`\n\n**Changed**\n\nAn order.")
-        assertEquals(DossierChange.CHANGED, nodes(docs.dossierOutline(input)).first { it.id == "orders.zdl#events.Created" }.change)
-        // Nothing selected still tells the changes.
-        val nothing = DossierSelection(DossierPreset.ARCHITECTS, items = listOf("useCases", "flows", "blueprints", "adrs", "glossary", "lifecycles").map { DossierItem(it, false) })
-        assertContains(docs.dossier(input.copy(selection = nothing)).content, "- Changed: `Order` (left out; fields: ")
-    }
-
-    @Test
     fun aLongListOfNamesIsCut() {
         val many = changed(shop.with("event Told { code String", "event Told { code String " + (1..10).joinToString(" ") { "f$it String" }))
         assertEquals(listOf("**Events**", "- Changed: `Told` (fields: ${(1..8).joinToString(", ") { "+`f$it`" }}, 2 more)"), many)
@@ -501,21 +444,11 @@ class DossierChangesTest {
     fun everyMarkIsUnderItsHeading() {
         val page = docs.dossier(input(listOf(md, zfl, zdl), emptyList())).content
         assertLinks(page)
-        for (heading in listOf("### Buy", "## Buy flow", "### Shop - Orders", "#### Aggregate `Order`", "##### `create`", "##### `Created`")) assertContains(page, "\n$heading\n\n**New**\n\n")
+        for (heading in listOf("### Buy", "### Buy flow")) assertContains(page, "\n$heading\n\n**New**\n\n")
+        assertContains(page, "\"Command Orders.create\") (**New**) · ")
         val places = listOf("\n## Contents\n", "\n## Changes since `v1`\n", "\n## Use cases\n").map { page.indexOf(it) }
         assertEquals(places.sorted(), places)
         assertTrue(places.first() > 0)
-    }
-
-    @Test
-    fun aRequestTellsTheSame() {
-        val input = input(listOf(md, zfl, zdl.copy(content = shop.with("street String", "road String"))), listOf(md, zfl, zdl))
-        val result = docs.dossierRequest(input, DossierAction.Check("orders.zdl#events.Created", false))
-        val after = input.copy(selection = result.selection)
-        assertEquals(docs.dossier(after), result.document)
-        assertEquals(docs.dossierOutline(after), result.outline)
-        assertEquals(input, Json.decodeFromString(DossierInput.serializer(), Json.encodeToString(DossierInput.serializer(), input)))
-        assertEquals(result, Json.decodeFromString(DossierResult.serializer(), Json.encodeToString(DossierResult.serializer(), result)))
     }
 
     @Test
@@ -550,18 +483,17 @@ class DossierChangesTest {
             val input = if (nowIsBroken) input(bad, good) else input(good, bad)
             val dossier = docs.dossier(input)
             assertLinks(dossier.content)
-            assertEquals(listOf("No changes in the other files.", "Not compared, one of the two versions cannot be read: `$path`."), section(dossier.content))
+            assertEquals(listOf("No changes in the other files.", "Not compared, one of the two versions cannot be read: `$path`."), told(dossier.content))
             val problem = dossier.problems.single { it.kind == DossierProblemKind.UNREADABLE && it.source == path && "v1" in it.message }
             assertEquals(DossierSeverity.WARNING, problem.severity)
-            assertTrue(nodes(docs.dossierOutline(input)).all { it.change == null })
         }
         // The same broken text in both is the same.
         val same = listOf(zdl.copy(content = shop.take(400)))
-        assertEquals(none, section(docs.dossier(input(same, same)).content))
+        assertEquals(none, told(docs.dossier(input(same, same)).content))
         // A model with problems that is read whole is compared.
         val wrong = docs.dossier(input(listOf(zdl.copy(content = shop.with("event Paid { code String", "event Paid { code Nothing"))), listOf(zdl)))
         assertTrue(wrong.problems.any { it.kind == DossierProblemKind.MODEL })
-        assertEquals(listOf("**Events**", "- Changed: `Paid` (fields: `code`)"), section(wrong.content).withoutLinks())
+        assertEquals(listOf("**Events**", "- Changed: `Paid` (fields: `code`)"), told(wrong.content).withoutLinks())
     }
 
     @Test
@@ -573,9 +505,9 @@ class DossierChangesTest {
             assertLinks(dossier.content)
             val warnings = dossier.problems.filter { "v1" in it.message }
             assertTrue(warnings.all { it.severity == DossierSeverity.WARNING && it.kind == DossierProblemKind.SOURCE })
-            return section(dossier.content).withoutLinks() to warnings.map { it.message }
+            return told(dossier.content).withoutLinks() to warnings.map { it.message }
         }
-        fun since(before: List<DocsSource>, missing: List<String>, now: List<DocsSource> = all) = DossierInput(now, DossierSelection(DossierPreset.ARCHITECTS), since = DossierSince("v1", before, missing))
+        fun since(before: List<DocsSource>, missing: List<String>, now: List<DocsSource> = all) = DossierInput(now, since = DossierSince("v1", before, missing))
 
         // A whole repository without the tag.
         val paths = other.map { it.path }
@@ -584,7 +516,6 @@ class DossierChangesTest {
             listOf("No changes in the other files.", "Not compared, there is no `v1` for: `../api/` (2 files).") to listOf("there is no v1, so the changes are not known, for: ../api/ (2 files)"),
             told(repository),
         )
-        assertTrue(nodes(docs.dossierOutline(repository)).all { it.change == null })
         // Only a part of the folder, beside a change, and what is not a file of the dossier is not told.
         val changed = listOf(md, zfl, zdl.copy(content = shop.with("At most ten", "At most five")), other[1])
         assertEquals(
@@ -602,7 +533,7 @@ class DossierChangesTest {
         assertFalse("missing" in Json.encodeToString(DossierInput.serializer(), input(all, all)))
         // A file that cannot be read is not one of the others either.
         val broken = docs.dossier(input(listOf(zdl), listOf(zdl.copy(content = shop.take(400))))).content
-        assertEquals(listOf("Not compared, one of the two versions cannot be read: `orders.zdl`."), section(broken))
+        assertEquals(listOf("Not compared, one of the two versions cannot be read: `orders.zdl`."), told(broken))
     }
 
     @Test
@@ -635,18 +566,16 @@ class DossierChangesTest {
                 else -> it
             }
         }
-        for (preset in DossierPreset.entries) {
-            val dossier = docs.dossier(DossierInput(now, DossierSelection(preset), date = "2026-12-24", since = DossierSince("website-docs/2026-11", before)))
+        run {
+            val dossier = docs.dossier(DossierInput(now, date = "2026-12-24", since = DossierSince("website-docs/2026-11", before)))
             assertEquals(emptyList(), dossier.problems.filter { it.kind != DossierProblemKind.UNREACHED })
             assertLinks(dossier.content)
-            val architects = preset == DossierPreset.ARCHITECTS
             assertEquals(
                 listOf(
-                    "**Use cases**", "- New: [Put a product on sale](#put-a-product-on-sale)", "- Changed: [Place an order](#place-an-order) (outcomes)",
-                    "**Aggregates**", "- Changed: " + (if (architects) "[`Order`](#aggregate-order), in [Orders Checkout](#orders-checkout)" else "`Order`, in Orders Checkout") + (if (architects) " (" else " (left out; ") + "fields: +`currency`, -`amount`)",
-                    "**Rules**", "- Removed: `oldRule`, in " + if (architects) "[Orders Checkout](#orders-checkout)" else "Orders Checkout",
+                    "**Use cases**", "- New: Put a product on sale", "- Changed: Place an order (outcomes)",
+                    "**Aggregates**", "- Changed: `Order`, in Orders Checkout (fields: +`currency`, -`amount`)", "**Rules**", "- Removed: `oldRule`, in Orders Checkout",
                 ),
-                section(dossier.content),
+                told(dossier.content).withoutLinks(),
             )
         }
     }

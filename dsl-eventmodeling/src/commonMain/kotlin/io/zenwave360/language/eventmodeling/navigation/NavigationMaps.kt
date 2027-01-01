@@ -60,7 +60,7 @@ class NavigationMaps(private val modeling: EventModeling = EventModeling()) {
         val models = readings.map { (model, references) -> NavigationModel(model, references, modules, withSketches = areSketches) }
         val builder = NavigationBuilder(models, NavigationZdls(modules, models, Reactions(modules, zfls.sortedBy { Paths.key(it.path) })))
         val graph = builder.build(files)
-        problems += brokenZdls(models, modules) + zfls.sortedBy { Paths.key(it.path) }.distinctBy { Paths.key(it.path) }.mapNotNull { zfl -> zfl.syntaxError?.let { NavigationProblem(zfl.path, it) } }
+        problems += brokenZdls(models, modules) + brokenZfls(graph, zfls)
         return NavigationReading(graph, problems) to builder.conflicts
     }
 
@@ -85,6 +85,13 @@ class NavigationMaps(private val modeling: EventModeling = EventModeling()) {
         val folders = named.mapNotNull { it.file?.path }.map(::folder).toSet()
         return modules.all.mapNotNull { it.file }.filter { folder(it.path) in folders }.sortedBy { Paths.key(it.path) }
             .mapNotNull { zdl -> zdl.syntaxError?.let { NavigationProblem(zdl.path, it) } }
+    }
+
+    /** Those that name a command or an event of the map: any other would add nothing to it if it were right. */
+    private fun brokenZfls(graph: NavigationGraph, zfls: List<ZflFile>): List<NavigationProblem> {
+        val names = (graph.commands.map { it.id } + graph.events.map { it.id }).map { it.substringAfterLast('.') }.toSet()
+        return zfls.sortedBy { Paths.key(it.path) }.distinctBy { Paths.key(it.path) }.filter { it.mayNameAnyOf(names) }
+            .mapNotNull { zfl -> zfl.syntaxError?.let { NavigationProblem(zfl.path, it) } }
     }
 
     private fun folder(path: String): String = Paths.key(path).substringBeforeLast('/', "")

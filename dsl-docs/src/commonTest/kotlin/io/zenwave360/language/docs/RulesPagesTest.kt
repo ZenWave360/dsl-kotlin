@@ -57,6 +57,14 @@ class RulesPagesTest {
         assertTrue("[minimumAmount](#minimumamount)" in page, page)
     }
 
+    /** spec:work/backlog, RUI/2 */
+    @Test
+    fun theRulesOfAnInputSayItAndLinkToIt() {
+        val page = DslDocs().previewZdl(zdl + "\nrules (OrderInput) { reachable \"An email or a phone\" }\ninput OrderInput { name String }\n")
+
+        assertTrue("<summary>reachable</summary>\n\nInput: [OrderInput](#orderinput)\n\nAn email or a phone\n" in page, page)
+    }
+
     @Test
     fun sameRuleNameUnderTwoAggregatesLinksEachReferenceToItsOwnHeading() {
         val text = """

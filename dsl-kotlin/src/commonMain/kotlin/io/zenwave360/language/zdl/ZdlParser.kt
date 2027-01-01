@@ -143,6 +143,7 @@ class ZdlParser {
         // Validation clears problems. Deprecation warnings are not validation errors, so they go back on afterwards.
         zdlModel.getProblems().addAll(listener.policyDeprecations)
         zdlModel.getProblems().addAll(listener.unknownRuleWarnings())
+        zdlModel.getProblems().addAll(listener.unknownRuleOwnerWarnings())
         // spec:dsl-kotlin/state-machines#fv-r3
         zdlModel.getProblems().addAll(ZdlStateMachines.warnings(zdlModel))
         // spec:dsl-kotlin/command-outcomes#co-r6

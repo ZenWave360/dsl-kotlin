@@ -4,9 +4,8 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
-/** A dossier made from an iteration, spec:flows/dossier#dos-r30. */
+/** A dossier made from an iteration, spec:flows/dossier#dos-r35. */
 class DossierIterationTest {
     private val docs = DslDocs()
     private val path = "iterations/02-refund/iteration.md"
@@ -69,78 +68,76 @@ class DossierIterationTest {
         Not a guarantee.
     """.trimIndent()
 
-    private fun input(preset: DossierPreset = DossierPreset.STAKEHOLDERS, iteration: String = this.iteration, contract: String? = this.contract, selection: DossierSelection = DossierSelection(preset, from = path)) = DossierInput(
-        listOf(useCase("cancel", "cancelOrder"), useCase("change", "changeOrder"), useCase("place", "placeOrder")) + DocsSource(SourceKind.ZDL, "models/shop.zdl", shop) +
-            DocsSource(SourceKind.ITERATION, path, iteration) + listOfNotNull(contract?.let { DocsSource(SourceKind.VERIFICATION_CONTRACT, "iterations/02-refund/verification-contract.md", it) }),
-        selection,
+    private val adrs = listOf("1", "2").map { DocsSource(SourceKind.ADR, "adr/$it.md", "# Decision $it\n") }
+
+    private fun input(iteration: String = this.iteration, contract: String? = this.contract, from: String? = path) = DossierInput(
+        listOf(useCase("cancel", "cancelOrder"), useCase("change", "changeOrder"), useCase("place", "placeOrder")) + DocsSource(SourceKind.ZDL, "models/shop.zdl", shop) + adrs +
+            DocsSource(SourceKind.ITERATION, path, iteration) + listOfNotNull(contract?.let { DocsSource(SourceKind.VERIFICATION_CONTRACT, "iterations/02-refund/checks.md", it) }),
+        from,
     )
 
-    private fun part(outline: DossierOutline, id: String) = outline.parts.first { it.id == id }
+    private fun headings(content: String, level: String) = content.lines().filter { it.startsWith("$level ") }.map { it.removePrefix("$level ") }
 
     @Test
     fun theIterationGivesTheUseCasesAndTheirOrder() {
-        val outline = docs.dossierOutline(input())
-        assertEquals(emptyList(), outline.problems)
-        assertEquals(listOf("iteration", "useCases", "guarantees", "glossary", "flows", "lifecycles", "blueprints", "adrs"), outline.parts.map { it.id })
-        assertEquals(listOf("use-cases/place.md", "use-cases/cancel.md"), part(outline, "useCases").children.map { it.id })
-        val commands = part(outline, "blueprints").children.single().children.first { it.title == "Commands" }.children.filter { it.checked }
-        assertEquals(listOf("OrderService.placeOrder", "OrderService.cancelOrder"), commands.map { it.title })
-        assertEquals(listOf("iteration", "useCases", "guarantees", "flows"), docs.dossierOutline(input(DossierPreset.ARCHITECTS)).parts.take(4).map { it.id })
-
-        val byHand = docs.dossierOutline(input(selection = DossierSelection(files = listOf("use-cases/change.md"), from = path)))
-        assertEquals(listOf("place", "cancel", "change"), part(byHand, "useCases").children.map { it.id.substringAfter('/').substringBefore('.') })
+        val dossier = docs.dossier(input())
+        assertEquals(emptyList(), dossier.problems)
+        assertLinks(dossier.content)
+        assertEquals(listOf("Contents", "Iteration 02-refund", "Use cases", "Guarantees", "Glossary", "Architecture decisions"), headings(dossier.content, "##"))
+        assertEquals(listOf("Place it", "Cancel it", "G6 Never more than paid"), headings(dossier.content, "###"))
+        assertEquals(listOf("Command OrderService.placeOrder", "Aggregate Order", "Event OrderPlaced"), design(dossier.content, "Place it"))
+        // The annex has only what they reach.
+        val annex = section(docs.dossier(input().copy(design = DossierDesign(commands = true))).content, "## Design")
+        assertEquals(listOf("`Order`", "`placeOrder`", "`cancelOrder`"), headings(annex, "####"))
     }
 
     @Test
-    fun stakeholdersReadWhatIsGuaranteedAndWhy() {
+    fun itSaysWhatIsGuaranteedAndWhy() {
         val content = docs.dossier(input()).content
         assertContains(content, "## Iteration 02-refund\n\n**Goal:** a customer gets the money back without calling us\n\n**Left out**\n\n- Partial refunds: scope, \"Not now\".\n\nSource: [`iterations/02-refund/iteration.md`](iterations/02-refund/iteration.md).\n\n## Use cases\n")
         assertContains(content, "  1. one\n  2. two\n  3. three\n- **In this iteration:** outcomes 1, 3\n")
-        assertContains(content, "  - one\n  - two\n  - three\n- **Model:** `cancelOrder`".substringBefore("`cancel"))
         assertContains(
             content,
-            "## Guarantees\n\nApproved: 2026-12-28. Source: [`iterations/02-refund/verification-contract.md`](iterations/02-refund/verification-contract.md).\n\n### G6 Never more than paid\n\n" +
-                "The total refunded is never more than what was captured.\n\n- **Why it matters:** it is money.\n- **Source:** [`iterations/02-refund/verification-contract.md`](iterations/02-refund/verification-contract.md#g6-never-more-than-paid)\n",
+            "## Guarantees\n\nApproved: 2026-12-28. Source: [`iterations/02-refund/checks.md`](iterations/02-refund/checks.md).\n\n### G6 Never more than paid\n\n" +
+                "The total refunded is never more than what was captured.\n\n- **Why it matters:** it is money.\n- **Source:** [`iterations/02-refund/checks.md`](iterations/02-refund/checks.md#g6-never-more-than-paid)\n",
         )
         assertFalse("Technique" in content || "Notes" in content)
-    }
-
-    @Test
-    fun architectsReadAllOfAGuarantee() {
-        val content = docs.dossier(input(DossierPreset.ARCHITECTS)).content
-        assertContains(content, "- **Technique:** property-based testing.\n- **Must detect:** the same cancellation refunded twice.\n- **Comes from:** [Cancel it](#cancel-it), [`cancelOrder`](#cancelorder), in [")
-        assertContains(content, " and [ADR 1](adr/1.md).\n")
         assertContains(docs.dossier(input(contract = contract.replace("2026-12-28", ""))).content, "## Guarantees\n\nNot approved yet. Source:")
     }
 
-    /** What the iteration has later is in the dossier without checking it, and what someone left out stays out. */
+    /** spec:flows/dossier#dos-r35 */
     @Test
-    fun aSavedDossierFollowsItsIteration() {
-        val one = iteration.replace("- [Cancel it](../../use-cases/cancel.md)\n", "")
-        val saved = docs.dossierCheck(input(iteration = one, contract = null), "use-cases/place.md", false).saved()
-        assertEquals(path, saved.from)
-        val now = input(selection = saved)
-        val outline = docs.dossierOutline(now)
-        assertEquals(listOf("iteration", "useCases", "guarantees"), outline.parts.take(3).map { it.id })
-        assertEquals(listOf("place" to false, "cancel" to true), part(outline, "useCases").children.map { it.id.substringAfter('/').substringBefore('.') to it.checked })
-        assertTrue(part(outline, "guarantees").let { it.checked && it.children.single().checked })
-        val commands = part(outline, "blueprints").children.single().children.first { it.title == "Commands" }.children.filter { it.checked }
-        assertEquals(listOf("OrderService.cancelOrder"), commands.map { it.title })
-        val content = docs.dossier(now).content
-        assertContains(content, "### Cancel it")
-        assertFalse("### Place it" in content)
-        assertEquals(content, docs.dossierRequest(now).document!!.content)
+    fun onlyTheDecisionsThatItLinksToAreThere() {
+        fun decisions(input: DossierInput) = Regex("- (Decision \\d)").findAll(docs.dossier(input).content).map { it.groupValues[1] }.toList()
+        assertEquals(listOf("Decision 1"), decisions(input()))
+        assertEquals(emptyList(), decisions(input(contract = null)))
+        assertEquals(listOf("Decision 2"), decisions(input(iteration = "$iteration See [two](../../adr/2.md#why).", contract = null)))
+        assertEquals(listOf("Decision 1", "Decision 2"), decisions(input(from = null)))
     }
 
     @Test
     fun whatIsNotThereIsSaid() {
-        val broken = docs.dossierOutline(input(iteration = iteration.replace("place.md", "gone.md")))
+        val broken = docs.dossier(input(iteration = iteration.replace("place.md", "gone.md")))
         assertEquals(listOf("$path: the use case use-cases/gone.md is not among the files"), broken.problems.map { "${it.source}: ${it.message}" })
-        // Any other file only says what the dossier was made from, and then all the use cases are there.
-        val outline = docs.dossierOutline(input(selection = DossierSelection(from = "use-cases/place.md")))
-        assertEquals(3, part(outline, "useCases").children.size)
-        assertFalse(outline.parts.any { it.id == "iteration" || it.id == "guarantees" })
-        assertEquals(outline.parts, docs.dossierOutline(input(selection = DossierSelection())).parts)
+    }
+
+    @Test
+    fun withoutAnIterationItIsOfTheWholeProject() {
+        val content = docs.dossier(input(from = null)).content
+        assertEquals(listOf("Cancel it", "Change it", "Place it"), headings(content, "###"))
+        assertFalse("## Iteration" in content || "## Guarantees" in content)
+        // The file of the project, or any other, is the same.
+        for (from in listOf("docs/project.md", "use-cases/place.md")) assertEquals(content, docs.dossier(input(from = from)).content)
+    }
+
+    @Test
+    fun aProjectWarnsOfWhatNoUseCaseReaches() {
+        val eventModel = DocsSource(SourceKind.EVENT_MODEL, "em/ann.md", "# Ann\n\n```mermaid\neventmodeling\n\ntf 01 cmd Order.placeOrder\n```\n")
+        val sources = listOf(useCase("place", "placeOrder"), useCase("cancel", "cancelOrder"), DocsSource(SourceKind.ZDL, "models/shop.zdl", shop), eventModel)
+        assertEquals(
+            listOf("em/ann.md: no use case links to this event model", "models/shop.zdl: no use case reaches OrderService.changeOrder"),
+            docs.dossier(DossierInput(sources)).problems.map { "${it.source}: ${it.message}" }.sorted(),
+        )
     }
 
     @Test
@@ -150,23 +147,20 @@ class DossierIterationTest {
         assertContains(docs.dossier(given.copy(since = since)).content, "No changes in the use cases, the flows and the models.")
     }
 
+    /** spec:flows/dossier#dos-r40 */
     @Test
-    fun aDossierFromAProjectHasWhatIsAddedToItLater() {
-        val project = "docs/project.md"
-        val eventModel = DocsSource(SourceKind.EVENT_MODEL, "em/ann.md", "# Ann\n\n```mermaid\neventmodeling\n\ntf 01 cmd Order.placeOrder\n```\n")
-        fun input(vararg useCases: DocsSource, selection: DossierSelection = DossierSelection(from = project)) =
-            DossierInput(useCases.toList() + DocsSource(SourceKind.ZDL, "models/shop.zdl", shop) + eventModel + DocsSource(SourceKind.PROJECT, project, "# Shop\n"), selection)
-        val (place, cancel, change) = listOf(useCase("place", "placeOrder"), useCase("cancel", "cancelOrder"), useCase("change", "changeOrder"))
-        val first = input(place, cancel)
-        assertFalse(docs.dossierOutline(first).parts.any { it.id == "iteration" })
-        assertEquals(listOf("em/ann.md: no use case links to this event model", "models/shop.zdl: no use case reaches OrderService.changeOrder"), docs.dossierOutline(first).problems.map { "${it.source}: ${it.message}" }.sorted())
-
-        // One that someone unchecked stays so, and the one that comes later is in.
-        val saved = docs.dossierCheck(first, cancel.path, false).saved()
-        val later = part(docs.dossierOutline(input(place, cancel, change, selection = saved)), "useCases").children
-        assertEquals(mapOf(place.path to true, cancel.path to false, change.path to true), later.associate { it.id to it.checked })
-        // Any other file only says where the dossier comes from.
-        val other = part(docs.dossierOutline(input(place, cancel, change, selection = saved.copy(from = place.path))), "useCases").children
-        assertFalse(other.first { it.id == change.path }.checked)
+    fun onlyTheChangesOfWhatItReachesAreTold() {
+        val before = shop.replace("event OrderPlaced { total Integer }", "event OrderPlaced { total String }\nevent Gone { a String }\nevent Lost { a String }")
+            .replace("cancelOrder(id) Order\n", "cancelOrder(id) Order withEvents Gone\n").replace("changeOrder(id, Order)", "changeOrder(Order)")
+        fun changes(input: DossierInput): List<String> {
+            val since = DossierSince("v1", input.sources.map { if (it.kind == SourceKind.ZDL) it.copy(content = before) else it })
+            return section(docs.dossier(input.copy(since = since)).content, "## Changes since `v1`").lines().filter { it.startsWith("- ") }.map { it.replace(Regex("\\]\\([^)]*\\)|\\["), "") }
+        }
+        val own = listOf("- Changed: `cancelOrder` (events: -`Gone`)", "- Changed: `OrderPlaced` (fields: `total`)", "- Removed: `Gone`")
+        assertEquals(own, changes(input()))
+        assertEquals(own.toSet() + "- Changed: `changeOrder` (input: +`id`)" + "- Removed: `Lost`", changes(input(from = null)).toSet())
+        // The mark is beside the name.
+        val content = docs.dossier(input().let { it.copy(since = DossierSince("v1", it.sources.map { s -> if (s.kind == SourceKind.ZDL) s.copy(content = before) else s })) }).content
+        assertContains(section(content, "### Place it"), "\"Event OrderPlaced\") (**Changed**)\n")
     }
 }

@@ -70,66 +70,42 @@ class DossierEventModelsTest {
 
     private val book = useCase("Book", "[citizen: Book a slot](../em/citizen.md#book-a-slot)")
 
-    private fun club(vararg useCases: DocsSource, preset: DossierPreset = DossierPreset.STAKEHOLDERS, model: String = citizen) = DossierInput(
+    private fun club(vararg useCases: DocsSource, model: String = citizen) = DossierInput(
         useCases.toList() + DocsSource(SourceKind.EVENT_MODEL, "em/citizen.md", model) + DocsSource(SourceKind.ZDL, "models/bookings.zdl", bookings) + DocsSource(SourceKind.GLOSSARY, "GLOSSARY.md", glossary),
-        DossierSelection(preset),
     )
 
-    private fun nodes(input: DossierInput): List<DossierNode> {
-        fun all(node: DossierNode): List<DossierNode> = listOf(node) + node.children.flatMap(::all)
-        return docs.dossierOutline(input).parts.flatMap(::all)
-    }
-
-    private fun checked(input: DossierInput, kind: DossierNodeKind) = nodes(input).filter { it.kind == kind && it.checked }.map { it.title }
     private fun messages(dossier: Dossier) = dossier.problems.map { "${it.source}: ${it.message}" }
 
     @Test
     fun aUseCaseShowsItsDiagramAndTheOthersLinkToIt() {
         val content = docs.dossier(club(book, useCase("Again", "[the booking](../em/citizen.md#book-a-slot)"))).content
-        assertContains(content, "- **Outcomes:**\n  - it is booked\n- **Model:** [citizen: Book a slot](#citizen-book-a-slot)\n- **Source:** [`use-cases/Book.md`](use-cases/Book.md)\n\n#### citizen: Book a slot\n\nSource: [`em/citizen.md`](em/citizen.md#book-a-slot).\n\n```mermaid\neventmodeling\n")
+        assertContains(content, "- **Outcomes:**\n  - it is booked\n- **Design:** [`bookSlot`](models/bookings.zdl#L9 \"Command BookingService.bookSlot\") · [`listMyBookings`](models/bookings.zdl#L13 \"Command BookingService.listMyBookings\") · [`Booking`](models/bookings.zdl#L2 \"Aggregate Booking\") · [`BookingConfirmed`](models/bookings.zdl#L17 \"Event BookingConfirmed\")\n- **Source:** [`use-cases/Book.md`](use-cases/Book.md)\n\n#### citizen: Book a slot\n\nSource: [`em/citizen.md`](em/citizen.md#book-a-slot).\n\n```mermaid\neventmodeling\n")
         assertContains(content, "- **Model:** [the booking](#citizen-book-a-slot)")
         assertEquals(1, Regex("```mermaid").findAll(content).count())
     }
 
     @Test
     fun whatTheDiagramNamesIsReached() {
-        for (preset in DossierPreset.entries) {
-            assertEquals(listOf("BookingService.bookSlot", "BookingService.listMyBookings"), checked(club(book, preset = preset), DossierNodeKind.COMMAND))
-            assertEquals(listOf("BookingConfirmed"), checked(club(book, preset = preset), DossierNodeKind.EVENT))
-        }
-        assertContains(docs.dossier(club(book, preset = DossierPreset.ARCHITECTS)).content, ". Contexts: [Club - Bookings](#club---bookings-1)")
-        assertEquals(listOf("BookingService.listMyBookings"), checked(club(useCase("See", "[look](../em/citizen.md#look)")), DossierNodeKind.COMMAND))
+        assertEquals(listOf("Command BookingService.bookSlot", "Command BookingService.listMyBookings", "Aggregate Booking", "Event BookingConfirmed"), design(docs.dossier(club(book)).content, "Book"))
+        assertEquals(listOf("Command BookingService.listMyBookings", "Aggregate Booking"), design(docs.dossier(club(useCase("See", "[look](../em/citizen.md#look)"))).content, "See"))
     }
 
     @Test
     fun aLinkWithoutAnAnchorHasEveryDiagram() {
         val content = docs.dossier(club(useCase("All", "[citizen](../em/citizen.md)"))).content
-        assertContains(content, "- **Model:** [Book a slot](#book-a-slot), [Look](#look)")
+        assertContains(content, "#### Book a slot\n")
         assertContains(content, "#### Look\n\nSource: [`em/citizen.md`](em/citizen.md#look).\n\n```mermaid")
     }
 
     @Test
-    fun aDiagramIsUncheckedAsAnyElement() {
-        val input = club(book)
-        val id = nodes(input).first { it.kind == DossierNodeKind.EVENT_MODEL }.id
-        val without = input.copy(selection = docs.dossierCheck(input, id, false))
-        val content = docs.dossier(without).content
-        assertFalse("```mermaid\neventmodeling" in content)
-        assertContains(content, "- **Model:** [citizen: Book a slot](em/citizen.md#book-a-slot)\n")
-        // It is still reached.
-        assertEquals(checked(input, DossierNodeKind.COMMAND), checked(without, DossierNodeKind.COMMAND))
-
-        val nothing = input.copy(selection = docs.dossierCheck(input, "use-cases/Book.md", false))
-        assertEquals(emptyList(), checked(nothing, DossierNodeKind.COMMAND))
-        val back = input.copy(selection = docs.dossierCheck(nothing, id, true))
-        assertEquals(listOf("Book"), checked(back, DossierNodeKind.USE_CASE))
-        assertEquals(checked(input, DossierNodeKind.COMMAND), checked(back, DossierNodeKind.COMMAND))
-    }
-
-    @Test
     fun aTypeOfTheGlossaryGoesWithWhatShowsIt() {
-        assertEquals(listOf("Booking", "BookingChannel"), checked(club(book), DossierNodeKind.TERM).sorted())
-        assertEquals(emptyList(), checked(club(useCase("None", "[e](../models/bookings.zdl#BookingConfirmed)")), DossierNodeKind.TERM))
+        fun terms(useCase: DocsSource): List<String> {
+            val iteration = DocsSource(SourceKind.ITERATION, "iteration.md", "# I\n\n## Use cases\n\n- [u](${useCase.path})\n")
+            val input = club(useCase).let { it.copy(sources = it.sources + iteration, from = iteration.path) }
+            return docs.dossier(input).content.substringAfter("## Glossary\n", "").lines().filter { it.startsWith("| ") }.drop(2).map { it.split(" | ").first().removePrefix("| ") }
+        }
+        assertEquals(listOf("Booking channel `BookingChannel`", "`Booking`"), terms(book))
+        assertEquals(emptyList(), terms(useCase("None", "[e](../models/bookings.zdl#BookingConfirmed)")))
     }
 
     @Test
@@ -138,7 +114,7 @@ class DossierEventModelsTest {
         val both = club(book, useCase("Change", "[modify](../models/bookings.zdl#BookingService.modifyBooking)"))
         assertEquals(emptyList(), messages(docs.dossier(both)))
         // A service that no use case is about says nothing.
-        assertEquals(emptyList(), messages(docs.dossier(club(useCase("Event", "[e](../models/bookings.zdl#BookingConfirmed)")))))
+        assertEquals(listOf("em/citizen.md: no use case links to this event model"), messages(docs.dossier(club(useCase("Event", "[e](../models/bookings.zdl#BookingConfirmed)")))))
     }
 
     @Test
@@ -158,16 +134,11 @@ class DossierEventModelsTest {
     /** spec:flows/dossier#dos-r28 */
     @Test
     fun eachElementLinksToItsPlaceInItsFile() {
-        val content = docs.dossier(club(book, preset = DossierPreset.ARCHITECTS)).content
+        val content = docs.dossier(club(book).copy(design = DossierDesign(commands = true, events = true))).content
         fun line(text: String) = bookings.lines().indexOfFirst { text in it } + 1
         for (text in listOf("@aggregate entity Booking", "bookSlot(BookSlot)", "listMyBookings()", "event BookingConfirmed")) {
             assertContains(content, "[`models/bookings.zdl:${line(text)}`](models/bookings.zdl#L${line(text)})")
         }
-        assertContains(content, "Source: [`models/bookings.zdl`](models/bookings.zdl).")
-
-        // What is not in the document is linked where it is written.
-        val stakeholders = docs.dossier(club(useCase("Change", "[modify](../models/bookings.zdl#BookingService.modifyBooking)"))).content
-        assertContains(stakeholders, "- **Model:** [`modifyBooking`](models/bookings.zdl#L${line("modifyBooking(")}), in ")
     }
 
     /** spec:flows/dossier#dos-r32 */

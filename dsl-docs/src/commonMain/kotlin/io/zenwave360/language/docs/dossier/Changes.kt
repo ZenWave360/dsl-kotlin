@@ -1,8 +1,6 @@
 package io.zenwave360.language.docs.dossier
 
 import io.zenwave360.language.docs.DocsSource
-import io.zenwave360.language.docs.DossierChange
-import io.zenwave360.language.docs.DossierNodeKind
 import io.zenwave360.language.docs.DossierSince
 import io.zenwave360.language.docs.SourceKind
 import io.zenwave360.language.docs.internal.Markdown
@@ -35,10 +33,13 @@ internal class Aspect(val label: String, val entries: Map<String, String>, val s
 }
 
 /** An element of one version, as the comparison sees it. [context] is the title of the ZDL that has it. */
-internal class Element(val kind: DossierNodeKind, val id: String, val source: String, val name: String, val fullName: String, val context: String?, val aspects: List<Aspect>)
+internal class Element(val kind: ElementKind, val id: String, val source: String, val name: String, val fullName: String, val context: String?, val aspects: List<Aspect>)
 
 /** What changed in one [label] of an element: the names that came, went or are not the same. */
 internal class Difference(val label: String, val added: List<String>, val removed: List<String>, val changed: List<String>)
+
+/** How an element is compared with the other version (spec:flows/dossier#dos-r15). */
+internal enum class DossierChange { NEW, CHANGED, REMOVED }
 
 internal class Change(val element: Element, val change: DossierChange, val differences: List<Difference>)
 
@@ -58,8 +59,8 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
     companion object {
         private val KINDS = setOf(SourceKind.USE_CASE, SourceKind.EVENT_MODEL, SourceKind.ZFL, SourceKind.ZDL)
 
-        /** [now] are the present sources, that [model] has read. [warn] takes the path of a file, if it is only one, and what is wrong in it. */
-        fun of(model: DossierModel, now: List<DocsSource>, since: DossierSince, warn: (String?, String) -> Unit): Changes {
+        /** [now] are the present sources, that [model] has read, and [old] reads the others the same way. [warn] takes the path of a file, if it is only one, and what is wrong in it. */
+        fun of(model: DossierModel, now: List<DocsSource>, since: DossierSince, old: () -> DossierModel, warn: (String?, String) -> Unit): Changes {
             val before = since.sources.map { it.copy(path = model.paths.of(it.path)) }.filter { it.kind in KINDS }.distinctBy { it.path }.associateBy { it.path }
             val after = now.filter { it.kind in KINDS }.associateBy { it.path }
             val changes = mutableListOf<Change>()
@@ -67,15 +68,17 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
             val files = after.keys + before.keys
             val missing = since.missing.map { model.paths.of(it) }.toSet().let { given -> files.filter { it in given } }
             for (path in (files - missing.toSet()).filter { path -> before[path].let { it == null || it.content != after[path]?.content || it.kind != after[path]?.kind } }) {
-                val old = before[path]?.let { read(it, model.paths, files) } ?: Version(emptyList())
+                val was = before[path]?.let { read(it, model.paths, files) } ?: Version(emptyList())
                 val new = if (path in after) present(model, after.getValue(path)) else Version(emptyList())
-                if (old.failure != null) warn(path, "it cannot be read as it was in ${since.label}, so its changes are not known: ${old.failure}")
+                if (was.failure != null) warn(path, "it cannot be read as it was in ${since.label}, so its changes are not known: ${was.failure}")
                 else if (new.failure != null) warn(path, "it cannot be read, so its changes since ${since.label} are not known: ${new.failure}")
-                if (old.failure == null && new.failure == null) changes += compare(old.elements, new.elements) else notCompared += path
+                if (was.failure == null && new.failure == null) changes += compare(was.elements, new.elements) else notCompared += path
             }
             val places = places(missing, files)
             if (places.isNotEmpty()) warn(null, "there is no ${since.label}, so the changes are not known, for: " + places.joinToString(", ") { it.path + if (it.files > 1) " (${it.files} files)" else "" })
-            return Changes(since.label, changes, notCompared, places, compared = files.size > missing.size + notCompared.size)
+            val then by lazy(old)
+            val told = changes.filter { (if (it.change == DossierChange.REMOVED) then else model).has(it.element) }
+            return Changes(since.label, told, notCompared, places, compared = files.size > missing.size + notCompared.size)
         }
 
         private fun places(missing: List<String>, files: Set<String>): List<Missing> = missing.groupBy { it.substringBeforeLast('/', "") }.flatMap { (folder, paths) ->
@@ -148,7 +151,7 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
         // ---- the elements of a version -------------------------------------------------------
 
         private fun element(useCase: UseCase): Element = Element(
-            DossierNodeKind.USE_CASE, useCase.source.path, useCase.source.path, useCase.title, useCase.title, null,
+            ElementKind.USE_CASE, useCase.source.path, useCase.source.path, useCase.title, useCase.title, null,
             listOf(
                 quiet("title", useCase.title), quiet("actor", useCase.actor), quiet("goal", useCase.goal),
                 Aspect("outcomes", useCase.outcomes.associate { Markdown.inline(it) to "" }, shown = false),
@@ -159,7 +162,7 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
         /** The diagrams of an event model, by their heading. */
         private fun elements(document: EventModelDocument): List<Element> = document.parts.map { part ->
             val title = part.title ?: document.source.path.substringAfterLast('/')
-            Element(DossierNodeKind.EVENT_MODEL, part.id, document.source.path, title, title, null, listOf(quiet("title", part.title), quiet("diagram", part.diagrams.joinToString("\n") { it.text.trimEnd() })))
+            Element(ElementKind.EVENT_MODEL, part.id, document.source.path, title, title, null, listOf(quiet("title", part.title), quiet("diagram", part.diagrams.joinToString("\n") { it.text.trimEnd() })))
         }
 
         /**
@@ -201,25 +204,24 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
                 quiet("view", tree["view"]?.takeIf { it is JsonObject }?.let(::canonical)),
                 Aspect("annotations", flow.options.map { (name, value) -> "@$name" to value.orEmpty() }.toMap()),
             )
-            return Element(DossierNodeKind.FLOW, id, path, Names.flowTitle(flow.name), flow.name, null, aspects)
+            return Element(ElementKind.FLOW, id, path, Names.flowTitle(flow.name), flow.name, null, aspects)
         }
 
         private fun elements(context: Context): List<Element> {
-            fun element(kind: DossierNodeKind, id: String, name: String, fullName: String, aspects: List<Aspect>) = Element(kind, id, context.id, name, fullName, context.title, aspects)
+            fun element(kind: ElementKind, id: String, name: String, fullName: String, aspects: List<Aspect>) = Element(kind, id, context.id, name, fullName, context.title, aspects)
             val repeated = context.rules.groupBy { it.name }.filterValues { it.size > 1 }.keys
-            val own = Element(DossierNodeKind.BLUEPRINT, context.id, context.id, context.title, context.title, null, listOf(quiet("title", context.title), quiet("description", text(context.document.model.string("javadoc")))))
-            return listOf(own) + context.commands.map { element(DossierNodeKind.COMMAND, context.commandId(it), context.name(it), "${it.owner}.${it.name}", command(context, it)) } +
-                context.aggregates.map { element(DossierNodeKind.AGGREGATE, context.aggregateId(it), it.name, it.name, aggregate(context, it)) } +
-                context.entities.map { element(DossierNodeKind.ENTITY, context.entityId(it.name), it.name, it.name, entity(context, it.name, it.javadoc)) } +
+            return context.commands.map { element(ElementKind.COMMAND, context.commandId(it), context.name(it), "${it.owner}.${it.name}", command(context, it)) } +
+                context.aggregates.map { element(ElementKind.AGGREGATE, context.aggregateId(it), it.name, it.name, aggregate(context, it)) } +
+                context.entities.map { element(ElementKind.ENTITY, context.entityId(it.name), it.name, it.name, entity(context, it.name, it.javadoc)) } +
                 context.events.map { event ->
-                    element(DossierNodeKind.EVENT, context.eventId(event.name), event.name, event.name, listOf(
+                    element(ElementKind.EVENT, context.eventId(event.name), event.name, event.name, listOf(
                         quiet("description", text(event.javadoc)), quiet("channel", event.channel), quiet("topic", event.topic), quiet("key", event.key),
                         Aspect("fields", fields(context, event.name)),
                         annotations(declaration(context, event.name)["optionsList"], without = setOf("copy")) { name, value -> if (name == "asyncapi" && value is Map<*, *>) (value - setOf("channel", "topic", "key")).ifEmpty { null } else value },
                     ))
                 } +
                 context.rules.map { rule ->
-                    element(DossierNodeKind.RULE, context.ruleId(rule), if (rule.name in repeated) ruleKey(rule.aggregate, rule.name) else rule.name, ruleKey(rule.aggregate, rule.name), listOf(
+                    element(ElementKind.RULE, context.ruleId(rule), if (rule.name in repeated) ruleKey(rule.aggregate, rule.name) else rule.name, ruleKey(rule.aggregate, rule.name), listOf(
                         quiet("text", Markdown.inline(rule.value)), quiet("description", text(rule.javadoc)),
                         Aspect("annotations", rule.options.map { (name, value) -> "@$name" to value.orEmpty() }.toMap()),
                     ))
@@ -230,7 +232,7 @@ internal class Changes(val label: String, val all: List<Change>, val notCompared
             val method = context.method(c)
             val options = context.annotations(c)
             fun of(name: String) = options.filter { it["name"] == name }.map { it["value"] }
-            // An aggregate, or an entity with its own entry, is another element.
+            // An aggregate, or an entity without one, is another element.
             fun fieldsOf(type: String?) = type?.takeIf { it !in context.ownEntry }?.let { fields(context, it) }.orEmpty()
             val id = if (c.hasId || method["naturalId"] == true) mapOf("id" to "${method["naturalId"]} ${method["paramIdIsOptional"]}") else emptyMap()
             val calls = of("calls").map { it.asMap() }

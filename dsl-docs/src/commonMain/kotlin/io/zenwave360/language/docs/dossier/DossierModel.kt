@@ -28,8 +28,17 @@ import io.zenwave360.language.zdl.view.ZdlTypeKind
 import io.zenwave360.language.zfl.semantic.ZflFlow
 import io.zenwave360.language.zfl.semantic.calls
 
-/** A class diagram with more than these is too small to read in a page. It can still be chosen. */
-private const val MAX_CLASSES = 40
+/** The kinds of elements that a dossier compares, with how each group is called, in the order of the document. */
+internal enum class ElementKind(val title: String) {
+    USE_CASE("Use cases"), EVENT_MODEL("Event models"), FLOW("Flows"), COMMAND("Commands"), AGGREGATE("Aggregates"),
+
+    /** An entity that no aggregate has. */
+    ENTITY("Entities"),
+    EVENT("Events"), RULE("Rules"),
+}
+
+/** An element of the design of a ZDL. [name] is the exact one in its file, with its service, and [label] the one to read. */
+internal class DesignElement(val id: String, val kind: ElementKind, val name: String, val label: String)
 
 /** A bounded context: a ZDL with its elements by id. */
 internal class Context(val source: DocsSource) {
@@ -87,8 +96,8 @@ internal class Context(val source: DocsSource) {
     fun eventId(event: String) = "$id#events.$event"
     /** The line where an element is declared, by its id. */
     fun lineOf(elementId: String): Int? {
-        val name = elementId.substringAfter("#").substringAfter('.')
-        val path = when (elementId.substringAfter("#").substringBefore('.')) {
+        val name = elementId.removePrefix("$id#").substringAfter('.')
+        val path = when (elementId.removePrefix("$id#").substringBefore('.')) {
             "commands" -> {
                 val (owner, command) = name.substringBefore('.') to name.substringAfter('.')
                 if (domain.services.any { it.name == owner }) "services.$owner.methods.$command" else "aggregates.$owner.commands.$command"
@@ -103,7 +112,14 @@ internal class Context(val source: DocsSource) {
 
     fun ruleId(r: ZdlRule) = "$id#rules.${ruleKey(r.aggregate, r.name)}"
 
-    val allIds: List<String> by lazy { commands.map(::commandId) + aggregates.map(::aggregateId) + entities.map { entityId(it.name) } + events.map { eventId(it.name) } + rules.map(::ruleId) }
+    /** The commands, aggregates, entities and events by id, without the rules, which are not drawn. */
+    val design: Map<String, DesignElement> by lazy {
+        (commands.map { DesignElement(commandId(it), ElementKind.COMMAND, "${it.owner}.${it.name}", name(it)) } +
+            aggregates.map { DesignElement(aggregateId(it), ElementKind.AGGREGATE, it.name, it.name) } +
+            entities.map { DesignElement(entityId(it.name), ElementKind.ENTITY, it.name, it.name) } +
+            events.map { DesignElement(eventId(it.name), ElementKind.EVENT, it.name, it.name) }).associateBy { it.id }
+    }
+    val allIds: List<String> by lazy { design.keys.toList() + rules.map(::ruleId) }
 
     /** The lifecycle of each aggregate that has one with transitions, by its name. */
     val lifecycles: Map<String, AggregateLifecycle> by lazy { ZdlLifecycleToMermaidStateDiagramTransformer().transform(domain).associateBy { it.aggregate } }
@@ -111,14 +127,10 @@ internal class Context(val source: DocsSource) {
     /** The class diagram of each aggregate whose root is an entity, by its name. */
     val classDiagrams: Map<String, String> by lazy { ZdlAggregateToMermaidClassDiagramTransformer().transform(domain).aggregates.associate { it.aggregate to it.mermaid } }
 
-    /** Whether a class diagram with [types] and what their fields reach can be read. */
-    fun isReadable(vararg types: String?): Boolean = types.filterNotNull().flatMap { type -> inside.getOrPut(type) { typesInside(type) } }.toSet().size <= MAX_CLASSES
-    private val inside = mutableMapOf<String, List<String>>()
-
-    /** The entities that have an entry of their own in the document. */
+    /** The entities that are an element of their own. */
     val ownEntry: Set<String> by lazy { domain.aggregateRoots + entityNames }
 
-    /** [type] and the types that its fields reach and that have no entry of their own: they are shown with it. */
+    /** [type] and the types that its fields reach and that are no element of their own: they are part of it. */
     fun typesInside(type: String): List<String> {
         val found = linkedSetOf(type)
         val waiting = ArrayDeque(found.toList())
@@ -152,7 +164,7 @@ internal class Context(val source: DocsSource) {
 
     private fun reachEntity(entity: String): List<String> = listOf(entityId(entity)) + rules.filter { it.aggregate == entity }.map(::ruleId)
 
-    /** The elements with a [name], and a type with it, which is no element of the outline, with the ones that show it (spec:flows/dossier#dos-r12). */
+    /** The elements with a [name], and a type with it, which is no element itself, with the ones that show it (spec:flows/dossier#dos-r12). */
     fun named(name: String): List<String> =
         aggregates.filter { it.name == name || it.root == name }.map(::aggregateId) + events.filter { it.name == name }.map { eventId(name) } +
             commands.filter { it.name == name }.map(::commandId) + listOfNotNull(domain.types[name]?.let { if (name in entityNames) entityId(name) else "$id#types.$name" }) + shownBy[name].orEmpty().filter { name !in entityNames && events.none { e -> e.name == name } && aggregates.none { a -> a.root == name } }
@@ -282,13 +294,12 @@ internal class Flow(val document: FlowDocument, val id: String, contexts: List<C
 
 /**
  * A word of the glossary: the one that [written] defines, or an aggregate it does not. It goes with its [elements], the ones of the
- * models with that name, and is always there when no model has it, as a word of the business. Its [id] is the one of its element, or
- * the word: its text and the place where it is defined can change (spec:flows/dossier#dos-r12).
+ * models with that name, and is always there when no model has it, as a word of the business (spec:flows/dossier#dos-r12).
  */
-internal class Term(val id: String, val title: String, val elements: Set<String>, val written: GlossaryTerm?, /** Its id before the models had it. */ val word: String? = null)
+internal class Term(val title: String, val elements: Set<String>, val written: GlossaryTerm?)
 
 /** The sources of a dossier read once, with what each use case reaches. */
-internal class DossierModel(sources: List<DocsSource>, base: String? = null, since: DossierSince? = null, from: String? = null, added: List<String> = emptyList(), root: String? = null) {
+internal class DossierModel(sources: List<DocsSource>, base: String? = null, since: DossierSince? = null, from: String? = null, root: String? = null) {
     val paths = Paths(base, root)
     val problems = mutableListOf<DossierProblem>()
     private val unique = sources.map { it.copy(path = paths.of(it.path)) }.let { all ->
@@ -296,22 +307,27 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
         all.distinctBy { it.path }
     }
 
-    /** The iteration that the dossier is about, and its contract when it has one (spec:flows/dossier#dos-r30). */
+    /** The iteration that the dossier is about, null for a whole project, and its contract when it has one (spec:flows/dossier#dos-r35). */
     val iteration: Iteration? = from?.let(paths::of)?.let { path -> read(SourceKind.ITERATION) { Iteration(it, paths) }.firstOrNull { it.source.path == path } }
-    val contract: VerificationContract? = if (iteration == null) null else read(SourceKind.VERIFICATION_CONTRACT, ::VerificationContract).firstOrNull { folder(it.source.path) == folder(iteration.source.path) }
+    val contract: VerificationContract? = if (iteration == null) null else read(SourceKind.VERIFICATION_CONTRACT, ::VerificationContract).firstOrNull()
 
-    /** Whether the dossier is about a whole project, whose files are the sources (spec:flows/dossier#dos-r30). */
-    val ofProject: Boolean = from?.let(paths::of)?.let { path -> unique.any { it.kind == SourceKind.PROJECT && it.path == path } } ?: false
-
-    /** The use cases that count: the ones of the iteration, and those added by hand. */
-    private val scope: Set<String>? = iteration?.let { it.useCases.map { useCase -> useCase.path }.toSet() + added.map(paths::of) }
+    /** The use cases that count: the ones of the iteration. */
+    private val scope: Set<String>? = iteration?.useCases?.map { it.path }?.toSet()
     private fun inScope(source: DocsSource) = source.kind != SourceKind.USE_CASE || scope == null || source.path in scope
     val useCases = read(SourceKind.USE_CASE) { UseCase(it, paths) { path -> unique.any { source -> source.path == path } } }.filter { inScope(it.source) }
-        .let { all -> iteration?.useCases?.map { it.path }?.let { order -> all.sortedBy { order.indexOf(it.source.path).let { i -> if (i < 0) order.size else i } } } ?: all }
+        .let { all -> iteration?.useCases?.map { it.path }?.let { order -> all.sortedBy { order.indexOf(it.source.path) } } ?: all }
     val contexts = read(SourceKind.ZDL, ::Context)
     val flows = read(SourceKind.ZFL) { Flow.all(it, contexts, paths) }.flatten()
     val eventModels = contexts.filter { failure(it.document.model) == null }.map { ZdlFile(it.id, it.document.model) }.let { zdls -> read(SourceKind.EVENT_MODEL) { EventModelDocument(it, zdls) } }
-    val adrs = of(SourceKind.ADR)
+
+    /** The ones of a project, or the ones that the iteration, its use cases or its contract link to. */
+    val adrs = of(SourceKind.ADR).let { all ->
+        if (iteration == null) return@let all
+        val linked = (useCases.map { it.source } + listOfNotNull(iteration.source, contract?.source)).flatMap { file ->
+            markdownText(file.content).flatMap { line -> LINK.findAll(line) }.map { paths.resolve(file.path, it.groupValues[2].substringBefore('#')) }
+        }.toSet()
+        all.filter { it.path in linked }
+    }
     val glossary = of(SourceKind.GLOSSARY).flatMap { source -> glossaryTerms(source.content).map { source to it } }
 
     /** What the titles of all contexts start with, see [Names.system]. */
@@ -322,6 +338,12 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
 
     /** Per use case, the ids of the flows and elements it reaches, in the order of the story. */
     val reach: Map<String, Set<String>>
+
+    /**
+     * The ids of the flows and elements that the dossier is about, in the order of the story: what the use cases reach and, for a
+     * project, then everything else.
+     */
+    val elements: Set<String>
 
     init {
         iteration?.useCases.orEmpty().filter { listed -> useCases.none { it.source.path == listed.path } }.forEach { problem(DossierProblemKind.LINK, iteration!!.source.path, "the use case ${it.path} is not among the files") }
@@ -345,10 +367,11 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
         }
         unique.filter { it.kind !in KINDS }.forEach { problem(DossierProblemKind.SOURCE, it.path, "a dossier does not read ${it.kind} files") }
         reach = useCases.associate { useCase -> useCase.source.path to useCase.links.flatMap { ids(useCase, it) }.toSet() }
+        elements = reach.values.flatten().toSet() + if (iteration == null) flows.flatMap(::reach) + contexts.flatMap { it.allIds } else emptyList()
         // An iteration does not have to reach everything.
-        if (iteration == null) unreached()
-        if (ofProject) unlinked()
-        changes = since?.let { Changes.of(this, unique.filter(::inScope), it.copy(sources = it.sources.filter { old -> inScope(old.copy(path = paths.of(old.path))) })) { path, message -> problem(if (path == null) DossierProblemKind.SOURCE else DossierProblemKind.UNREADABLE, path, message) } }
+        if (iteration == null) { unreached(); unlinked() }
+        val before = since?.copy(sources = since.sources.filter { inScope(it.copy(path = paths.of(it.path))) })
+        changes = before?.let { Changes.of(this, unique.filter(::inScope), it, { DossierModel(it.sources + listOfNotNull(iteration?.source), base, from = from) }) { path, message -> problem(if (path == null) DossierProblemKind.SOURCE else DossierProblemKind.UNREADABLE, path, message) } }
     }
 
     private fun problem(kind: DossierProblemKind, source: String?, message: String, severity: DossierSeverity = DossierSeverity.WARNING) {
@@ -378,7 +401,12 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
         if (useCases.isNotEmpty()) eventModels.filter { it.source.path !in linked }.forEach { problem(DossierProblemKind.UNREACHED, it.source.path, "no use case links to this event model") }
     }
 
-    private fun folder(path: String) = path.substringBeforeLast('/', "")
+    /** Whether the dossier has an element: only the changes of those are told (spec:flows/dossier#dos-r40). */
+    fun has(element: Element): Boolean = when (element.kind) {
+        ElementKind.USE_CASE -> true
+        ElementKind.EVENT_MODEL -> useCases.any { useCase -> useCase.links.flatMap(::eventModelParts).any { it.id == element.id } }
+        else -> element.id in elements
+    }
 
     private fun of(kind: SourceKind) = unique.filter { it.kind == kind }
 
@@ -401,35 +429,25 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
         return if (unique.count { it.path.substringAfterLast('/') == name } > 1) path else name
     }
 
-    /** The words that `GLOSSARY.md` defines first, then the aggregates it does not define, both sorted. */
+    /** The words that `GLOSSARY.md` defines first, then the aggregates it does not define, both sorted: only the ones of the dossier. */
     fun terms(): List<Term> {
-        val repeated = mutableMapOf<String, Int>()
-        val words = mutableMapOf<String, Int>()
         val written = glossary.map { (_, term) ->
             val named = contexts.map { it to it.named(term.identifier) }.filter { it.second.isNotEmpty() }
             val own = named.filter { (c, _) -> term.group == c.title || term.group == title(c) }.ifEmpty { named }
-            val id = TERM + (own.singleOrNull()?.second?.first() ?: "word:${term.name}")
-            val count = (repeated[id] ?: 0) + 1
-            repeated[id] = count
-            val word = "${TERM}word:${term.name}"
-            val times = (words[word] ?: 0) + 1
-            words[word] = times
-            Term(if (count == 1) id else "$id~$count", term.name, own.flatMap { it.second }.toSet(), term, if (times == 1) word else "$word~$times")
+            Term(term.name, own.flatMap { it.second }.toSet(), term)
         }.sortedBy { it.title.lowercase() }
-        val ids = written.map { it.id }.toSet()
-        val others = contexts.flatMap { c -> c.aggregates.map { c to it } }.filter { (c, a) -> TERM + c.aggregateId(a) !in ids }
+        // The first element of a word is the one it defines.
+        val defined = written.mapNotNull { it.elements.firstOrNull() }.toSet()
+        val others = contexts.flatMap { c -> c.aggregates.map { c to it } }.filter { (c, a) -> c.aggregateId(a) !in defined }
             .sortedWith(compareBy({ it.second.name.lowercase() }, { it.first.title }))
-            .map { (c, a) -> c.aggregateId(a).let { Term(TERM + it, a.name, setOf(it), null) } }
-        return written + others
+            .map { (c, a) -> Term(a.name, setOf(c.aggregateId(a)), null) }
+        return (written + others).filter { term -> term.elements.isEmpty() || term.elements.any { it in elements } }
     }
 
     fun reach(flow: Flow): List<String> = listOf(flow.id) + flow.commands.flatMap { c -> c.command?.let { c.context!!.reach(it) }.orEmpty() }
 
     /** The flows a link names: the one with its name, or all the ones of the file. */
     fun flows(link: ModelLink): List<Flow> = flows.filter { it.source.path == link.path && (link.element == null || link.element == it.name) }
-
-    /** Whether [path] is a flow, a model or an event model of the dossier. */
-    fun knows(path: String): Boolean = contexts.any { it.id == path } || flows.any { it.source.path == path } || eventModels.any { it.source.path == path }
 
     /** The parts of an event model that a link names. */
     fun eventModelParts(link: ModelLink): List<EventModelPart> = eventModels.firstOrNull { it.source.path == link.path }?.named(link.element).orEmpty()
@@ -438,12 +456,6 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
     fun reach(part: EventModelPart): List<String> = part.diagrams.flatMap { it.elements }.flatMap { element ->
         val context = contexts.firstOrNull { it.id == element.zdl } ?: return@flatMap emptyList()
         if (element.service == null) listOf(context.eventId(element.name)) else context.commands.filter { it.owner == element.service && it.name == element.name }.flatMap(context::reach)
-    }
-
-    /** The id of the context or the element that a link names first. Null when it names nothing. */
-    fun target(link: ModelLink): String? {
-        val context = contexts.firstOrNull { it.id == link.path } ?: return null
-        return if (link.element == null) context.id else context.find(link.element).firstOrNull()?.firstOrNull()
     }
 
     fun contextOf(elementId: String): Context? = contexts.firstOrNull { elementId == it.id || elementId.startsWith(it.id + "#") }
@@ -471,7 +483,6 @@ internal class DossierModel(sources: List<DocsSource>, base: String? = null, sin
     }
 
     companion object {
-        const val TERM = "term:"
         private val KINDS = setOf(SourceKind.USE_CASE, SourceKind.EVENT_MODEL, SourceKind.ZFL, SourceKind.ZDL, SourceKind.ADR, SourceKind.GLOSSARY, SourceKind.ITERATION, SourceKind.VERIFICATION_CONTRACT, SourceKind.PROJECT)
     }
 }
