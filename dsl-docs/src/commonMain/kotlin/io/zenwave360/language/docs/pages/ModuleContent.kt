@@ -130,13 +130,21 @@ internal class ModuleContent(
         return (shown.firstOrNull { it.name == rule.aggregate } ?: shown.firstOrNull { it.root == rule.aggregate })?.name
     }
 
+    private fun ownerKind(name: String): String = when (domain.kindOf(name)) {
+        ZdlTypeKind.INPUT -> "Input"
+        ZdlTypeKind.OUTPUT -> "Output"
+        ZdlTypeKind.EVENT -> "Event"
+        ZdlTypeKind.ENTITY -> "Entity"
+        else -> "Aggregate"
+    }
+
     /** One folded block with the text of the rule and the commands that apply it (`@rules(...)`); the table of commands links to it. */
     private fun rule(rule: ZdlRule, level: Int): String = anchors.folded(level, rule.name, inline(rule.name), ruleAnchor(rule.aggregate, rule.name)) {
         buildString {
             if (rule.options.isNotEmpty()) append(ruleTags(rule.options)).append("\n\n")
             rule.javadoc?.takeIf { it.isNotBlank() }?.let { append(page.paragraph(it)).append("\n\n") }
-            // Only for a rule whose aggregate has no block: inside one it is known.
-            rule.aggregate?.takeIf { aggregateOf(rule) == null }?.let { append("Aggregate: ").append(text(it)).append("\n\n") }
+            // Only for a rule that is not in the block of its aggregate, as one of an input.
+            rule.aggregate?.takeIf { aggregateOf(rule) == null }?.let { append(ownerKind(it)).append(": ").append(typeLink(it, false)).append("\n\n") }
             if (rule.value.isNotBlank()) append(page.paragraph(rule.value)).append("\n\n")
             val ruleList = domain.rules.map { it.aggregate to it.name }
             val appliedBy = domain.services.flatMap { s ->

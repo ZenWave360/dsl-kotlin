@@ -20,6 +20,8 @@ class RulesKeywordTest {
             rules (Order) { maxItems 10 }
             rules { audit "Every change is audited" }
             rules (Customer) { maxItems 3 }
+            entity Order { name String }
+            entity Customer { name String }
             """.trimIndent()
         )
 
@@ -184,7 +186,7 @@ class RulesKeywordTest {
         assertEquals(formattedPolicies.replaceFirst("policies", "rules"), formattedRules)
         assertEquals(formattedPolicies, ZdlFormatter().format(formattedPolicies))
         assertEquals(formattedRules, ZdlFormatter().format(formattedRules))
-        val formattedModel = ZdlParser().parseModel(formattedRules)
+        val formattedModel = ZdlParser().parseModel("$formattedRules\nentity Order { name String }\n")
         assertEquals(formattedModel["policies"], formattedModel["rules"])
         assertTrue(formattedModel.getProblems().isEmpty(), formattedModel.getProblems().toString())
 
@@ -239,6 +241,7 @@ class RuleAnnotationsTest {
             @temporal @audit some-rule "with dash"
             noAnnotation "still valid"
         }
+        entity SlotOccupancy { seats Integer }
     """.trimIndent()
 
     @Test

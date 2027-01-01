@@ -30,6 +30,9 @@ import io.zenwave360.language.zdl.internal.ZdlListenerUtils.pluralize
 import io.zenwave360.language.zdl.internal.ZdlListenerUtils.snakeCase
 import kotlin.collections.set
 
+/** What a `rules (Name)` can be of. */
+private val RULE_OWNERS = listOf("entities", "enums", "inputs", "outputs", "events", "aggregates", "services")
+
 class ZdlListenerImpl : ZdlBaseListener() {
 
     val model = ZdlModel()
@@ -38,6 +41,8 @@ class ZdlListenerImpl : ZdlBaseListener() {
     /** A name in a method's `@rules(...)` / `@policy(...)`, kept to warn when no rule of that name is declared. */
     private class RuleRef(val name: String, val location: IntArray)
     private val ruleRefs = mutableListOf<RuleRef>()
+    /** The name of each `rules (Name)`. */
+    private val ruleOwners = mutableListOf<RuleRef>()
     private val currentStack = ArrayDeque<MutableMap<String, Any?>>()
     private var currentCollection: String? = null
     private var currentParentLocation: String? = null
@@ -187,6 +192,7 @@ class ZdlListenerImpl : ZdlBaseListener() {
     private fun pluginInstanceCount(): Int = (model["pluginsList"] as? List<*>)?.size ?: 0
 
     override fun enterPolicies(ctx: ZdlParser.PoliciesContext) {
+        ctx.policy_aggregate()?.let { owner -> getLocations(owner)?.let { ruleOwners += RuleRef(getText(owner) ?: return@let, it) } }
         val token = ctx.start ?: return
         if (token.text != "policies") return
         policyDeprecations += mutableMapOf(
@@ -866,6 +872,20 @@ class ZdlListenerImpl : ZdlBaseListener() {
                 "location" to it.location,
                 "value" to it.name,
                 "message" to "No rule '${it.name}' is declared.",
+                "severity" to "WARNING",
+            )
+        }
+    }
+
+    /** Warnings for each `rules (Name)` whose name is nothing in this document: an entity, an input, an output… Call after the walk. */
+    internal fun unknownRuleOwnerWarnings(): List<MutableMap<String, Any?>> {
+        val declared = RULE_OWNERS.flatMap { (model[it] as? Map<*, *>)?.keys.orEmpty() }.toSet()
+        return ruleOwners.filter { it.name !in declared }.map {
+            mutableMapOf(
+                "path" to "rules",
+                "location" to it.location,
+                "value" to it.name,
+                "message" to "The rules are of '${it.name}', which is not declared.",
                 "severity" to "WARNING",
             )
         }

@@ -109,6 +109,25 @@ class RulesAnnotationTest {
     }
 
     @Test
+    fun zdlRules_ofWhatIsNotDeclaredWarnOnTheName() {
+        val text = """
+            rules (Order) { a "A" }
+            rules (OrderInput) { b "B" }
+            rules (OrderOutput) { c "C" }
+            rules (Lost) { d "D" }
+            rules { e "E" }
+            entity Order { name String }
+            input OrderInput { name String }
+            output OrderOutput { name String }
+        """.trimIndent()
+        val problem = ZdlParser().parseModel(text).getProblems().single()
+        assertEquals("WARNING", problem["severity"])
+        assertEquals("The rules are of 'Lost', which is not declared.", problem["message"])
+        val loc = problem["location"] as IntArray
+        assertEquals("Lost", text.substring(loc[0], loc[1]))
+    }
+
+    @Test
     fun zdlMethod_policyAlias_resolvesWarnsAndKeepsPolicyOption() {
         val text = zdlRules.replace("%s", """@policy(minimumAmount)
             placeOrder(Order) Order""")
