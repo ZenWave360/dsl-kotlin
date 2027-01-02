@@ -4,7 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-/** spec:flows/project-spec#ps-r13, ps-r15. */
+/** spec:flows/project-spec#ps-r13, ps-r15, ps-r18. */
 class ProjectMarkdownTest {
     private fun approval(line: String) = ProjectMarkdown.approvalOf("# Shop contract\n\n$line\n\n## G1 One\n")?.let { it.date ?: "not approved" }
     private fun release(line: String) = ProjectMarkdown.releaseOf("# Shop report\r\n\r\n## Decision\r\n\r\n$line\r\n")?.let { it.date ?: if (it.isNo) "no" else "not decided" }
@@ -32,5 +32,22 @@ class ProjectMarkdownTest {
         assertNull(ProjectMarkdown.resultOf("# r\n\n| Guarantee | Result |\n|---|---|\n"))
         assertEquals("Citizen, or staff for them", ProjectMarkdown.actorOf("# Book\r\n\r\n- **Actor:** Citizen, or staff for them\r\n- **Goal:** play\r\n"))
         assertNull(ProjectMarkdown.actorOf("# Book\n\nText\n"))
+    }
+
+    @Test
+    fun aQuestionSaysWhatItStops() {
+        fun blocks(lines: String) = ProjectMarkdown.blocksOf("# Q-01 Who pays\r\n\r\nstatus: open\r\n$lines\r\n\r\n## Problem\r\nblocks: all\r\n")
+            ?.let { (it.links + it.tasks + listOfNotNull("all".takeIf { _ -> it.isAll }, "nothing".takeIf { _ -> it.isNothing })).joinToString(" ") + if (it.isWrong) "wrong: ${it.written}" else "" }
+        assertEquals("../use-cases/buy.md", blocks("blocks: [Buy](../use-cases/buy.md#x)"))
+        assertEquals("a.md b.md", blocks("blocks: [Buy, or not](a.md),\n  [Pay](b.md), [Buy](a.md)\niteration: [One](one.md)"))
+        assertEquals("T-08 T-09", blocks("Blocks: T-08, T-09, T-08"))
+        assertEquals("a.md T-8", blocks("blocks: T-8, [T-9 in its name](a.md)"))
+        assertEquals(listOf("all", "nothing"), listOf("blocks: all", "blocks: Nothing ").map(::blocks))
+        assertEquals(
+            listOf("wrong: ", "wrong: all, T-08", "wrong: nothing yet", "wrong: nothing, [Buy](a.md)", "wrong: the payment", "wrong: [Buy]()", "wrong: T-08b"),
+            listOf("blocks:", "blocks: all, T-08", "blocks: nothing yet", "blocks: nothing, [Buy](a.md)", "blocks: the payment", "blocks: [Buy]()", "blocks: T-08b").map(::blocks),
+        )
+        // The one of before is not read.
+        assertEquals(listOf(null, null), listOf("iteration: all", "found by: Ana").map(::blocks))
     }
 }

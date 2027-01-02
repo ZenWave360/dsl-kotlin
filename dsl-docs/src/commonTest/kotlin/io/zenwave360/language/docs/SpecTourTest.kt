@@ -255,6 +255,19 @@ class SpecTourTest {
         assertEquals(SpecTourDoubt("Of the form", SpecTourDoubtKind.UNSAID, SpecTourMode.entries, "command:Bookings.BookingService.book", "Nothing says it.", "ADR 0001", "Ann, Bob", listOf(SpecTourSource("brief.md"))), tour.doubts.first())
     }
 
+    // spec:flows/spec-walkthrough#walk-r17
+    @Test
+    fun no_doubt_is_on_the_opening() {
+        val opening = "# Book\n\n## 1. What it is for\n- source: brief.md#3, models/bookings.zdl#17-19\n\nPlay.\n\n> To play.\n\n"
+        val doubts = "# Doubts\n\n" + doubt("Of the lines", "kind: unsaid", "for: both", "source: models/bookings.zdl#17-20") + doubt("Of the brief", "kind: unsaid", "for: both", "source: brief.md#3")
+        fun placed(slides: String) = tours.read(input("architect" to slides, "doubts" to doubts)).stories.single().slides.map { it.doubts }
+        val form = "## 2. The form\n- at: $form\n- source: models/bookings.zdl#17-23\n\nChoose.\n"
+        assertEquals(listOf(listOf(), listOf(0), listOf(0, 1)), placed(opening + form))
+        assertEquals(listOf(listOf(), listOf(0, 1)), placed(opening))
+        // The first slide of a tour of before is one like the others.
+        assertEquals(listOf(listOf(1), listOf(0), listOf(0, 1)), placed("# Book\n\n## What\n- view: use-case\n- highlight: 4\n- source: brief.md#3\n\nPlay.\n\n$form"))
+    }
+
     @Test
     fun without_files_there_is_no_story_and_another_use_case_is_refused() {
         assertEquals(emptyList(), tours.read(input()).stories)
