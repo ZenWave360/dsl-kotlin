@@ -153,8 +153,10 @@ internal class TourReader(private val spec: TourSpec, private val version: Strin
         val mine = doubts.indices.filter { mode in doubts[it].modes }
         if (mine.isEmpty()) return slides
         val placed = List(slides.size) { mutableListOf<Int>() }
+        // The opening says what will be told, with the lines of many slides: nothing is in doubt there yet (spec:flows/spec-walkthrough#walk-r17).
+        val hasOpening = slides.firstOrNull()?.let { it.at == null && it.view == SpecTourView.MAP } == true
         for (index in mine) {
-            val best = slides.indices.filter { placed[it].size < MAX_ON_SLIDE }.maxByOrNull { closeness(slides[it], doubts[index]) } ?: continue
+            val best = slides.indices.filter { !(hasOpening && it == 0) && placed[it].size < MAX_ON_SLIDE }.maxByOrNull { closeness(slides[it], doubts[index]) } ?: continue
             if (closeness(slides[best], doubts[index]) > 0) placed[best] += index
         }
         return slides.mapIndexed { i, slide -> slide.copy(doubts = placed[i]) } + SpecTourSlide("", SpecTourView.DOUBTS, doubts = mine)
